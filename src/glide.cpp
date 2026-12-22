@@ -1,0 +1,117 @@
+#include "glide.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <numeric>
+
+namespace rh {
+
+using recomp::ViewSnapshot;
+
+namespace {
+constexpr double GLIDE_TIME = 11.0 / 50;  // one game update
+constexpr int CELL = 8;                   // units; a longer move is a jump, not a step
+
+int cellOf(double v) { return int(std::floor(v / CELL)); }
+
+// How many mounts are under each character: 0 on foot. A chain that never ends
+// (bad data) counts as on foot, so everyone can be placed after their mount.
+std::vector<int> rideDepths(const ViewSnapshot& s) {
+    const int n = int(s.chars.size());
+    std::vector<int> depths(size_t(n), 0);
+    for (int i = 0; i < n; ++i) {
+        int depth = 0, at = i;
+        while (depth < n) {
+            const int under = s.chars[size_t(at)].parent;
+            if (under < 0 || under >= n) break;
+            at = under;
+            ++depth;
+        }
+        depths[size_t(i)] = depth < n ? depth : 0;
+    }
+    return depths;
+}
+}  // namespace
+
+const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
+    poses_ = restPoses(s);
+    if (!enabled_) {
+        states_.clear();
+        return poses_;
+    }
+    if (!(dt > 0)) dt = 0;
+    const bool snapAll = states_.size() != s.chars.size();
+    states_.resize(s.chars.size());
+
+    // Mounts before their riders.
+    const std::vector<int> depths = rideDepths(s);
+    std::vector<size_t> order(s.chars.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return depths[a] < depths[b]; });
+
+    for (const size_t i : order) {
+        const ViewSnapshot::Ch& c = s.chars[i];
+        State& st = states_[i];
+        CharPose& pose = poses_[i];  // starts where the game has it
+        const CharPose shown = st.shown;
+        const int mount = depths[i] ? c.parent : -1;
+        const bool visible = c.frame != 0xFFFF;
+        const bool moved = c.wx != st.wx || c.wy != st.wy || c.height != st.height;
+        const bool snap =
+            snapAll || visible != st.visible || std::abs(c.wx - st.wx) > CELL || std::abs(c.wy - st.wy) > CELL;
+
+        // A new glide, or getting on a mount, starts from what is on screen.
+        const bool boarding = !snap && mount >= 0 && mount != st.mount;
+        const bool setOff = !snap && mount < 0 && (moved || st.mount >= 0);
+        if (boarding || setOff) st.elapsed = 0;
+        if (setOff) {
+            st.from = {shown.x, shown.y, shown.height};
+            st.fromCellX = shown.cellX;
+            st.fromCellY = shown.cellY;
+        }
+        if (snap) {
+            st.elapsed = GLIDE_TIME;  // nothing left to travel
+            st.lag = {};
+        }
+        st.elapsed = std::min(st.elapsed + dt, GLIDE_TIME);
+        const double left = 1 - st.elapsed / GLIDE_TIME;  // exactly 0 on arrival
+
+        if (mount >= 0) {
+            // The mount's displayed position plus the game's offset, in cells
+            // too, so that the two sort and hide together.
+            const ViewSnapshot::Ch& m = s.chars[size_t(mount)];
+            const CharPose& under = poses_[size_t(mount)];
+            pose = {under.x + (c.wx - m.wx), under.y + (c.wy - m.wy), under.height + (c.height - m.height),
+                    under.cellX + (cellOf(c.wx) - cellOf(m.wx)), under.cellY + (cellOf(c.wy) - cellOf(m.wy))};
+            // Getting on: close the remaining distance instead of jumping it.
+            if (boarding) st.lag = {shown.x - pose.x, shown.y - pose.y, shown.height - pose.height};
+            pose.x += st.lag.x * left;
+            pose.y += st.lag.y * left;
+            pose.height += st.lag.height * left;
+        } else if (!snap && left > 0) {
+            const int toCellX = pose.cellX, toCellY = pose.cellY;
+            pose.x += (st.from.x - pose.x) * left;
+            pose.y += (st.from.y - pose.y) * left;
+            pose.height += (st.from.height - pose.height) * left;
+            pose.cellX = cellOf(pose.x);
+            pose.cellY = cellOf(pose.y);
+            // A diagonal can clip a third cell, maybe one behind a wall.
+            if ((pose.cellX != st.fromCellX || pose.cellY != st.fromCellY) &&
+                (pose.cellX != toCellX || pose.cellY != toCellY)) {
+                pose.cellX = toCellX;
+                pose.cellY = toCellY;
+            }
+        }
+
+        st.shown = pose;
+        st.wx = c.wx;
+        st.wy = c.wy;
+        st.height = c.height;
+        st.visible = visible;
+        st.mount = mount;
+    }
+    return poses_;
+}
+
+}  // namespace rh

@@ -92,6 +92,7 @@ add_executable(robinhood
   src/calendar.cpp
   src/widescreen.cpp
   src/scene.cpp
+  src/glide.cpp
   src/report.cpp
   src/recomp/cpu.cpp
   src/recomp/machine.cpp
@@ -150,6 +151,17 @@ else()
   target_link_libraries(scene_test PRIVATE SDL2::SDL2)
 endif()
 add_test(NAME scene COMMAND scene_test "${RH_TEST_DATA}")
+set_tests_properties(scene PROPERTIES TIMEOUT 60)
+
+add_executable(glide_test tests/glide_test.cpp src/glide.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
+target_include_directories(glide_test PRIVATE src src/generated)
+if(TARGET SDL2::SDL2-static)
+  target_link_libraries(glide_test PRIVATE SDL2::SDL2-static)
+else()
+  target_link_libraries(glide_test PRIVATE SDL2::SDL2)
+endif()
+add_test(NAME glide COMMAND glide_test)
+set_tests_properties(glide PROPERTIES TIMEOUT 60)
 
 add_executable(padmap_test tests/padmap_test.cpp src/padmap.cpp)
 target_include_directories(padmap_test PRIVATE src)

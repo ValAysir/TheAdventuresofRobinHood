@@ -1,0 +1,308 @@
+// Displayed positions between game updates.
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+#include <vector>
+
+#include "glide.h"
+
+using namespace rh;
+using recomp::ViewSnapshot;
+
+namespace {
+
+constexpr double DT = 1.0 / 60;
+int fails = 0;
+
+void check(bool ok, const char* test, const char* what) {
+    if (ok) return;
+    std::printf("FAIL: %s: %s\n", test, what);
+    ++fails;
+}
+
+bool near(double a, double b) { return std::fabs(a - b) < 1e-9; }
+
+ViewSnapshot::Ch man(int wx, int wy, int height = 0, int parent = -1) {
+    ViewSnapshot::Ch c;
+    c.wx = wx;
+    c.wy = wy;
+    c.height = height;
+    c.frame = 0;
+    c.parent = parent;
+    return c;
+}
+
+ViewSnapshot snap(std::initializer_list<ViewSnapshot::Ch> chars) {
+    ViewSnapshot s;
+    s.serial = 1;
+    s.chars = chars;
+    return s;
+}
+
+bool same(const std::vector<CharPose>& a, const std::vector<CharPose>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].height != b[i].height || a[i].cellX != b[i].cellX ||
+            a[i].cellY != b[i].cellY)
+            return false;
+    return true;
+}
+
+void steadyWalk() {
+    Glide g;
+    ViewSnapshot s = snap({man(0, 8)});
+    g.update(s, DT);
+    double last = 0;
+    bool forward = true, small = true, behind = true;
+    for (int f = 0;; ++f) {
+        const int target = 1 + f * 5 / 66;  // +1 every 0.22 s = 13.2 frames
+        if (target > 10) break;
+        s.chars[0].wx = target;
+        const double x = g.update(s, DT)[0].x;
+        forward &= x > last;
+        small &= x - last <= 0.1;
+        behind &= x <= target + 1e-9;
+        last = x;
+    }
+    check(forward, "steadyWalk", "a frame did not advance");
+    check(small, "steadyWalk", "a frame advanced more than 0.1");
+    check(behind, "steadyWalk", "ahead of the target");
+    check(last > 9, "steadyWalk", "fell behind");
+}
+
+void startsAtOnce() {
+    Glide g;
+    g.update(snap({man(16, 16, 0)}), DT);
+    const CharPose p = g.update(snap({man(20, 12, 8)}), DT)[0];
+    const double t = DT / 0.22;
+    check(near(p.x, 16 + 4 * t) && near(p.y, 16 - 4 * t) && near(p.height, 8 * t), "startsAtOnce",
+          "not one frame along the line");
+}
+
+void repeatedSnapshot() {
+    Glide g;
+    ViewSnapshot s = snap({man(16, 16)});
+    g.update(s, DT);
+    s.chars[0].wx = 20;
+    double x = 0;
+    for (int f = 1; f <= 14; ++f) {
+        ++s.serial;
+        x = g.update(s, DT)[0].x;
+        if (f == 7) check(near(x, 16 + 4 * 7 * DT / 0.22), "repeatedSnapshot", "glide restarted");
+    }
+    check(x == 20, "repeatedSnapshot", "did not arrive");
+}
+
+void retarget() {
+    Glide g;
+    g.update(snap({man(16, 16)}), DT);
+    g.update(snap({man(24, 16)}), DT);
+    const double half = g.update(snap({man(24, 16)}), 0.11 - DT)[0].x;
+    check(near(half, 20), "retarget", "not half way");
+    const CharPose p = g.update(snap({man(24, 24)}), DT)[0];
+    const double t = DT / 0.22;
+    check(near(p.x, 20 + 4 * t) && near(p.y, 16 + 8 * t), "retarget", "did not continue from where it was");
+    const CharPose end = g.update(snap({man(24, 24)}), 0.22 - 2 * DT)[0];
+    check(end.x < 24 && end.y < 24, "retarget", "the new glide was shorter than 0.22 s");
+}
+
+void teleport() {
+    for (const bool onX : {true, false}) {
+        for (const int sign : {1, -1}) {
+            Glide g;
+            g.update(snap({man(100, 100)}), DT);
+            const ViewSnapshot far = snap({man(100 + (onX ? 9 * sign : 0), 100 + (onX ? 0 : 9 * sign))});
+            check(same(g.update(far, DT), restPoses(far)), "teleport", "9 units did not snap");
+            g.reset();
+            g.update(snap({man(100, 100)}), DT);
+            const ViewSnapshot next = snap({man(100 + (onX ? 8 * sign : 0), 100 + (onX ? 0 : 8 * sign))});
+            check(!same(g.update(next, DT), restPoses(next)), "teleport", "8 units snapped");
+        }
+    }
+}
+
+void appears() {
+    Glide g;
+    ViewSnapshot gone = snap({man(16, 16)});
+    gone.chars[0].frame = 0xFFFF;
+    g.update(gone, DT);
+    const ViewSnapshot seen = snap({man(20, 16)});
+    check(same(g.update(seen, DT), restPoses(seen)), "appears", "appearing did not snap");
+    gone.chars[0].wx = 24;
+    check(same(g.update(gone, DT), restPoses(gone)), "appears", "disappearing did not snap");
+}
+
+void countChange() {
+    Glide g;
+    g.update(snap({man(16, 16)}), DT);
+    const ViewSnapshot two = snap({man(20, 16), man(40, 40)});
+    check(same(g.update(two, DT), restPoses(two)), "countChange", "more characters did not snap");
+    const ViewSnapshot one = snap({man(24, 16)});
+    check(same(g.update(one, DT), restPoses(one)), "countChange", "fewer characters did not snap");
+}
+
+void emptySnapshot() {
+    Glide g;
+    check(g.update(ViewSnapshot{}, DT).empty(), "emptySnapshot", "poses from nothing");
+    check(g.update(ViewSnapshot{}, DT).empty(), "emptySnapshot", "poses from nothing, again");
+    const ViewSnapshot s = snap({man(16, 16)});
+    check(same(g.update(s, DT), restPoses(s)), "emptySnapshot", "first characters did not snap");
+}
+
+void stall() {
+    Glide g;
+    g.update(snap({man(16, 16)}), DT);
+    g.update(snap({man(19, 13, 5)}), DT);
+    const ViewSnapshot s = snap({man(19, 13, 5)});
+    check(same(g.update(s, 5), restPoses(s)), "stall", "not exactly on the target");
+}
+
+void noTime() {
+    Glide g;
+    g.update(snap({man(16, 16)}), DT);
+    check(g.update(snap({man(20, 16)}), 0)[0].x == 16, "noTime", "moved with dt 0");
+    check(g.update(snap({man(20, 16)}), -1)[0].x == 16, "noTime", "moved with negative dt");
+    check(g.update(snap({man(20, 16)}), std::nan(""))[0].x == 16, "noTime", "moved with dt NaN");
+    check(near(g.update(snap({man(20, 16)}), DT)[0].x, 16 + 4 * DT / 0.22), "noTime", "glide disturbed");
+}
+
+// The mount is listed after its rider, and the rider's rider before both.
+void rider() {
+    Glide g;
+    ViewSnapshot s = snap({man(33, 30, 20, 1), man(34, 31, 12, 2), man(32, 32)});
+    check(same(g.update(s, DT), restPoses(s)), "rider", "not at rest to begin with");
+    int wx = 32, wy = 32;
+    bool together = true;
+    for (int f = 0; f < 120; ++f) {
+        if (f % 13 == 0) (f < 60 ? wx : wy) += 3;  // turns half way
+        const bool turned = f >= 60;
+        s.chars = {man(wx + (turned ? -1 : 1), wy - 2, 20, 1), man(wx + 2, wy + (turned ? 2 : -1), 12, 2),
+                   man(wx, wy)};
+        const auto& p = g.update(s, DT);
+        for (int i = 0; i < 2; ++i) {
+            const auto &r = s.chars[size_t(i)], &m = s.chars[size_t(r.parent)];
+            const CharPose &pr = p[size_t(i)], &pm = p[size_t(r.parent)];
+            together &= near(pr.x - pm.x, r.wx - m.wx) && near(pr.y - pm.y, r.wy - m.wy) &&
+                        near(pr.height - pm.height, r.height - m.height);
+        }
+    }
+    check(together, "rider", "rider drifted from its mount");
+    check(same(g.update(s, 5), restPoses(s)), "rider", "not exactly at rest afterwards");
+}
+
+// A rider keeps the game's cell relation to its mount, even where its own position says otherwise.
+void riderCell() {
+    Glide g;
+    g.update(snap({man(31, 31), man(31, 31, 12, 0), man(33, 31, 12, 0)}), DT);
+    const ViewSnapshot s = snap({man(34, 34), man(34, 34, 12, 0), man(36, 34, 12, 0)});
+    bool follows = true;
+    for (int f = 0; f < 20; ++f) {
+        const auto& p = g.update(s, DT);
+        follows &= p[1].cellX == p[0].cellX && p[1].cellY == p[0].cellY;
+        follows &= p[2].cellX == p[0].cellX && p[2].cellY == p[0].cellY;  // game: all in cell (4,4)
+    }
+    check(follows, "riderCell", "rider sorted apart from its mount");
+}
+
+void riderLoop() {
+    Glide g;
+    ViewSnapshot s = snap({man(16, 16, 0, 0), man(24, 24, 0, 2), man(32, 32, 0, 1), man(40, 40, 0, 1),
+                           man(48, 48, 0, 99), man(56, 56, 0, -7)});
+    check(same(g.update(s, DT), restPoses(s)), "riderLoop", "bad parents not at rest");
+    for (auto& c : s.chars) c.wx += 4;
+    const auto& p = g.update(s, DT);
+    bool glided = true;
+    for (size_t i = 0; i < p.size(); ++i) glided &= near(p[i].x, s.chars[i].wx - 4 + 4 * DT / 0.22);
+    check(glided, "riderLoop", "bad parents not treated as on foot");
+}
+
+// Getting on and off a walking mount: no frame moves further than walking does.
+void mountDismount() {
+    Glide g;
+    ViewSnapshot s = snap({man(40, 40), man(40, 40)});
+    g.update(s, DT);
+    CharPose last = g.update(s, DT)[1];
+    int wx = 40;
+    bool smooth = true, seated = false, arrived = true;
+    for (int f = 0; f < 90; ++f) {
+        if (f % 14 == 0) wx += 4;
+        s.chars[0].wx = wx;
+        // Waits, gets on at frame 20, gets off at frame 62 where it was.
+        if (f == 20) s.chars[1].parent = 0;
+        if (f == 62) s.chars[1].parent = -1;
+        if (s.chars[1].parent == 0) s.chars[1].wx = wx;
+        const auto& p = g.update(s, DT);
+        smooth &= std::hypot(p[1].x - last.x, p[1].y - last.y) < 1.0;
+        if (f == 55) seated = near(p[1].x, p[0].x);
+        last = p[1];
+    }
+    arrived = same(g.update(s, 5), restPoses(s));
+    check(smooth, "mountDismount", "teleported");
+    check(seated, "mountDismount", "never reached the seat");
+    check(arrived, "mountDismount", "not exactly at rest afterwards");
+}
+
+void clippedCorner() {
+    for (const int startY : {31, 25}) {  // near the corner, and off centre
+        Glide g;
+        g.update(snap({man(31, startY)}), DT);
+        const ViewSnapshot s = snap({man(33, startY == 31 ? 33 : 32)});
+        bool ok = true;
+        for (int f = 0; f < 20; ++f) {
+            const CharPose p = g.update(s, DT)[0];
+            ok &= (p.cellX == 3 && p.cellY == 3) || (p.cellX == 4 && p.cellY == 4);
+        }
+        check(ok, "clippedCorner", "used a cell it neither left nor entered");
+    }
+    Glide g;
+    g.update(snap({man(31, 31)}), DT);
+    const CharPose p = g.update(snap({man(33, 33)}), DT)[0];
+    check(p.cellX == 3 && p.cellY == 3, "clippedCorner", "left the start cell before the position did");
+}
+
+void loadMidGlide() {
+    Glide g;
+    g.update(snap({man(16, 16)}), DT);
+    g.update(snap({man(20, 16)}), DT);
+    g.reset();
+    const ViewSnapshot s = snap({man(22, 18)});
+    check(same(g.update(s, DT), restPoses(s)), "loadMidGlide", "slid after reset");
+}
+
+void disabled() {
+    Glide g;
+    g.update(snap({man(16, 16)}), DT);
+    g.setEnabled(false);
+    for (int wx = 20; wx <= 28; wx += 4) {
+        const ViewSnapshot s = snap({man(wx, 16), man(wx + 1, 16, 12, 0)});
+        check(same(g.update(s, DT), restPoses(s)), "disabled", "not restPoses");
+    }
+    g.setEnabled(true);
+    const ViewSnapshot s = snap({man(30, 16), man(31, 16, 12, 0)});
+    check(same(g.update(s, DT), restPoses(s)), "disabled", "slid from an old position when enabled again");
+}
+
+}  // namespace
+
+int main() {
+    steadyWalk();
+    startsAtOnce();
+    repeatedSnapshot();
+    retarget();
+    teleport();
+    appears();
+    countChange();
+    emptySnapshot();
+    stall();
+    noTime();
+    rider();
+    riderCell();
+    riderLoop();
+    mountDismount();
+    clippedCorner();
+    loadMidGlide();
+    disabled();
+    if (fails) return 1;
+    std::printf("glide: all passed\n");
+    return 0;
+}
