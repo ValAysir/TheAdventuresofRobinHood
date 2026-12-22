@@ -15,6 +15,16 @@ constexpr int CELL = 8;                   // units; a longer move is a jump, not
 
 int cellOf(double v) { return int(std::floor(v / CELL)); }
 
+// The cell of a position between two places, kept to the cell it left and the
+// one it is going to (pose.cellX/Y on entry): a diagonal can clip a third one,
+// maybe behind a wall.
+void cellOnTheWay(CharPose& pose, int fromCellX, int fromCellY) {
+    const int x = cellOf(pose.x), y = cellOf(pose.y);
+    if (x != fromCellX || y != fromCellY) return;
+    pose.cellX = x;
+    pose.cellY = y;
+}
+
 // How many mounts are under each character: 0 on foot. A chain that never ends
 // (bad data) counts as on foot, so everyone can be placed after their mount.
 std::vector<int> rideDepths(const ViewSnapshot& s) {
@@ -65,12 +75,14 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         const bool boarding = !snap && mount >= 0 && mount != st.mount;
         const bool setOff = !snap && mount < 0 && (moved || st.mount >= 0);
         if (boarding || setOff) st.elapsed = 0;
-        if (setOff) {
-            st.from = {shown.x, shown.y, shown.height};
+        if (setOff) st.from = {shown.x, shown.y, shown.height};
+        if (setOff || boarding || (!snap && moved)) {
             st.fromCellX = shown.cellX;
             st.fromCellY = shown.cellY;
         }
         if (snap) {
+            st.fromCellX = pose.cellX;
+            st.fromCellY = pose.cellY;
             st.elapsed = GLIDE_TIME;  // nothing left to travel
             st.lag = {};
         }
@@ -78,30 +90,31 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         const double left = 1 - st.elapsed / GLIDE_TIME;  // exactly 0 on arrival
 
         if (mount >= 0) {
-            // The mount's displayed position plus the game's offset, in cells
-            // too, so that the two sort and hide together.
+            // The mount's displayed position plus the game's offset.
             const ViewSnapshot::Ch& m = s.chars[size_t(mount)];
             const CharPose& under = poses_[size_t(mount)];
-            pose = {under.x + (c.wx - m.wx), under.y + (c.wy - m.wy), under.height + (c.height - m.height),
-                    under.cellX + (cellOf(c.wx) - cellOf(m.wx)), under.cellY + (cellOf(c.wy) - cellOf(m.wy))};
+            const bool sharesCell = cellOf(c.wx) == cellOf(m.wx) && cellOf(c.wy) == cellOf(m.wy);
+            pose.x = under.x + (c.wx - m.wx);
+            pose.y = under.y + (c.wy - m.wy);
+            pose.height = under.height + (c.height - m.height);
             // Getting on: close the remaining distance instead of jumping it.
             if (boarding) st.lag = {shown.x - pose.x, shown.y - pose.y, shown.height - pose.height};
             pose.x += st.lag.x * left;
             pose.y += st.lag.y * left;
             pose.height += st.lag.height * left;
+            // In one cell in the game, the two sort and hide together. Otherwise
+            // the rider goes by where it is itself.
+            if (sharesCell) {
+                pose.cellX = under.cellX;
+                pose.cellY = under.cellY;
+            } else {
+                cellOnTheWay(pose, st.fromCellX, st.fromCellY);
+            }
         } else if (!snap && left > 0) {
-            const int toCellX = pose.cellX, toCellY = pose.cellY;
             pose.x += (st.from.x - pose.x) * left;
             pose.y += (st.from.y - pose.y) * left;
             pose.height += (st.from.height - pose.height) * left;
-            pose.cellX = cellOf(pose.x);
-            pose.cellY = cellOf(pose.y);
-            // A diagonal can clip a third cell, maybe one behind a wall.
-            if ((pose.cellX != st.fromCellX || pose.cellY != st.fromCellY) &&
-                (pose.cellX != toCellX || pose.cellY != toCellY)) {
-                pose.cellX = toCellX;
-                pose.cellY = toCellY;
-            }
+            cellOnTheWay(pose, st.fromCellX, st.fromCellY);
         }
 
         st.shown = pose;

@@ -204,6 +204,45 @@ void riderCell() {
     check(follows, "riderCell", "rider sorted apart from its mount");
 }
 
+// A rider the game has in another cell than its mount stays in the cells it leaves and enters.
+void riderStraddle() {
+    struct Case { const char* name; int fromX, fromY, toX, toY, offX, offY; };
+    const Case cases[] = {
+        {"behind on x", 36, 16, 40, 16, -1, 0},        // rider stays in cell 4
+        {"map edge", 4, 16, 8, 16, -1, 0},             // rider stays in cell 0
+        {"behind on y", 16, 36, 16, 40, 0, -1},        // rider stays in cell 4
+        {"changes cell", 44, 16, 48, 16, -6, 0},       // rider goes from cell 4 to 5
+    };
+    for (const Case& k : cases) {
+        for (const bool chain : {false, true}) {
+            auto at = [&](int x, int y) {
+                ViewSnapshot s = snap({man(x, y), man(x + k.offX, y + k.offY, 12, 0)});
+                // A second rider on the first, a cell further back still.
+                if (chain) s.chars.push_back(man(x + k.offX * 2, y + k.offY * 2, 24, 1));
+                return s;
+            };
+            Glide g;
+            const ViewSnapshot from = at(k.fromX, k.fromY), to = at(k.toX, k.toY);
+            g.update(from, DT);
+            const auto start = restPoses(from), end = restPoses(to);
+            bool own = true, onMap = true, began = false, finished = false;
+            for (int f = 0; f < 20; ++f) {
+                const auto& p = g.update(to, DT);
+                for (size_t i = 1; i < p.size(); ++i) {
+                    const bool atStart = p[i].cellX == start[i].cellX && p[i].cellY == start[i].cellY;
+                    const bool atEnd = p[i].cellX == end[i].cellX && p[i].cellY == end[i].cellY;
+                    own &= atStart || atEnd;
+                    onMap &= p[i].cellX >= 0 && p[i].cellY >= 0;
+                    if (i == 1) began |= atStart, finished |= atEnd;
+                }
+            }
+            check(own, "riderStraddle", k.name);
+            check(onMap, "riderStraddle", "off the map");
+            check(began && finished, "riderStraddle", "did not pass from its start cell to its end cell");
+        }
+    }
+}
+
 void riderLoop() {
     Glide g;
     ViewSnapshot s = snap({man(16, 16, 0, 0), man(24, 24, 0, 2), man(32, 32, 0, 1), man(40, 40, 0, 1),
@@ -297,6 +336,7 @@ int main() {
     noTime();
     rider();
     riderCell();
+    riderStraddle();
     riderLoop();
     mountDismount();
     clippedCorner();
