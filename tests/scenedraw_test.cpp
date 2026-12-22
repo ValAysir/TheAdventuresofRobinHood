@@ -1,6 +1,7 @@
 // Runs the real game, unseen and as fast as it goes, to its live view and
 // draws it there with SceneDraw: one pixel of every 5x6 block must be what the
-// classic renderer paints for the same moment. Then flat ground, which must hide
+// classic renderer paints for the same moment, and that must show no difference
+// from the game's own view, in a crowd standing on one spot too. Then flat ground, which must hide
 // the backdrop completely, and a few pieces by hand, with art packs: what they
 // replace, fades, seasons, resets and loading bit by bit.
 #define SDL_MAIN_HANDLED  // an ordinary main(), on Windows too
@@ -92,7 +93,10 @@ public:
             m.mouseChanged(true, press, release, false, false);
         }
         if (!layout_.world) return;
-        if (++live_ % 30 == 0 && layout_.scrollFx == layout_.scrollX && layout_.scrollFy == layout_.scrollY)
+        if (++live_ > 900) return;  // done: the game is about to stop
+        checkView(m);
+        if (live_ % 150 == 0 && live_ < 900) joinCrowd(m);
+        if (live_ % 30 == 0 && layout_.scrollFx == layout_.scrollX && layout_.scrollFy == layout_.scrollY)
             compareWithClassic(m);
         if (live_ == 450) wide_.setLook(1, -1);  // the rest of the pictures with the world shifted
         if (live_ == 900) {
@@ -105,9 +109,57 @@ public:
     void finish() {
         std::printf("%d pictures compared, %d with the view shifted\n", compared_, shifted_);
         check(compared_ >= 20 && shifted_ >= 5, "enough pictures compared");
+        std::printf("%d views compared with the game's own, %d with two on one spot, %d of them not by number\n", views_,
+                    sameSpot_, notByNumber_);
+        check(views_ >= 60 && sameSpot_ >= 20 && notByNumber_ >= 5, "enough views, with two on one spot");
     }
 
 private:
+    // Our drawing of the game's 8x8 view is what the game drew. (Anything else
+    // would count as extras, painted where the game has people, not we.)
+    void checkView(const Machine& m) {
+        const recomp::ViewSnapshot& s = m.viewSnapshot();
+        if (s.serial == seen_ || s.serial < settled_) return;
+        seen_ = s.serial;
+        ++views_;
+        if (wide_.lastMismatch()) std::printf("view %u: %d pixels differ\n", s.serial, wide_.lastMismatch());
+        check(wide_.lastMismatch() == 0, "our drawing of the view is the game's");
+        bool tied = false, notByNumber = false;
+        for (size_t i = 0; i < s.chars.size(); ++i)
+            for (size_t j = 0; j < i; ++j) {
+                const auto &a = s.chars[j], &b = s.chars[i];
+                if (!a.inView || !b.inView || a.frame == 0xFFFF || b.frame == 0xFFFF || a.wx != b.wx || a.wy != b.wy ||
+                    a.height != b.height)
+                    continue;
+                tied = true;
+                notByNumber |= a.order > b.order;
+            }
+        sameSpot_ += tied;
+        notByNumber_ += notByNumber;
+    }
+
+    // Take Robin, and so the camera, to villagers who start in pairs on one spot;
+    // to others each time, as the order in a pair depends on who else is in view.
+    void joinCrowd(Machine& m) {
+        const auto& chars = m.viewSnapshot().chars;
+        std::vector<size_t> doubles;
+        for (size_t i = 0; i < chars.size(); ++i)
+            if (chars[i].wx < 512 && chars[i].frame != 0xFFFF &&  // some wait off the map
+                std::any_of(chars.begin(), chars.begin() + std::ptrdiff_t(i), [&](const auto& c) {
+                    return c.frame != 0xFFFF && c.wx == chars[i].wx && c.wy == chars[i].wy;
+                }))
+                doubles.push_back(i);
+        check(!doubles.empty(), "there are villagers on one spot");
+        if (doubles.empty()) return;
+        const auto& to = chars[doubles[size_t(visits_++) % doubles.size()]];
+        const int robin = m.ds16(0x0004), x = to.wx - 16, y = to.wy;
+        m.setByte(uint16_t(0x0009 + 2 * robin), uint8_t(x));
+        m.setByte(uint16_t(0x000A + 2 * robin), uint8_t(x >> 8));
+        m.setByte(uint16_t(0x0059 + 2 * robin), uint8_t(y));
+        m.setByte(uint16_t(0x005A + 2 * robin), uint8_t(y >> 8));
+        settled_ = m.viewSnapshot().serial + 2;  // the game may be half way through a view
+    }
+
     void compareWithClassic(Machine& m) {
         std::vector<uint8_t> classic(size_t(WIDTH) * H);
         wide_.paint(m, screen_.data(), classic.data());
@@ -409,6 +461,8 @@ private:
     std::vector<uint8_t> screen_ = std::vector<uint8_t>(320 * H);
     Widescreen::Layout layout_;
     int frames_ = 0, live_ = 0, compared_ = 0, shifted_ = 0;
+    uint32_t seen_ = 0, settled_ = 0;  // snapshots, for checkView
+    int visits_ = 0, views_ = 0, sameSpot_ = 0, notByNumber_ = 0;
 };
 
 }  // namespace

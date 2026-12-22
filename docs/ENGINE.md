@@ -55,6 +55,7 @@ The port mirrors this split: `Game::tick()` at 50 Hz, a game update every 11 tic
 | `5136` | backdrop → ground cache `[2156]`; `5C59` draws layer 0 into it |
 | `5148` | ground cache → frame buffer `[2152]` |
 | `5A17` | project characters, build draw list `58FB` (count `58FA`), `5B23` bubble sort |
+| `58FB` | the draw list, back to front: one byte per character in the 8x8 view, its number. Sorted by cell y, cell x, height `00A9`, then screen y `59EB` as a signed byte. A full tie is swapped on every pass, so who is in front then depends on how many passes were made: take the order from the list (`ViewSnapshot::Ch::order`) |
 | `5C9F` | draw layers 1/2 and characters (`5D53` draws the next character if it's in this cell) |
 | `49A9` | 32×32 cube blit, `4AFC`/`4BCA` 16×16 sprite blit / mirrored |
 | `4C6F` | marker (colour 0x11 columns) over the selected character `[801B]` |

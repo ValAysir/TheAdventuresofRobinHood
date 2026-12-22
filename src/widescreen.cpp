@@ -101,7 +101,10 @@ void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* me
         if (a.mx != b.mx) return a.mx < b.mx;
         const int ha = s.chars[size_t(a.idx)].height, hb = s.chars[size_t(b.idx)].height;
         if (ha != hb) return ha < hb;
-        return a.py < b.py;
+        // As signed bytes in the original: 128 and lower down go behind 127.
+        const int ya = onlyView ? int8_t(a.py) : a.py, yb = onlyView ? int8_t(b.py) : b.py;
+        if (ya != yb) return ya < yb;
+        return s.chars[size_t(a.idx)].order < s.chars[size_t(b.idx)].order;
     });
 
     size_t next = 0;

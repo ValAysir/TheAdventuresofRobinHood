@@ -41,6 +41,10 @@ struct ViewSnapshot {
         bool mirrored = false, inView = false;
         int anchorFrame = -1;  // standing frame of the current facing (base + facing offset)
         int parent = -1;       // character this one rides on (DS:00F9), -1 none
+        // Its place in the game's draw list (DS:58FB), which decides who is in
+        // front of two on one spot. UNLISTED outside the 8x8 view.
+        static constexpr int UNLISTED = 255;
+        int order = UNLISTED;
     };
     std::vector<Ch> chars;
     uint32_t cubes = 0, men = 0, men2 = 0, ideo = 0;  // linear addresses of the graphics

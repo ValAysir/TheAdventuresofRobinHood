@@ -48,7 +48,10 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
             if (g != 0xFF) cubeAt(mx, my, 0, g);
         }
 
-    // Characters: project and sort like 0080:5A17 / 5B23.
+    // Characters: project and sort like 0080:5A17 / 5B23. Between two places
+    // positions carry rounding errors, which must not decide who is in front
+    // (it would change from frame to frame): compare them in 1/1024 pixels.
+    auto fine = [](double v) { return std::llround(v * 1024); };
     struct Placed { int idx; double px, py; };
     std::vector<Placed> placed;
     const int n = int(std::min(s.chars.size(), poses.size()));
@@ -62,8 +65,10 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
         const CharPose &pa = poses[size_t(a.idx)], &pb = poses[size_t(b.idx)];
         if (pa.cellY != pb.cellY) return pa.cellY < pb.cellY;
         if (pa.cellX != pb.cellX) return pa.cellX < pb.cellX;
-        if (pa.height != pb.height) return pa.height < pb.height;
-        return a.py < b.py;
+        const auto ha = fine(pa.height), hb = fine(pb.height), ya = fine(a.py), yb = fine(b.py);
+        if (ha != hb) return ha < hb;
+        if (ya != yb) return ya < yb;
+        return s.chars[size_t(a.idx)].order < s.chars[size_t(b.idx)].order;
     });
 
     size_t next = 0;

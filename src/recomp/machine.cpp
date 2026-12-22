@@ -529,6 +529,7 @@ void Machine::hook(Cpu& c, uint16_t routine) {
     v.chars.resize(size_t(n));
     for (int i = 0; i < n; ++i) {
         ViewSnapshot::Ch& ch = v.chars[size_t(i)];
+        ch.order = ViewSnapshot::Ch::UNLISTED;
         ch.wx = ds16(uint16_t(0x0009 + 2 * i));
         ch.wy = ds16(uint16_t(0x0059 + 2 * i));
         ch.height = ds8(uint16_t(0x00A9 + i));
@@ -549,6 +550,10 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         if (fall != 0xFF) f = -(int(fall) + (ch.inView ? 1 : 0) + 0x52);
         ch.frame = int16_t(f);
     }
+    // The draw list as 0080:5B23 left it: a byte per character in view, back to front.
+    const int listed = std::min<int>(ds8(0x58FA), n);
+    for (int k = 0; k < listed; ++k)
+        if (const int who = ds8(uint16_t(0x58FB + k)); who < n) v.chars[size_t(who)].order = k;
     ++v.serial;
 }
 

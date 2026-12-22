@@ -1,4 +1,5 @@
 // Displayed positions between game updates.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
@@ -299,6 +300,39 @@ void clippedCorner() {
     check(p.cellX == 3 && p.cellY == 3, "clippedCorner", "left the start cell before the position did");
 }
 
+// Two walking in step whose places tie in depth: the game's draw list settles
+// it, the same way on every frame.
+void inStep() {
+    const std::vector<uint8_t> mem(1);
+    for (const bool apart : {false, true})  // on one spot, or side by side
+        for (const int front : {0, 1}) {
+            Glide g;
+            int frames = 0, wrong = 0;
+            for (int step = 0; step < 40; ++step) {
+                const int at = 200 + 3 * step, down = 100 + 2 * step;
+                ViewSnapshot s = snap({man(at, down), man(at, down)});
+                std::fill(s.map.begin(), s.map.end(), 0xFF);
+                if (apart) { ++s.chars[1].wx; --s.chars[1].wy; }
+                s.camX = at / 8 - 4;
+                s.camY = down / 8 - 4;
+                for (int i = 0; i < 2; ++i) {
+                    s.chars[size_t(i)].frame = i;
+                    s.chars[size_t(i)].order = i == front;
+                }
+                for (int f = 0; f < 13; ++f) {
+                    const auto& poses = g.update(s, DT);
+                    if (poses[0].cellX != poses[1].cellX || poses[0].cellY != poses[1].cellY) continue;
+                    const auto list = buildScene(s, poses, mem.data(), {384, 128 * SX, 16 * SY, false});
+                    ++frames;
+                    wrong += list.size() != 2 || list[1].index != front;
+                }
+            }
+            check(frames > 200, "inStep", "enough frames in one cell");
+            check(wrong == 0, "inStep", "someone changed places");
+            if (wrong) std::printf("  %d of %d frames, apart %d, front %d\n", wrong, frames, apart, front);
+        }
+}
+
 void loadMidGlide() {
     Glide g;
     g.update(snap({man(16, 16)}), DT);
@@ -340,6 +374,7 @@ int main() {
     riderLoop();
     mountDismount();
     clippedCorner();
+    inStep();
     loadMidGlide();
     disabled();
     if (fails) return 1;

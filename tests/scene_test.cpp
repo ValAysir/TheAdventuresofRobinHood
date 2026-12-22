@@ -1,6 +1,7 @@
 // The layered scene must show what the classic renderer shows: paint the list
 // at 1:1 (one original pixel per 5x6 block) and compare it with renderWorld.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -175,6 +176,69 @@ void markerAboveView(const std::vector<uint8_t>& mem) {
           "marker above the view: the character is on screen");
 }
 
+// Two on exactly one spot: the game's draw list says who is in front, whatever
+// their numbers. Out of its view nobody is listed, and the later number is.
+void sameSpot(const std::vector<uint8_t>& mem) {
+    ViewSnapshot s;
+    std::fill(s.map.begin(), s.map.end(), 0xFF);
+    s.camX = s.camY = 10;
+    s.men = MEN; s.men2 = MEN2; s.cubes = CUBES; s.ideo = IDEO;
+    s.chars.resize(2);
+    for (int i = 0; i < 2; ++i) {
+        s.chars[size_t(i)].wx = s.chars[size_t(i)].wy = 100;
+        s.chars[size_t(i)].frame = 1 + i;
+    }
+    constexpr int NONE = ViewSnapshot::Ch::UNLISTED;
+    const int width = 384, ox = 128, oy = 16;
+    std::vector<uint8_t> pictures[2];
+    for (const auto& c : {std::array<int, 3>{0, 1, 2}, {1, 0, 1}, {NONE, NONE, 2}, {3, NONE, 2}, {NONE, 3, 1}}) {
+        s.chars[0].order = c[0];
+        s.chars[1].order = c[1];
+        const auto list = buildScene(s, restPoses(s), mem.data(), {width, ox * 5, oy * 6, false});
+        check(list.size() == 2 && list[1].index == c[2], "one spot: the scene has the right one in front");
+        for (const bool onlyView : {false, true}) {
+            std::vector<uint8_t> want(size_t(width) * H, FILL), got = want;
+            renderWorld(got.data(), width, H, ox, oy, mem.data(), s, onlyView, false);
+            check(paint(want, width, list, mem.data()) && compare(want, got, width) == 0,
+                  "one spot: renderWorld has the same one in front");
+            pictures[c[2] - 1] = got;
+        }
+    }
+    check(pictures[0] != pictures[1], "one spot: it can be seen who is in front");
+}
+
+// The original compares the byte it keeps a character's height on the screen in
+// as a signed one: 128 and lower down go behind 127. Its own view must show
+// that, or the difference passes for something extra it drew.
+void nearTheBottom(const std::vector<uint8_t>& mem) {
+    ViewSnapshot s;
+    std::fill(s.map.begin(), s.map.end(), 0xFF);
+    s.men = MEN; s.men2 = MEN2; s.cubes = CUBES; s.ideo = IDEO;
+    s.chars.resize(2);
+    for (int i = 0; i < 2; ++i) {
+        s.chars[size_t(i)].wx = 56 + 1;
+        s.chars[size_t(i)].wy = 48 + 2 + i;  // 127 and 128
+        s.chars[size_t(i)].frame = 1 + i;
+    }
+    auto draw = [&](std::vector<int> who, bool onlyView) {
+        ViewSnapshot one = s;
+        for (int i = 0; i < 2; ++i)
+            if (std::find(who.begin(), who.end(), i) == who.end()) one.chars[size_t(i)].frame = 0xFFFF;
+        std::vector<uint8_t> px(256 * 176, FILL);
+        renderWorld(px.data(), 256, 176, 0, 0, mem.data(), one, onlyView, false);
+        return px;
+    };
+    auto over = [&](std::vector<uint8_t> below, const std::vector<uint8_t>& above) {
+        for (size_t k = 0; k < above.size(); ++k)
+            if (above[k] != FILL) below[k] = above[k];
+        return below;
+    };
+    const auto a = draw({0}, true), b = draw({1}, true);
+    check(over(a, b) != over(b, a), "near the bottom: it can be seen who is in front");
+    check(draw({0, 1}, true) == over(b, a), "near the bottom: the original's own order in its view");
+    check(draw({0, 1}, false) == over(a, b), "near the bottom: the nearer one in front in the wide view");
+}
+
 // Positions between two units land on whole canvas pixels, and depth order and
 // hiding go by the pose's cell, not by where the character is drawn.
 void betweenCells(const std::vector<uint8_t>& mem) {
@@ -235,6 +299,8 @@ int main(int argc, char** argv) {
     matchesClassic(s, mem, dir);
     betweenCells(mem);
     markerAboveView(mem);
+    sameSpot(mem);
+    nearTheBottom(mem);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }
