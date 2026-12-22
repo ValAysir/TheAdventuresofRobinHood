@@ -52,6 +52,9 @@ struct ViewSnapshot {
         // (setExtraStep). 0 0: nowhere, since he stands, and for everybody else.
         int askX = 0, askY = 0;
         int wantX = 0, wantY = 0;  // the same at this moment, whether he steps or not
+        // Robin: the game moves him by whole units. The part of his last straight
+        // step it is still owed, for drawing him evenly; less than 1 on each axis.
+        double restX = 0, restY = 0;
     };
     std::vector<Ch> chars;
     uint32_t cubes = 0, men = 0, men2 = 0, ideo = 0;  // linear addresses of the graphics
@@ -176,6 +179,7 @@ private:
     bool inStepHook_ = false;
     double stepAccPrimary_ = 0, stepAccExtra_ = 0;
     int askX_ = 0, askY_ = 0;  // what they asked for at his last step
+    double restX_ = 0, restY_ = 0;  // what that step still owes him
     bool stepped_ = false;     // since the last snapshot, blocked or not
     // The way the stick asks for, -1 to 1 on each map axis.
     int wantX() const { return (stepPrimary_ == 0 || stepExtra_ == 0) - (stepPrimary_ == 3 || stepExtra_ == 3); }

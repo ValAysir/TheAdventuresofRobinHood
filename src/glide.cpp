@@ -11,6 +11,7 @@ using recomp::ViewSnapshot;
 
 namespace {
 constexpr double GLIDE_TIME = 11.0 / 50;  // one game update
+constexpr double HEADING_KEPT = 1;        // seconds the heading before is told, while pictures may load
 constexpr int CELL = 8;                   // units; a longer move is a jump, not a step
 
 bool isMan(int frame) { return frame >= 0 && frame < 480; }  // else smoke, or not shown
@@ -76,6 +77,7 @@ void Glide::noteFrames(const ViewSnapshot& s) {
 // where a move on one axis can mean several things, and before the first step.
 void Glide::walkOn(Walk& w, const ViewSnapshot::Ch& c, int facing) {
     const int dx = c.wx - w.wx, dy = c.wy - w.wy;
+    w.lastStep = false;
     const bool standing = c.frame == c.anchorFrame;
     if (c.askX != w.askX || c.askY != w.askY) {
         // Let go in the middle of a walk, he still takes a step or two, no longer split.
@@ -93,7 +95,8 @@ void Glide::walkOn(Walk& w, const ViewSnapshot::Ch& c, int facing) {
         const bool downY = w.heading == Heading::Left || w.heading == Heading::Down;
         const bool sameWay = (!dx || (dx > 0) == downX) && (!dy || (dy > 0) == downY);
         if (facing != w.facing || !sameWay || (oneAxis && w.lastSteps == 0)) w.heading = Heading::None;
-        if (oneAxis && w.lastSteps > 0) --w.lastSteps;
+        w.lastStep = oneAxis && w.lastSteps > 0;
+        if (w.lastStep) --w.lastSteps;
         // Facing neither way asked for, it is a late step of the walk before a turn.
         w.alongWall = oneAxis && c.askX && c.askY && facesAsked(facing, c.askX, c.askY);
     } else if (standing && facing != w.facing && facesAsked(facing, c.wantX, c.wantY)) {
@@ -103,10 +106,9 @@ void Glide::walkOn(Walk& w, const ViewSnapshot::Ch& c, int facing) {
         w.heading = Heading::None;  // turned, or sent another way and blocked there
     }
     if (standing) w.lastSteps = 0;  // the last one shows the standing frame
-    if (standing && !dx && !dy) w.alongWall = false;
 }
 
-void Glide::noteHeadings(const ViewSnapshot& s, const std::vector<int>& depths) {
+void Glide::noteHeadings(const ViewSnapshot& s, const std::vector<int>& depths, double dt) {
     const bool all = walks_.size() != s.chars.size();
     const bool sameUpdate = !all && s.serial == walksSerial_;  // drawn again
     walksSerial_ = s.serial;
@@ -124,7 +126,10 @@ void Glide::noteHeadings(const ViewSnapshot& s, const std::vector<int>& depths) 
         } else {
             const Heading was = w.heading;
             walkOn(w, c, facing);
-            if (w.heading != was) w.before = was;
+            if (w.heading != was) {
+                w.before = was;
+                w.age = 0;
+            }
         }
         w.wx = c.wx;
         w.wy = c.wy;
@@ -138,6 +143,8 @@ void Glide::noteHeadings(const ViewSnapshot& s, const std::vector<int>& depths) 
     for (size_t i = 0; i < walks_.size(); ++i) {
         poses_[i].heading = walks_[i].heading;
         poses_[i].headingBefore = walks_[i].before;
+        if (dt > 0) walks_[i].age += dt;
+        if (walks_[i].age >= HEADING_KEPT) walks_[i].before = Heading::None;
     }
 }
 
@@ -145,7 +152,7 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
     poses_ = restPoses(s);
     noteFrames(s);
     const std::vector<int> depths = rideDepths(s);
-    noteHeadings(s, depths);
+    noteHeadings(s, depths, dt);
     changed_.clear();
     if (!enabled_) {
         states_.clear();
@@ -217,6 +224,23 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
             cellOnTheWay(pose, st.fromCellX, st.fromCellY);
         }
 
+        // Straight steps come in whole units, by turns shorter and longer: with the
+        // rest he is owed they are even. An axis that didn't move was refused and
+        // keeps what it had, as he does after his walk, until he moves again.
+        const bool movedX = c.wx != st.wx, movedY = c.wy != st.wy;
+        if (snap || mount >= 0 || st.mount >= 0) {
+            st.rest = {};
+        } else if (c.askX && c.askY) {
+            if (movedX) st.rest.x = c.restX;
+            if (movedY) st.rest.y = c.restY;
+        } else if ((movedX || movedY) && !walks_[i].lastStep) {
+            st.rest = {};
+        }
+        const Point aim = mount >= 0 ? states_[size_t(mount)].restShown : st.rest;
+        if (boarding || setOff) st.restFrom = {st.restShown.x - aim.x, st.restShown.y - aim.y};
+        if (snap) st.restFrom = {};
+        st.restShown = {aim.x + st.restFrom.x * left, aim.y + st.restFrom.y * left};
+
         // The change of picture: whatever snaps, or turns to its mirror image,
         // shows the new one at once.
         if (snap || c.mirrored != st.mirrored || !isMan(c.frame)) {
@@ -260,6 +284,11 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         st.frame = c.frame;
         st.mirrored = c.mirrored;
         st.mount = mount;
+    }
+    // Last, so that depth order and hiding go by the game's units.
+    for (size_t i = 0; i < poses_.size(); ++i) {
+        poses_[i].x += states_[i].restShown.x;
+        poses_[i].y += states_[i].restShown.y;
     }
     return poses_;
 }

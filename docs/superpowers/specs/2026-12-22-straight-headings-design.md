@@ -33,6 +33,19 @@ file is optional.
   his standing frame, the turn already shows that heading. Any other turn ends the heading.
 * The rule is general, but only a character whose pack has such pictures is affected.
 
+## Even steps
+
+The game moves him by whole units, so straight steps alternate between a shorter and a longer one (1 and 2 units on
+each axis at ground speed). The fraction the port still owes him is in the snapshot, and with smooth motion he is drawn
+that much further on, so every full straight step covers the same distance. This is for drawing only, with any art.
+
+* He is drawn less than one unit on each axis from where he would be otherwise. Depth order and hiding ignore it.
+* An axis the game didn't move keeps the fraction it had, so nothing creeps along a wall.
+* Letting go, he keeps it through his last steps and while he stands. The next walk's first step takes it up, so
+  that one, and the first after a turn, can be shorter or longer. A walk of the game's own or getting on a mount
+  eases it out over one update; a jump drops it.
+* The classic drawing doesn't glide, so it is as before.
+
 ## Fallback
 
 "There" means that the pack has the file, loaded or not. While it loads, the nearest frame from the

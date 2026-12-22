@@ -811,7 +811,9 @@ void headingBefore() {
     w.go(1, 1);
     check(before() == Heading::Right, HEAD, "the one before");
     w.go(1, 1);
-    check(before() == Heading::Right, HEAD, "however long ago");
+    check(before() == Heading::Right, HEAD, "still, while pictures may be loading");
+    for (int k = 0; k < 5; ++k) w.go(1, 1);
+    check(before() == Heading::None, HEAD, "but not for good");
     w.go(2, 0);
     check(before() == Heading::Down, HEAD, "also of none");
 }
@@ -877,6 +879,168 @@ void headingReported() {
     check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::None, HEAD, "none");
 }
 
+// Robin as the machine moves him straight: whole units, the rest carried on.
+struct Stepper {
+    Glide even, plain;  // the second isn't told the rest
+    ViewSnapshot s = snap({man(200, 200), man(200, 200, 12, 0)});
+    double acc = 0;
+    int x = 0, y = 0;  // the way he walks
+    CharPose last{}, before{};
+    double most = 0, fastest = 0;  // away from the plain glide; on either axis in a frame
+    bool sameCells = true, together = true;
+
+    Stepper() {
+        s.chars[0].baseFrame = s.chars[0].anchorFrame = 0;
+        see();
+    }
+    ViewSnapshot::Ch& c() { return s.chars[0]; }
+    void see(int frames = 13) {
+        ++s.serial;
+        s.chars[1].wx = c().wx;
+        s.chars[1].wy = c().wy;
+        before = last;
+        for (int f = 0; f < frames; ++f) {
+            ViewSnapshot without = s;
+            without.chars[0].restX = without.chars[0].restY = 0;
+            const auto& all = even.update(s, 0.22 / 13);
+            const CharPose p = all[0], q = plain.update(without, 0.22 / 13)[0];
+            together &= near(p.x, all[1].x) && near(p.y, all[1].y);
+            most = std::max({most, std::fabs(p.x - q.x), std::fabs(p.y - q.y)});
+            sameCells &= p.cellX == q.cellX && p.cellY == q.cellY;
+            if (s.serial > 2) fastest = std::max({fastest, std::fabs(p.x - last.x), std::fabs(p.y - last.y)});
+            last = p;
+        }
+    }
+    void walk(int toX, int toY) {
+        if (toX != x || toY != y) acc = 0;
+        x = toX, y = toY;
+    }
+    // A step straight on, one the game may refuse on an axis.
+    void step(double size, bool freeX = true, bool freeY = true) {
+        acc += size;
+        const int n = int(acc);
+        acc -= n;
+        c().askX = c().wantX = x, c().askY = c().wantY = y;
+        c().restX = x * acc, c().restY = y * acc;
+        if (freeX) c().wx += x * n;
+        if (freeY) c().wy += y * n;
+        c().frame = c().frame == 1 ? 2 : 1;
+        see();
+    }
+    // Any other move, the stick let go.
+    void move(int dx, int dy, int frame) {
+        c().askX = c().askY = c().wantX = c().wantY = 0;
+        c().restX = c().restY = 0;
+        acc = 0;
+        c().wx += dx, c().wy += dy;
+        c().frame = frame;
+        see();
+    }
+    double dx() const { return last.x - before.x; }
+    double dy() const { return last.y - before.y; }
+};
+
+const char* const EVEN = "evenSteps";
+
+void evenSteps() {
+    const std::pair<int, int> ways[] = {{1, -1}, {-1, 1}, {1, 1}, {-1, -1}};
+    for (const double size : {2 * 0.70710678, 2 * 0.55901699, 2 * 1.11803399})
+        for (const auto& [x, y] : ways) {
+            Stepper r;
+            r.walk(x, y);
+            bool even = true;
+            for (int k = 0; k < 40; ++k) {
+                r.step(size);
+                even &= near(r.dx(), x * size) && near(r.dy(), y * size);
+            }
+            check(even, EVEN, "every step covers the same distance");
+            check(r.fastest < size / 13 + 1e-6, EVEN, "at one speed");
+            check(r.most > 0.5 && r.most < 1, EVEN, "less than a unit from the plain glide");
+            check(r.sameCells, EVEN, "the cells are the plain glide's");
+            check(r.together, EVEN, "whoever he carries comes along");
+
+            // Let go: one step on one axis, then he stands.
+            r.move(2 * x, 0, 0);
+            check(near(r.dx(), 2 * x) && near(r.dy(), 0), EVEN, "the last step");
+            for (int k = 0; k < 4; ++k) {
+                r.move(0, 0, 0);
+                check(near(r.dx(), 0) && near(r.dy(), 0), EVEN, "standing still");
+            }
+            // Set off again every way, and turn while walking.
+            for (const auto& [tx, ty] : ways) {
+                r.walk(tx, ty);
+                for (int k = 0; k < 7; ++k) r.step(size);
+                check(near(r.dx(), tx * size) && near(r.dy(), ty * size), EVEN, "even again after a turn");
+            }
+            check(r.fastest < (size + 1) / 13 + 1e-6 && r.most < 1 && r.sameCells, EVEN, "no jump at a turn");
+            r.move(0, 0, 0);
+            r.move(0, 2, 1);
+            check(near(r.last.x, r.c().wx) && near(r.last.y, r.c().wy), EVEN, "a walk of the game's: where it has him");
+            check(r.fastest < 3.0 / 13 + 1e-6 || size > 2, EVEN, "eased there");
+        }
+}
+
+void evenAtWalls() {
+    const double size = 2 * 0.70710678;
+    for (const bool onX : {true, false}) {
+        Stepper r;
+        r.walk(1, -1);
+        for (int k = 0; k < 6; ++k) r.step(size);
+        for (int k = 0; k < 20; ++k) {
+            r.step(size, onX, !onX);
+            check(near(onX ? r.dy() : r.dx(), 0), EVEN, "a blocked axis doesn't creep");
+            check(near(onX ? r.dx() : r.dy(), onX ? size : -size), EVEN, "and the other is even");
+        }
+        Stepper letGo = r;
+        letGo.move(onX ? 2 : 0, onX ? 0 : -2, 0);
+        check(near(onX ? letGo.dy() : letGo.dx(), 0), EVEN, "nor when he stops sliding");
+        letGo.move(0, 0, 0);
+        check(near(letGo.dx(), 0) && near(letGo.dy(), 0), EVEN, "and stands");
+        for (int k = 0; k < 10; ++k) {
+            r.step(size, false, false);
+            check(near(r.dx(), 0) && near(r.dy(), 0), EVEN, "stopped in a corner");
+        }
+        for (int k = 0; k < 3; ++k) r.step(size);
+        check(near(r.dx(), size) && near(r.dy(), -size), EVEN, "past the wall");
+        check(r.most < 1 && r.fastest < (size + 1) / 13 + 1e-6, EVEN, "no jump at a wall");
+    }
+}
+
+void evenEnds() {
+    auto exact = [](Stepper& r) { return r.last.x == r.c().wx && r.last.y == r.c().wy; };
+    auto walked = [] {
+        Stepper r;
+        r.walk(1, 1);
+        r.step(1.4);
+        r.step(1.4);
+        return r;
+    };
+    Stepper r = walked();
+    check(!exact(r), EVEN, "a rest is shown");
+    r.c().wx += 20;
+    r.see(1);
+    check(exact(r), EVEN, "a jump ends it");
+    r = walked();
+    r.even.reset();
+    r.see(1);
+    check(exact(r), EVEN, "the view returns, quick load");
+    r = walked();
+    r.even.setEnabled(false);
+    r.see(1);
+    check(exact(r), EVEN, "--no-smooth-motion");
+    // Onto a mount and off again, without a jump.
+    r = walked();
+    r.s.chars[1].parent = -1;
+    r.see();
+    r.fastest = 0;
+    r.c().parent = 1;
+    r.see();
+    check(near(r.last.x, r.c().wx) && r.fastest < 1.0 / 13 + 1e-6, EVEN, "eased onto a mount");
+    r.c().parent = -1;
+    r.see();
+    check(near(r.last.x, r.c().wx) && near(r.last.y, r.c().wy) && r.fastest < 1.0 / 13 + 1e-6, EVEN, "and off it");
+}
+
 void disabled() {
     Glide g;
     g.update(snap({man(16, 16)}), DT);
@@ -929,6 +1093,9 @@ int main() {
     headingBefore();
     headingEnds();
     headingReported();
+    evenSteps();
+    evenAtWalls();
+    evenEnds();
     disabled();
     if (fails) return 1;
     std::printf("glide: all passed\n");

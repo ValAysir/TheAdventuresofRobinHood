@@ -975,7 +975,51 @@ private:
         };
         auto now = [&]() -> const auto& { return m.viewSnapshot().chars[size_t(robin)]; };
         m.setByte(uint16_t(0x00F9 + robin), 0xFF);  // on foot
+        // The camera follows him a cell at a time, with a view drawn for each: no update of his.
+        const int camX = m.ds16(0x2200);
+        m.setExtraStep(1, 0);
+        update(1, -1, 0);
+        for (int k = 1; k <= 3; ++k) {
+            word(0x2200, camX + k);
+            newView(m);
+            check(now().askX == 1 && now().askY == -1, "a moving camera doesn't end the request");
+        }
+        newView(m);
+        check(now().askX == 0, "standing does");
+        word(0x2200, camX + 4);
+        update(1, -1, 0);
+        newView(m);
+        check(now().askX == 1, "nor does it if it moves before the update's own view");
+        newView(m);
+        check(now().askX == 0, "standing does then too");
+        word(0x2200, camX);
+        newView(m);
+
+        // The rest of a split step, by the way he goes.
+        auto near = [](double a, double b) { return a > b - 1e-6 && a < b + 1e-6; };
+        for (const auto& [primary, extra, sx, sy] : {std::array{1, 0, 1, -1}, std::array{3, 2, -1, 1},
+                                                     std::array{0, 2, 1, 1}, std::array{3, 1, -1, -1}}) {
+            m.setExtraStep(-1, -1);
+            m.setExtraStep(primary, extra);
+            auto step = [&, facing = primary](bool his) {
+                m.setByte(uint16_t(0x00D1 + robin), uint8_t(his ? facing : 0xFF));
+                recomp::Cpu c = m.cpu();
+                c.si = uint16_t(robin);
+                c.set_axl(2);
+                m.hook(c, 0x6331);
+                m.setExtraStep(-1, -1);  // let go before the view is drawn: the step was still split
+                m.setByte(uint16_t(0x00D1 + robin), uint8_t(facing));
+                newView(m);
+            };
+            step(true);
+            check(near(now().restX, sx * 0.41421356) && near(now().restY, sy * 0.41421356), "the rest of a step");
+            m.setExtraStep(primary, extra);
+            step(false);
+            check(now().restX == 0 && now().restY == 0, "a step that isn't split has none");
+        }
+
         m.setExtraStep(-1, -1);
+        update(0, 0, 0);
         update(0, 0, 0);
         check(now().askX == 0 && now().askY == 0 && now().wantX == 0 && now().wantY == 0, "nothing asked for");
         m.setExtraStep(1, 0);

@@ -474,6 +474,7 @@ void Machine::extraStep(Cpu& c) {
     if (ch != ds16(0x0004) || ch >= 40) return;
     askX_ = wantX();
     askY_ = wantY();
+    restX_ = restY_ = 0;
     stepped_ = true;
     if (stepExtra_ < 0) return;
     const uint16_t dirAt = uint16_t(0x00D1 + ch);
@@ -491,6 +492,9 @@ void Machine::extraStep(Cpu& c) {
     const int primary = int(stepAccPrimary_), extra = int(stepAccExtra_);
     stepAccPrimary_ -= primary;
     stepAccExtra_ -= extra;
+    auto along = [&](int dir) { return dir == stepPrimary_ ? stepAccPrimary_ : dir == stepExtra_ ? stepAccExtra_ : 0; };
+    restX_ = along(0) - along(3);
+    restY_ = along(2) - along(1);
 
     const Cpu saved = c;
     if (extra != 0) {
@@ -520,6 +524,9 @@ void Machine::hook(Cpu& c, uint16_t routine) {
     std::copy_n(mem_.begin() + back, v.backdrop.size(), v.backdrop.begin());
     std::copy_n(mem_.begin() + map, v.map.size(), v.map.begin());
     for (int i = 0; i < 60; ++i) v.attrs[size_t(i)] = ds8(uint16_t(0x223D + i));
+    // To recentre, the camera moves a cell at a time and the view is drawn for
+    // each (0080:5BF0): the same update, seen again.
+    const bool panned = v.camX != ds16(0x2200) || v.camY != ds16(0x2202);
     v.camX = ds16(0x2200);
     v.camY = ds16(0x2202);
     v.phase = ds8(0x2204);
@@ -544,6 +551,7 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         const uint8_t parent = ds8(uint16_t(0x00F9 + i));
         ch.parent = parent < n ? parent : -1;
         ch.askX = ch.askY = ch.wantX = ch.wantY = 0;
+        ch.restX = ch.restY = 0;
         ch.anchorFrame = ch.baseFrame = -1;
         ch.facingOffset = ds8(uint16_t(0x02D9 + i));
         if (base == 0xFFFF) { ch.frame = 0xFFFF; continue; }
@@ -559,13 +567,15 @@ void Machine::hook(Cpu& c, uint16_t routine) {
     }
     if (const size_t robin = ds16(0x0004); robin < v.chars.size()) {
         ViewSnapshot::Ch& ch = v.chars[robin];
-        if (!stepped_ && ch.frame == ch.anchorFrame) askX_ = askY_ = 0;  // his walk is over
+        if (!panned && !stepped_ && ch.frame == ch.anchorFrame) askX_ = askY_ = 0;  // his walk is over
+        ch.restX = restX_;
+        ch.restY = restY_;
         ch.askX = askX_;
         ch.askY = askY_;
         ch.wantX = wantX();
         ch.wantY = wantY();
     }
-    stepped_ = false;
+    if (!panned) stepped_ = false;
     // The draw list as 0080:5B23 left it: a byte per character in view, back to front.
     const int listed = std::min<int>(ds8(0x58FA), n);
     for (int k = 0; k < listed; ++k)

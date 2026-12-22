@@ -27,7 +27,7 @@ public:
 private:
     struct Point { double x = 0, y = 0, height = 0; };
     struct State {
-        CharPose shown{};                // at the last update
+        CharPose shown{};                // at the last update, without the rest
         int wx = 0, wy = 0, height = 0;  // the game's position at the last update
         bool visible = false;
         int mount = -1;                  // what it rode at the last update
@@ -35,6 +35,10 @@ private:
         Point from;                      // on foot: where the glide started
         int fromCellX = 0, fromCellY = 0;
         Point lag;                       // riding: distance from the seat when it got on
+        // What its last straight steps are still owed (Ch::restX): it is drawn
+        // that much further on.
+        Point rest, restShown;           // to arrive with, and now
+        Point restFrom;                  // how far from it when the glide started
         int frame = 0xFFFF;              // the game's picture at the last update
         bool mirrored = false;
         int fromFrame = -1;              // the one it is changing from, -1: none
@@ -43,7 +47,7 @@ private:
         double stepElapsed = 0;
     };
     void noteFrames(const recomp::ViewSnapshot& s);
-    void noteHeadings(const recomp::ViewSnapshot& s, const std::vector<int>& depths);
+    void noteHeadings(const recomp::ViewSnapshot& s, const std::vector<int>& depths, double dt);
 
     std::vector<State> states_;
     struct Seen { int frame = -1, before = -1, base = -1; };
@@ -55,7 +59,9 @@ private:
         bool visible = false;
         int askX = 0, askY = 0;
         int lastSteps = 0;         // that may still come after the stick was let go
+        bool lastStep = false;     // the last move was one of those
         bool alongWall = false;    // sent straight, he moved on one axis only
+        double age = 0;            // seconds with this heading
     };
     static void walkOn(Walk& w, const recomp::ViewSnapshot::Ch& c, int facing);
     std::vector<Walk> walks_;

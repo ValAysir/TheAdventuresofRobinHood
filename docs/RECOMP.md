@@ -166,6 +166,9 @@ when a character moves more than one cell on either axis, appears or disappears,
 view returns. Riders follow their mount. Depth order and hiding use the displayed cell.
 Clicks and targeting use the game's positions.
 
+Walking straight, Robin is drawn further on by the fraction of a unit `extraStep` still owes him
+(`restX`/`restY` in the snapshot), so his steps look even.
+
 `Glide` also times each change of character frame over the same 0.22 s: the frame before and a
 progress from 0 to 1, passed on in `CharPose` and `Piece`. `SceneDraw` picks picture
 floor(progress × (K + 1)) of the K in-betweens. Whatever snaps, or turns to a mirrored facing,
