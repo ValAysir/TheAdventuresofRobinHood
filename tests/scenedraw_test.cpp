@@ -958,6 +958,8 @@ private:
         };
         Glide g;
         int x = 200, y = 200, dir = 1;
+        // As 0080:267B does at the start of each update, before it draws anything.
+        auto nextUpdate = [&] { m.setByte(0x2204, m.ds8(0x2204) ^ 1); };
         auto update = [&](int dx, int dy, int pose) {
             if (dx || dy) {
                 // Only told of the step, not moved by it: it isn't the way he faces.
@@ -970,6 +972,7 @@ private:
             word(0x0059 + 2 * robin, y += dy);
             m.setByte(uint16_t(0x00D1 + robin), uint8_t(dir));
             m.setByte(uint16_t(0x02B1 + robin), uint8_t(pose));
+            nextUpdate();
             newView(m);
             return g.update(m.viewSnapshot(), 0.22)[size_t(robin)].heading;
         };
@@ -985,13 +988,21 @@ private:
             check(now().askX == 1 && now().askY == -1, "a moving camera doesn't end the request");
         }
         newView(m);
-        check(now().askX == 0, "standing does");
-        word(0x2200, camX + 4);
+        check(now().askX == 1, "nor does the update's own view after it");
+        nextUpdate();
+        newView(m);
+        check(now().askX == 0, "an update standing does");
+        word(0x2200, camX + 4);  // the only view of an update may be one of those
         update(1, -1, 0);
+        check(now().askX == 1, "he stepped");
+        nextUpdate();
         newView(m);
-        check(now().askX == 1, "nor does it if it moves before the update's own view");
+        check(now().askX == 0, "and in the next update he didn't");
+        update(1, -1, 0);
+        nextUpdate();
+        word(0x2200, camX + 5);
         newView(m);
-        check(now().askX == 0, "standing does then too");
+        check(now().askX == 0, "nor in one seen only as the camera moves");
         word(0x2200, camX);
         newView(m);
 

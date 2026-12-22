@@ -180,7 +180,7 @@ private:
     double stepAccPrimary_ = 0, stepAccExtra_ = 0;
     int askX_ = 0, askY_ = 0;  // what they asked for at his last step
     double restX_ = 0, restY_ = 0;  // what that step still owes him
-    bool stepped_ = false;     // since the last snapshot, blocked or not
+    bool stepped_ = false;     // since the first view of the last update, blocked or not
     // The way the stick asks for, -1 to 1 on each map axis.
     int wantX() const { return (stepPrimary_ == 0 || stepExtra_ == 0) - (stepPrimary_ == 3 || stepExtra_ == 3); }
     int wantY() const { return (stepPrimary_ == 2 || stepExtra_ == 2) - (stepPrimary_ == 1 || stepExtra_ == 1); }

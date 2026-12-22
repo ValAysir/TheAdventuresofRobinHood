@@ -240,6 +240,8 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         if (boarding || setOff) st.restFrom = {st.restShown.x - aim.x, st.restShown.y - aim.y};
         if (snap) st.restFrom = {};
         st.restShown = {aim.x + st.restFrom.x * left, aim.y + st.restFrom.y * left};
+        pose.restX = st.restShown.x;
+        pose.restY = st.restShown.y;
 
         // The change of picture: whatever snaps, or turns to its mirror image,
         // shows the new one at once.
@@ -284,11 +286,6 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         st.frame = c.frame;
         st.mirrored = c.mirrored;
         st.mount = mount;
-    }
-    // Last, so that depth order and hiding go by the game's units.
-    for (size_t i = 0; i < poses_.size(); ++i) {
-        poses_[i].x += states_[i].restShown.x;
-        poses_[i].y += states_[i].restShown.y;
     }
     return poses_;
 }

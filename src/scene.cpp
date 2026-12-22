@@ -33,7 +33,7 @@ std::vector<CharPose> restPoses(const ViewSnapshot& s) {
 }
 
 SpritePos spritePos(const ViewSnapshot& s, const CharPose& pose) {
-    const double rx = pose.x - s.camX * 8, ry = pose.y - s.camY * 8;
+    const double rx = pose.x + pose.restX - s.camX * 8, ry = pose.y + pose.restY - s.camY * 8;
     return {(60 + rx - ry) * 2, 20 + rx + ry - pose.height};
 }
 
@@ -65,20 +65,24 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
     // positions carry rounding errors, which must not decide who is in front
     // (it would change from frame to frame): compare them in 1/1024 pixels.
     auto fine = [](double v) { return std::llround(v * 1024); };
-    struct Placed { int idx; double px, py; };
+    struct Placed { int idx; double px, py, depth; };
     std::vector<Placed> placed;
     const int n = int(std::min(s.chars.size(), poses.size()));
     for (int i = 0; i < n; ++i) {
         const CharPose& p = poses[size_t(i)];
         if (p.cellX < 0 || p.cellY < 0 || p.cellX >= 64 || p.cellY >= 64) continue;
         const SpritePos at = spritePos(s, p);
-        placed.push_back({i, at.x, at.y});
+        // By depth it stands where it would without the rest: that must not
+        // decide who is in front, nor break the ties the game's list settles.
+        CharPose without = p;
+        without.restX = without.restY = 0;
+        placed.push_back({i, at.x, at.y, spritePos(s, without).y});
     }
     std::stable_sort(placed.begin(), placed.end(), [&](const Placed& a, const Placed& b) {
         const CharPose &pa = poses[size_t(a.idx)], &pb = poses[size_t(b.idx)];
         if (pa.cellY != pb.cellY) return pa.cellY < pb.cellY;
         if (pa.cellX != pb.cellX) return pa.cellX < pb.cellX;
-        const auto ha = fine(pa.height), hb = fine(pb.height), ya = fine(a.py), yb = fine(b.py);
+        const auto ha = fine(pa.height), hb = fine(pb.height), ya = fine(a.depth), yb = fine(b.depth);
         if (ha != hb) return ha < hb;
         if (ya != yb) return ya < yb;
         return s.chars[size_t(a.idx)].order < s.chars[size_t(b.idx)].order;

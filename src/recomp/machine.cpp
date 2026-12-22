@@ -524,11 +524,12 @@ void Machine::hook(Cpu& c, uint16_t routine) {
     std::copy_n(mem_.begin() + back, v.backdrop.size(), v.backdrop.begin());
     std::copy_n(mem_.begin() + map, v.map.size(), v.map.begin());
     for (int i = 0; i < 60; ++i) v.attrs[size_t(i)] = ds8(uint16_t(0x223D + i));
-    // To recentre, the camera moves a cell at a time and the view is drawn for
-    // each (0080:5BF0): the same update, seen again.
-    const bool panned = v.camX != ds16(0x2200) || v.camY != ds16(0x2202);
     v.camX = ds16(0x2200);
     v.camY = ds16(0x2202);
+    // The game flips the phase once an update (0080:267B), before it draws. An
+    // update can have several views: to recentre, the camera moves a cell at a
+    // time with one for each (0080:5BF0).
+    const bool newUpdate = v.phase != ds8(0x2204);
     v.phase = ds8(0x2204);
     v.cubes = farPtr(0x2166);
     v.men = farPtr(0x216A);
@@ -567,7 +568,7 @@ void Machine::hook(Cpu& c, uint16_t routine) {
     }
     if (const size_t robin = ds16(0x0004); robin < v.chars.size()) {
         ViewSnapshot::Ch& ch = v.chars[robin];
-        if (!panned && !stepped_ && ch.frame == ch.anchorFrame) askX_ = askY_ = 0;  // his walk is over
+        if (newUpdate && !stepped_ && ch.frame == ch.anchorFrame) askX_ = askY_ = 0;  // his walk is over
         ch.restX = restX_;
         ch.restY = restY_;
         ch.askX = askX_;
@@ -575,7 +576,7 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         ch.wantX = wantX();
         ch.wantY = wantY();
     }
-    if (!panned) stepped_ = false;
+    if (newUpdate) stepped_ = false;
     // The draw list as 0080:5B23 left it: a byte per character in view, back to front.
     const int listed = std::min<int>(ds8(0x58FA), n);
     for (int k = 0; k < listed; ++k)

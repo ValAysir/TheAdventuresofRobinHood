@@ -27,7 +27,7 @@ public:
 private:
     struct Point { double x = 0, y = 0, height = 0; };
     struct State {
-        CharPose shown{};                // at the last update, without the rest
+        CharPose shown{};                // at the last update
         int wx = 0, wy = 0, height = 0;  // the game's position at the last update
         bool visible = false;
         int mount = -1;                  // what it rode at the last update

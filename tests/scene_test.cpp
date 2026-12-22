@@ -292,6 +292,53 @@ void betweenCells(const std::vector<uint8_t>& mem) {
     check(list.size() == 2, "not hidden when the pose's cell is another");
 }
 
+// What a straight walker is still owed moves his picture, never the order.
+void restIgnored(const std::vector<uint8_t>& mem) {
+    ViewSnapshot s;
+    s.men = MEN;
+    std::fill(s.map.begin(), s.map.end(), uint8_t(0xFF));
+    s.camX = s.camY = 20;
+    s.chars.assign(2, {});
+    for (const bool sameSpot : {true, false})
+        for (const int walker : {0, 1})
+            for (const int front : {0, 1})
+                for (const double rest : {0.9, -0.9}) {  // after walking down, or up
+                    for (int i = 0; i < 2; ++i) {
+                        auto& c = s.chars[size_t(i)];
+                        c.wx = c.wy = 24 * 8 + 4;
+                        c.frame = i;
+                        c.order = i == front;
+                    }
+                    if (!sameSpot) ++s.chars[size_t(front)].wx;  // nearer to us
+                    std::vector<CharPose> poses = restPoses(s);
+                    const SceneView view{320, 320, 96, false};
+                    const auto plain = buildScene(s, poses, mem.data(), view);
+                    poses[size_t(walker)].restX = poses[size_t(walker)].restY = rest;
+                    s.marker = walker;
+                    const auto with = buildScene(s, poses, mem.data(), view);
+                    s.marker = -1;
+                    std::vector<Piece> men, beam;
+                    for (const Piece& p : with) (p.kind == Piece::Sprite ? men : beam).push_back(p);
+                    if (plain.size() != 2 || men.size() != 2 || beam.empty()) {
+                        check(false, "both are there");
+                        continue;
+                    }
+                    check(plain[1].index == front && men[1].index == front, "the rest doesn't change who is in front");
+                    for (size_t k = 0; k < 2; ++k) {
+                        const int by = men[k].index == walker ? int(std::lround(2 * rest * SY)) : 0;
+                        check(men[k].x == plain[k].x && std::abs(men[k].y - plain[k].y - by) <= 1,
+                              "it moves his picture, nobody else's");
+                    }
+                    const Piece& his = men[0].index == walker ? men[0] : men[1];
+                    const auto base = [&] {  // the beam ends at his top, to a whole original pixel
+                        int bottom = 0;
+                        for (const Piece& b : beam) bottom = std::max(bottom, b.y + b.h);
+                        return bottom;
+                    }();
+                    check(std::abs(base - SY - his.y) <= SY / 2 + 1, "and the marker's beam");
+                }
+}
+
 // Walking straight: which picture to look for, and where it stands.
 void headings(ViewSnapshot s, const std::vector<uint8_t>& mem) {
     std::fill(s.map.begin(), s.map.end(), uint8_t(0xFF));
@@ -400,6 +447,7 @@ int main(int argc, char** argv) {
     sameSpot(mem);
     nearTheBottom(mem);
     headings(s, mem);
+    restIgnored(mem);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

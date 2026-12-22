@@ -887,7 +887,7 @@ struct Stepper {
     int x = 0, y = 0;  // the way he walks
     CharPose last{}, before{};
     double most = 0, fastest = 0;  // away from the plain glide; on either axis in a frame
-    bool sameCells = true, together = true;
+    bool sameCells = true, together = true, apart = true;
 
     Stepper() {
         s.chars[0].baseFrame = s.chars[0].anchorFrame = 0;
@@ -903,8 +903,11 @@ struct Stepper {
             ViewSnapshot without = s;
             without.chars[0].restX = without.chars[0].restY = 0;
             const auto& all = even.update(s, 0.22 / 13);
-            const CharPose p = all[0], q = plain.update(without, 0.22 / 13)[0];
-            together &= near(p.x, all[1].x) && near(p.y, all[1].y);
+            CharPose p = all[0];
+            const CharPose q = plain.update(without, 0.22 / 13)[0];
+            together &= near(p.restX, all[1].restX) && near(p.restY, all[1].restY) && p.x == all[1].x && p.y == all[1].y;
+            apart &= p.x == q.x && p.y == q.y && q.restX == 0 && q.restY == 0;
+            p.x += p.restX, p.y += p.restY;  // where he is drawn
             most = std::max({most, std::fabs(p.x - q.x), std::fabs(p.y - q.y)});
             sameCells &= p.cellX == q.cellX && p.cellY == q.cellY;
             if (s.serial > 2) fastest = std::max({fastest, std::fabs(p.x - last.x), std::fabs(p.y - last.y)});
@@ -957,6 +960,7 @@ void evenSteps() {
             check(r.fastest < size / 13 + 1e-6, EVEN, "at one speed");
             check(r.most > 0.5 && r.most < 1, EVEN, "less than a unit from the plain glide");
             check(r.sameCells, EVEN, "the cells are the plain glide's");
+            check(r.apart, EVEN, "and so is the rest of the place, but for what he is owed");
             check(r.together, EVEN, "whoever he carries comes along");
 
             // Let go: one step on one axis, then he stands.

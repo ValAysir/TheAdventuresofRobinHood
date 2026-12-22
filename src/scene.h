@@ -26,6 +26,9 @@ struct CharPose {
     double step = 1;
     Heading heading = Heading::None;  // walks straight, or stands after it
     Heading headingBefore = Heading::None;  // the one before that
+    // Walking straight in whole units, he is drawn this much further on to look
+    // even. Not part of x and y: order and hiding don't go by it.
+    double restX = 0, restY = 0;
 };
 
 // Which of `count` in-between pictures, spread evenly over a change, to show:
@@ -61,7 +64,7 @@ struct SceneView {
 };
 
 // Where a character's 16x16 sprite goes: its top-left in original pixels from
-// the game's view-buffer origin (0080:5A17), before any centring.
+// the game's view-buffer origin (0080:5A17), before any centring. With the rest.
 struct SpritePos { double x, y; };
 SpritePos spritePos(const recomp::ViewSnapshot& s, const CharPose& pose);
 
