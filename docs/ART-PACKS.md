@@ -28,9 +28,9 @@ say where it is:
 robinhood --art-pack "path/to/my pack"
 ```
 
-The art shows in the widescreen view only. The window starts in the 4:3 shape, which keeps
-the old drawing, so **press F11** (or Alt+Enter) on a widescreen display, or drag the window
-wider. While playing, **F8** switches between your art and the original.
+The art shows in the widescreen view only. The window starts wide enough for it; a window
+dragged to the old 4:3 shape, or `--no-widescreen`, keeps the old drawing. F11 (or Alt+Enter)
+fills the screen. While playing, **F8** switches between your art and the original.
 
 The game keeps the pictures it has read, so a changed file may not show until you close the
 game and start it again.
@@ -42,6 +42,7 @@ game and start it again.
 | `tiles/spring/00.png` .. `59.png` | 160 x 192 | the blocks the world is built from |
 | `tiles/summer/`, `tiles/autumn/`, `tiles/winter/` | 160 x 192 | the same blocks in the other seasons |
 | `characters/000.png` .. `479.png` | 80 x 96 | every animation frame of everybody |
+| `characters/AAA-BBB/1.png` .. `12.png` | 80 x 96 | extra pictures between two frames (section 5); not in the template |
 | `icons/00.png` .. `99.png` | 80 x 96 | small pictures; used only where the game shows one in the world |
 | `backdrop.png` | 1280 x 1200 | the leafy surround behind the world |
 
@@ -68,7 +69,42 @@ both sides, every other copy mirrored.
 
 When the game fades the screen, your art is darkened with it.
 
-## 5. Frame numbers
+## 5. In-between pictures
+
+The original shows a new frame about 4.5 times a second. To make a movement smoother, add
+pictures between two frames. For the change from frame 001 to frame 002, make the folder
+`characters/001-002` with `1.png`, `2.png` and so on in it:
+
+* Folder names have three digits, a dash and three digits. File names have no leading zeros.
+* Use 1 to 12 pictures. Number them from 1 without a gap: those after a gap aren't used, and
+  the log says so.
+* They are spread evenly over the 0.22 seconds until the game's next frame. Five pictures show
+  for about 0.04 seconds each: first frame 001, then 1 to 5, then frame 002.
+* 001-002 and 002-001 are different changes with a folder each. A walk that goes back and
+  forth between two frames needs both; with five pictures in each it has 12 in all.
+* Walking **away**, and each **other action**, uses other frame numbers, so each needs its own
+  folders. So does **turning** between the front and the back view. The mirrored directions
+  use the same pictures, mirrored; a turn to a mirrored direction has no in-betweens.
+* Paint frames 001 and 002 too. Without them the change starts and ends with the original art.
+
+Any change without a folder goes straight to the new frame, as before. So do characters who
+appear or jump to another place, and everyone with `--no-smooth-motion`.
+
+To see which changes the game really makes, let it write a list after a while of playing
+(7200 drawings are about two minutes at 60 a second):
+
+```
+robinhood --script "7200:frames"
+```
+
+The log (section 8) then has a line for each change, the most frequent first, such as
+`[frames] 001-002 57 Robin`: seen 57 times, and it was Robin. Lines without a name are
+everybody else, in view or not.
+
+The pictures load in the background when the game starts, after the ones in view. Each takes
+60 KB of graphics memory: 2,000 of them take 123 MB.
+
+## 6. Frame numbers
 
 To find a frame, make picture sheets of the original art (give it a new folder, as it
 overwrites files of the same names):
@@ -84,7 +120,7 @@ python3 tools/rhassets.py extract "../the-adventures-of-robin-hood" "../art-shee
 * `cubes/CUBES0.png` to `CUBES3.png` hold the tiles, 10 to a row. CUBES0 is spring,
   CUBES1 **winter**, CUBES2 **summer** and CUBES3 **autumn**.
 
-## 6. Tile numbers
+## 7. Tile numbers
 
 "Ground", "middle" and "top" are the map's three layers. They show where the map puts a tile
 when a new game starts; the game can change the map as the story goes on.
@@ -157,18 +193,18 @@ when a new game starts; the game can change the map as the story goes on.
 | 58 | ground |  |
 | 59 | middle |  |
 
-## 7. When something is wrong
+## 8. When something is wrong
 
 The game never stops because of a pack.
 
 A file is read, and a bad one logged, only when its piece first comes into view, so an empty
-log doesn't prove that the whole pack is good. With `--classic-graphics`, `--no-widescreen`
+log doesn't prove that the whole pack is good. (In-betweens are all read soon after the start.) With `--classic-graphics`, `--no-widescreen`
 or no graphics acceleration the pack isn't opened at all.
 
 * A file that is missing shows the original.
 * A file of the wrong size, or one that can't be read, shows the original, and the log gets
   one line, for example `Art pack: characters/010.png: 81x96 instead of 80x96, using the
-  original`.
+  original`. In place of a bad in-between, the nearer of its two frames shows.
 * If the folder holds nothing with a name from the table in section 3, the log says
   `nothing usable`. Check that `tiles`, `characters` and the rest are directly inside it, not
   one folder further down.

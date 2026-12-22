@@ -69,13 +69,13 @@ included in this repository.
   to the window: even pixels and finer scrolling (`docs/RECOMP.md`, Scene canvas)
 - Characters glide between the game's 4.5 updates a second (`--no-smooth-motion` for the
   original hops), and drawing follows the display's refresh rate
-- Optional full-colour art, one PNG per piece, with a template to paint over
-  (`docs/ART-PACKS.md`)
+- Optional full-colour art, one PNG per piece, with a template to paint over, and extra
+  pictures between the game's animation frames (`docs/ART-PACKS.md`)
 
 The new drawing is used by the widescreen live view only. A 4:3 window, `--no-widescreen`,
 the title and other pictures, the map and the status screen use the previous drawing, as
-does a computer without graphics acceleration. **The window starts in the 4:3 shape:** press
-F11 on a widescreen display, or make the window wider, to see the new drawing.
+does a computer without graphics acceleration. The window starts at 16:10, so the new drawing
+shows from the start; F11 fills the screen.
 
 **Next:** rumble, button remapping.
 
@@ -114,6 +114,7 @@ from milestones 1–2). Resize the window or go fullscreen and the view widens t
 
 | Option | Effect |
 |--------|--------|
+| `--scale N` | size of the starting window: N × 384×240 (default 3), or N × 320×240 with `--no-widescreen`; smaller if it wouldn't fit the desktop |
 | `--classic-graphics` | the previous drawing, at the original resolution |
 | `--no-smooth-motion` | characters hop as in the original |
 | `--art-pack DIR` | full-colour art from `DIR` (without it: a folder `hd` next to the program); F8 switches between it and the original while playing |

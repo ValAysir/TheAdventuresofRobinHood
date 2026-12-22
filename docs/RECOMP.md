@@ -140,12 +140,24 @@ shape, so tiles meet without seams), then scaled once, smoothly, to the window.
   they come into view, a few milliseconds a frame. A restart (quick load, new game) rebuilds
   the textures made from the game's memory and keeps the pack's, its tiles only if the
   season is the same. A device reset drops everything.
+* **In-betweens** (`characters/AAA-BBB/`) are loaded within the same time per frame once the
+  pieces in view are in, until all are. Each is a 160 × 96 texture (the picture and its mirror
+  image), 61,440 bytes. If the driver refuses one, no more of them are loaded, but the other
+  pieces still are.
+* **The window** starts at 384 × 240 times `--scale` (320 × 240 with `--no-widescreen`),
+  smaller if it and its borders wouldn't fit the desktop's usable part.
 
 **Gliding** (`src/glide.cpp`). The game moves characters once per update (11 ticks, 0.22 s).
 The displayed position travels to the new one in a straight line over that time. It snaps
 when a character moves more than one cell on either axis, appears or disappears, or the live
 view returns. Riders follow their mount. Depth order and hiding use the displayed cell.
 Clicks and targeting use the game's positions.
+
+`Glide` also times each change of character frame over the same 0.22 s: the frame before and a
+progress from 0 to 1, passed on in `CharPose` and `Piece`. `SceneDraw` picks picture
+floor(progress × (K + 1)) of the K in-betweens. Whatever snaps, or turns to a mirrored facing,
+shows the new frame at once. A change that arrives early starts from the last game frame. All
+pictures of a change are centred like the new frame.
 
 **Pacing** (`src/recomp/pacing.h`). With a display that presenting waits for, the frontend is
 called once per refresh (above 240 Hz, every second or later one); otherwise 60 times a

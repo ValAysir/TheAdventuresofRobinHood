@@ -163,7 +163,11 @@ Script commands for tests: `hkey F5` presses a key the port handles; `state` als
 `status=`, `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE`
 the scene canvas (widescreen live view only), `devicereset` acts as if the graphics
 device had lost its textures, and `targetsreset` as if it had lost only the canvas, which
-Direct3D 9 does whenever the window changes size.
+Direct3D 9 does whenever the window changes size. `frames` lists every change from one
+character frame to another so far, as `AAA-BBB`, how often it happened, and `Robin` if it was
+his: the folders worth painting in-betweens for (`docs/ART-PACKS.md`). It counts everybody on
+the map, most frequent first, on the widescreen live view only and not with
+`--no-smooth-motion`; the lines go to `robinhood.log` too.
 
 ## Calendar (`src/calendar.cpp`)
 
