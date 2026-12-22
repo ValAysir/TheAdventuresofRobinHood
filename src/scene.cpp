@@ -1,0 +1,114 @@
+#include "scene.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "widescreen.h"
+
+namespace rh {
+
+using recomp::ViewSnapshot;
+
+namespace {
+constexpr int SX = 5, SY = 6;           // canvas pixels per original pixel
+constexpr int CANVAS_H = 200 * SY;
+}  // namespace
+
+std::vector<CharPose> restPoses(const ViewSnapshot& s) {
+    std::vector<CharPose> poses;
+    poses.reserve(s.chars.size());
+    for (const auto& c : s.chars)
+        poses.push_back({double(c.wx), double(c.wy), double(c.height), c.wx >> 3, c.wy >> 3});
+    return poses;
+}
+
+std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>& poses, const uint8_t* mem,
+                              const SceneView& view) {
+    std::vector<Piece> out;
+    const int canvasW = view.width * SX;
+    auto add = [&](Piece::Kind kind, Art art, int index, int x, int y, int w, int h, bool mirrored) {
+        if (x + w <= 0 || x >= canvasW || y + h <= 0 || y >= CANVAS_H) return;
+        out.push_back({kind, art, index, x, y, w, h, mirrored});
+    };
+    auto cubeAt = [&](int mx, int my, int layer, uint8_t c) {
+        // 0080:49A9, as in renderWorld
+        const int cx = mx - s.camX, cy = my - s.camY;
+        add(Piece::Sprite, Art::Cube, c % 60, view.originX + (7 + cx - cy) * 16 * SX,
+            view.originY + (4 + cx + cy - 2 * layer) * 8 * SY, 32 * SX, 32 * SY, false);
+    };
+    auto animated = [&](uint8_t c) { return (c < 60 && (s.attrs[c] & 0x80)) ? uint8_t(c + s.phase) : c; };
+
+    for (int my = 0; my < 64; ++my)
+        for (int mx = 0; mx < 64; ++mx) {
+            const uint8_t g = s.map[size_t((my * 64 + mx) * 4)];
+            if (g != 0xFF) cubeAt(mx, my, 0, g);
+        }
+
+    // Characters: project and sort like 0080:5A17 / 5B23.
+    struct Placed { int idx; double px, py; };
+    std::vector<Placed> placed;
+    const int n = int(std::min(s.chars.size(), poses.size()));
+    for (int i = 0; i < n; ++i) {
+        const CharPose& p = poses[size_t(i)];
+        if (p.cellX < 0 || p.cellY < 0 || p.cellX >= 64 || p.cellY >= 64) continue;
+        const double rx = p.x - s.camX * 8, ry = p.y - s.camY * 8;
+        placed.push_back({i, (60 + rx - ry) * 2, 20 + rx + ry - p.height});
+    }
+    std::stable_sort(placed.begin(), placed.end(), [&](const Placed& a, const Placed& b) {
+        const CharPose &pa = poses[size_t(a.idx)], &pb = poses[size_t(b.idx)];
+        if (pa.cellY != pb.cellY) return pa.cellY < pb.cellY;
+        if (pa.cellX != pb.cellX) return pa.cellX < pb.cellX;
+        if (pa.height != pb.height) return pa.height < pb.height;
+        return a.py < b.py;
+    });
+
+    size_t next = 0;
+    for (int my = 0; my < 64; ++my) {
+        for (int mx = 0; mx < 64; ++mx) {
+            const uint8_t* cell = &s.map[size_t((my * 64 + mx) * 4)];
+            const bool layer1 = cell[1] != 0xFF;
+            if (layer1) cubeAt(mx, my, 1, animated(cell[1]));
+            const bool hidden = layer1 && cell[1] < 60 && !(s.attrs[cell[1]] & 0x10);
+            for (; next < placed.size(); ++next) {
+                const Placed& p = placed[next];
+                const CharPose& pose = poses[size_t(p.idx)];
+                if (pose.cellX != mx || pose.cellY != my) break;
+                const auto& c = s.chars[size_t(p.idx)];
+                if (p.idx == s.marker) {
+                    // 0080:4C6F: columns from the top of the view, halving in
+                    // height away from the centre. None if the character is
+                    // above the top (halving a negative never reaches zero).
+                    const int top = int(std::lround(p.py));
+                    auto column = [&](int dx, int len) {
+                        add(Piece::Beam, Art::Cube, 0, view.originX + int(std::lround(SX * (p.px + dx))),
+                            view.originY, SX, (len + 1) * SY, false);
+                    };
+                    if (top >= 0) {
+                        for (int k = 0, len = top;; ++k, len >>= 1) {
+                            column(8 - k, len);
+                            if ((len >> 1) == 0) break;
+                        }
+                        for (int k = 1, len = top >> 1; len; ++k, len >>= 1) column(8 + k, len);
+                    }
+                }
+                if (hidden || c.frame == 0xFFFF) continue;
+                Art art = Art::Man;
+                int index = c.frame;
+                if (c.frame < 0) {
+                    art = Art::Icon;
+                    index = -c.frame;
+                    if (index >= 100) continue;
+                } else if (index >= 480) {
+                    continue;
+                }
+                const int shift = (view.centreSprites && c.frame >= 0) ? spriteShift(mem, s, p.idx) : 0;
+                add(Piece::Sprite, art, index, view.originX + int(std::lround(SX * p.px)) + shift * SX,
+                    view.originY + int(std::lround(SY * p.py)), 16 * SX, 16 * SY, c.mirrored);
+            }
+            if (cell[2] != 0xFF) cubeAt(mx, my, 2, animated(cell[2]));
+        }
+    }
+    return out;
+}
+
+}  // namespace rh

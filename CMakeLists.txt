@@ -91,6 +91,7 @@ add_executable(robinhood
   src/savemenu.cpp
   src/calendar.cpp
   src/widescreen.cpp
+  src/scene.cpp
   src/report.cpp
   src/recomp/cpu.cpp
   src/recomp/machine.cpp
@@ -140,6 +141,15 @@ else()
 endif()
 get_filename_component(RH_TEST_DATA "${RH_ISOVGA_EXE}" DIRECTORY)
 add_test(NAME sprite_centring COMMAND sprite_centring_test "${RH_TEST_DATA}" 0 40)
+
+add_executable(scene_test tests/scene_test.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
+target_include_directories(scene_test PRIVATE src src/generated)
+if(TARGET SDL2::SDL2-static)
+  target_link_libraries(scene_test PRIVATE SDL2::SDL2-static)
+else()
+  target_link_libraries(scene_test PRIVATE SDL2::SDL2)
+endif()
+add_test(NAME scene COMMAND scene_test "${RH_TEST_DATA}")
 
 add_executable(padmap_test tests/padmap_test.cpp src/padmap.cpp)
 target_include_directories(padmap_test PRIVATE src)

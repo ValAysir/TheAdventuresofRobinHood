@@ -43,6 +43,7 @@ float feetCentre(const uint8_t* px) {
             if (px[y * 16 + x]) { lo = std::min(lo, x); hi = std::max(hi, x); }
     return (lo + hi) / 2.0f;
 }
+}  // namespace
 
 // Shift that puts the feet of the facing's standing frame at the box centre
 // (7.5); mirrored frames need the opposite shift.
@@ -58,7 +59,6 @@ int spriteShift(const uint8_t* mem, const ViewSnapshot& s, int idx) {
     const int shift = std::clamp(int(std::lround(7.5f - a)), -6, 6);
     return c.mirrored ? -shift : shift;
 }
-}  // namespace
 
 void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* mem, const ViewSnapshot& s,
                  bool onlyView, bool centreSprites) {

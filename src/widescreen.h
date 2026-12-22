@@ -27,6 +27,9 @@ namespace rh {
 void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* mem,
                  const recomp::ViewSnapshot& s, bool onlyView, bool centreSprites = false);
 
+// The horizontal shift centreSprites gives character idx, in original pixels.
+int spriteShift(const uint8_t* mem, const recomp::ViewSnapshot& s, int idx);
+
 class Widescreen {
 public:
     explicit Widescreen(const Picture& screenFrame) : frame_(screenFrame) {}

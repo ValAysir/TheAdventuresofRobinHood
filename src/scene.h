@@ -1,0 +1,41 @@
+// What the live view shows, as an ordered list of pieces for the layered
+// renderer: the order and projection of renderWorld, on a canvas with 5 x 6
+// pixels per original pixel. No SDL here.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "recomp/machine.h"
+
+namespace rh {
+
+// Where a character is drawn. x and y are map units (1/8 cell) and may fall
+// between two; cellX/cellY decide depth order and hiding.
+struct CharPose { double x, y, height; int cellX, cellY; };
+
+// Cube: index into the season's cubes (0-59). Man: 0-479, MEN2 from 240. Icon: 0-99.
+enum class Art { Cube, Man, Icon };
+
+struct Piece {
+    enum Kind { Sprite, Beam } kind;  // Beam: a solid column of the marker's beam; art and index unused
+    Art art;
+    int index;
+    int x, y, w, h;  // canvas pixels, top-left
+    bool mirrored;
+};
+
+struct SceneView {
+    int width;             // of the view, original pixels
+    int originX, originY;  // where the game's view-buffer origin lands, canvas pixels
+    bool centreSprites;
+};
+
+// Every character where the snapshot has it, one pose per character.
+std::vector<CharPose> restPoses(const recomp::ViewSnapshot& s);
+
+// The pieces to draw, back to front. poses[i] belongs to s.chars[i]; mem is the
+// machine's memory (only needed to centre sprites).
+std::vector<Piece> buildScene(const recomp::ViewSnapshot& s, const std::vector<CharPose>& poses, const uint8_t* mem,
+                              const SceneView& view);
+
+}  // namespace rh
