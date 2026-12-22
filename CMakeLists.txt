@@ -182,6 +182,11 @@ add_executable(pacing_test tests/pacing_test.cpp)
 target_include_directories(pacing_test PRIVATE src)
 add_test(NAME pacing COMMAND pacing_test)
 
+add_executable(window_test tests/window_test.cpp src/video.cpp src/assets.cpp)
+target_include_directories(window_test PRIVATE src)
+target_link_libraries(window_test PRIVATE ${RH_SDL2})
+add_test(NAME window COMMAND window_test)
+
 add_executable(padmap_test tests/padmap_test.cpp src/padmap.cpp)
 target_include_directories(padmap_test PRIVATE src)
 add_test(NAME padmap COMMAND padmap_test)

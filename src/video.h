@@ -16,12 +16,20 @@ namespace rh {
 // The palette as opaque SDL_PIXELFORMAT_ARGB8888 values.
 std::array<uint32_t, 256> argbColours(const Palette& pal);
 
+struct WindowBorders { int top = 0, left = 0, bottom = 0, right = 0; };
+
+// Where a w x h window opens: in the middle of the desktop's usable part, made
+// smaller in the same shape if it and its borders wouldn't fit.
+SDL_Rect startingWindow(int w, int h, const SDL_Rect& usable, const WindowBorders& borders);
+
 class Video {
 public:
     static constexpr int W = 320, H = 200, MAX_W = 640;
+    static constexpr int WIDE_W = 384;  // the picture's width in a 16:10 window
 
-    // headless: a hidden window and SDL's software renderer.
-    bool init(const std::string& title, int scale, bool fullscreen, bool headless = false);
+    // The window starts at width x 240 times scale, or as much as fits the
+    // desktop. headless: a hidden window and SDL's software renderer.
+    bool init(const std::string& title, int width, int scale, bool fullscreen, bool headless = false);
     void shutdown();
 
     uint8_t* pixels() { return fb_.data(); }  // stride = width()
@@ -65,6 +73,8 @@ private:
     int width_ = W, texWidth_ = 0;
     double fakeHz_ = 0;
     SDL_Rect lastDst_{0, 0, 1, 1};
+    int askedW_ = 0, askedH_ = 0;  // the starting window, until its borders are allowed for
+    void fitBorders();
     void show(SDL_Texture* frame);
     void displayRect(int ow, int oh, SDL_Rect& dst) const;
     Palette pal_;

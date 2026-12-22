@@ -15,15 +15,30 @@ std::array<uint32_t, 256> argbColours(const Palette& pal) {
     return argb;
 }
 
-bool Video::init(const std::string& title, int scale, bool fullscreen, bool headless) {
+SDL_Rect startingWindow(int w, int h, const SDL_Rect& usable, const WindowBorders& borders) {
+    const int roomW = std::max(1, usable.w - borders.left - borders.right);
+    const int roomH = std::max(1, usable.h - borders.top - borders.bottom);
+    const double fit = std::min({1.0, double(roomW) / w, double(roomH) / h});
+    w = std::clamp(int(w * fit + 0.5), 1, roomW);
+    h = std::clamp(int(h * fit + 0.5), 1, roomH);
+    return {usable.x + borders.left + (roomW - w) / 2, usable.y + borders.top + (roomH - h) / 2, w, h};
+}
+
+bool Video::init(const std::string& title, int width, int scale, bool fullscreen, bool headless) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     if (headless) flags |= SDL_WINDOW_HIDDEN;
     if (const char* hz = headless ? std::getenv("RH_FAKE_HZ") : nullptr) fakeHz_ = std::max(0.0, std::atof(hz));
-    window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                               W * scale, 240 * scale, flags);
+    SDL_Rect at{int(SDL_WINDOWPOS_CENTERED), int(SDL_WINDOWPOS_CENTERED), width * scale, 240 * scale}, usable;
+    const bool fit = !headless && SDL_GetDisplayUsableBounds(0, &usable) == 0;
+    if (fit) at = startingWindow(width * scale, 240 * scale, usable, {});
+    window_ = SDL_CreateWindow(title.c_str(), at.x, at.y, at.w, at.h, flags);
     if (!window_) return false;
+    if (fit) {
+        askedW_ = width * scale;
+        askedH_ = 240 * scale;
+    }
     if (!headless) {
         // Render targets are for the scene canvas; the classic picture does without.
         const Uint32 wanted = SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC;
@@ -32,7 +47,21 @@ bool Video::init(const std::string& title, int scale, bool fullscreen, bool head
     }
     if (!renderer_) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer_) return false;
-    return renderer_ != nullptr;
+    if (!fullscreen) fitBorders();  // now, as making the renderer may make the window anew
+    return true;
+}
+
+// Only once there is a window with borders can the system say how thick they are.
+void Video::fitBorders() {
+    WindowBorders b;
+    SDL_Rect usable;
+    if (askedW_ > 0 && SDL_GetWindowBordersSize(window_, &b.top, &b.left, &b.bottom, &b.right) == 0 &&
+        SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(window_)), &usable) == 0) {
+        const SDL_Rect at = startingWindow(askedW_, askedH_, usable, b);
+        SDL_SetWindowSize(window_, at.w, at.h);
+        SDL_SetWindowPosition(window_, at.x, at.y);
+    }
+    askedW_ = 0;  // from now on its size is the player's business
 }
 
 bool Video::softwareRendering() const {
@@ -164,6 +193,10 @@ bool Video::saveCanvasBMP(SDL_Texture* canvas, const std::string& path) {
 void Video::toggleFullscreen() {
     const bool fs = SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN_DESKTOP;
     SDL_SetWindowFullscreen(window_, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    if (fs && askedW_ > 0) {  // it started in fullscreen: a window for the first time
+        SDL_PumpEvents();     // X11 tells of the borders in an event
+        fitBorders();
+    }
 }
 
 }  // namespace rh

@@ -56,7 +56,8 @@ const char* kUsage =
         "robinhood [options] [DATA_FOLDER]\n"
         "  --data DIR        folder with the original DOS files (ISOVGA.EXE, *.GFX, ...)\n"
         "  --lang E|F|G|I    language of the rules file (default E)\n"
-        "  --scale N         initial window scale (default 3)\n"
+        "  --scale N         size of the starting window: N x 384x240 (default 3), smaller\n"
+        "                    if it wouldn't fit the desktop; N x 320x240 with --no-widescreen\n"
         "  --fullscreen\n"
         "  --shot FILE.bmp   render one frame headlessly and exit (testing)\n"
         "  --shot-state S    title|world|aerial|paused|gallery\n"
@@ -80,8 +81,8 @@ const char* kUsage =
         "  --no-calendar     hide the Year / Season / Day panel\n"
         "  --gradient-text   keep the original shaded speech text\n"
         "  --wav FILE        also record the audio to a WAV file\n"
-        "New drawing and art packs: widescreen live view only (press F11). 4:3 windows\n"
-        "(the default), title, map and status screen keep the old drawing.\n";
+        "New drawing and art packs: widescreen live view only. 4:3 windows, title, map\n"
+        "and status screen keep the old drawing.\n";
 
 void usage() {
     std::puts(kUsage);
@@ -217,7 +218,8 @@ int main(int argc, char** argv) {
     if (!o.viewer) try {
         auto videoPtr = std::make_unique<Video>();
         Video& video = *videoPtr;
-        if (!video.init("The Adventures of Robin Hood", o.scale, o.fullscreen, o.headless)) {
+        if (!video.init("The Adventures of Robin Hood", o.widescreen ? Video::WIDE_W : Video::W, o.scale,
+                        o.fullscreen, o.headless)) {
             reportError((std::string("Could not open a window: ") + SDL_GetError()).c_str(), nullptr);
             SDL_Quit();
             return 1;
@@ -268,7 +270,7 @@ int main(int argc, char** argv) {
 
         auto videoPtr = std::make_unique<Video>();
         Video& video = *videoPtr;
-        if (!video.init("The Adventures of Robin Hood", o.scale, o.fullscreen)) {
+        if (!video.init("The Adventures of Robin Hood", Video::W, o.scale, o.fullscreen)) {
             reportError((std::string("Could not open a window: ") + SDL_GetError()).c_str(), nullptr);
             return 1;
         }
