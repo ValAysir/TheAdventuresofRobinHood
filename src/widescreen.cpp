@@ -115,9 +115,10 @@ void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* me
             while (next < placed.size() && placed[next].my == my && placed[next].mx == mx) {
                 const Placed& p = placed[next++];
                 const auto& c = s.chars[size_t(p.idx)];
-                if (p.idx == s.marker) {
+                if (p.idx == s.marker && p.py >= 0) {
                     // 0080:4C6F: a beam of colour 0x11 from the top of the view,
-                    // columns halving in height away from the centre.
+                    // columns halving in height away from the centre. None if the
+                    // character is above the top (halving a negative never ends).
                     auto column = [&](int x, int len) {
                         for (int y = 0; y <= len; ++y)
                             if (ox + x >= 0 && ox + x < dw && oy + y >= 0 && oy + y < dh) dst[(oy + y) * dw + ox + x] = 0x11;

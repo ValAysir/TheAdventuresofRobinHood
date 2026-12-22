@@ -153,6 +153,28 @@ void matchesClassic(ViewSnapshot& s, std::vector<uint8_t>& mem, const DataDir& d
     check(men > 0 && icons > 0 && beams > 0, "test scenes must hold characters, icons and a beam");
 }
 
+// The widescreen view shows rows above the view buffer's top, so the marker can
+// be up there. It has no beam then, but is still drawn (and nothing hangs).
+void markerAboveView(const std::vector<uint8_t>& mem) {
+    ViewSnapshot s;
+    std::fill(s.map.begin(), s.map.end(), 0xFF);
+    s.camX = s.camY = 10;
+    s.men = MEN; s.men2 = MEN2; s.cubes = CUBES; s.ideo = IDEO;
+    s.chars.resize(1);
+    s.chars[0].wx = s.chars[0].wy = 68;  // py = -4
+    s.chars[0].frame = 1;
+    s.marker = 0;
+    const int width = 384, ox = 128, oy = 96;
+    std::vector<uint8_t> want(size_t(width) * H, FILL), got = want;
+    renderWorld(want.data(), width, H, ox, oy, mem.data(), s, false, false);
+    const auto list = buildScene(s, restPoses(s), mem.data(), {width, ox * 5, oy * 6, false});
+    check(paint(got, width, list, mem.data()) && compare(want, got, width) == 0,
+          "marker above the view: scene matches renderWorld");
+    check(list.size() == 1 && list[0].kind == Piece::Sprite, "marker above the view: the character and no beam");
+    check(std::count(want.begin(), want.end(), FILL) < std::ptrdiff_t(want.size()),
+          "marker above the view: the character is on screen");
+}
+
 // Positions between two units land on whole canvas pixels, and depth order and
 // hiding go by the pose's cell, not by where the character is drawn.
 void betweenCells(const std::vector<uint8_t>& mem) {
@@ -188,12 +210,6 @@ void betweenCells(const std::vector<uint8_t>& mem) {
     check(list.size() == 1 && list[0].art == Art::Cube, "hidden in the pose's cell");
     list = buildScene(s, {{92, 100, 0, 11, 11}}, mem.data(), view);
     check(list.size() == 2, "not hidden when the pose's cell is another");
-
-    // A marker above the view's top has no beam (and must not hang).
-    s.marker = 0;
-    list = buildScene(s, {{80, 80, 40, 10, 10}}, mem.data(), view);
-    check(list.size() == 2 && list[0].kind == Piece::Sprite && list[1].kind == Piece::Sprite,
-          "no beam when the marker is above the view");
 }
 
 }  // namespace
@@ -218,6 +234,7 @@ int main(int argc, char** argv) {
 
     matchesClassic(s, mem, dir);
     betweenCells(mem);
+    markerAboveView(mem);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }
