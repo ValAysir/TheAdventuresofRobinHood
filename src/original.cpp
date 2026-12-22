@@ -10,8 +10,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <sstream>
+#include <map>
 #include <memory>
+#include <sstream>
+#include <utility>
 #include <vector>
 
 #include "artpack.h"
@@ -205,6 +207,15 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     }
     Glide glide;
     glide.setEnabled(opt.smoothMotion);
+    // Where the characters are drawn now. Counts the changes of frame on the
+    // way: how often each was seen, Robin's (true) apart from the others'.
+    std::map<std::pair<bool, std::pair<int, int>>, int> frameChanges;
+    auto posesNow = [&](recomp::Machine& m, double dt) -> const std::vector<CharPose>& {
+        const std::vector<CharPose>& poses = glide.update(m.viewSnapshot(), dt);
+        const size_t robin = m.ds16(0x0004);
+        for (const Glide::Change& c : glide.changed()) ++frameChanges[{c.who == robin, {c.from, c.to}}];
+        return poses;
+    };
     std::vector<uint8_t> uiOnBlack, uiOnWhite, uiMask;  // the UI layer, see drawStage
     bool statusUp = false;  // the status screen (Robin's portrait) is showing
     std::vector<uint8_t> screen320(Video::W * Video::H);
@@ -438,7 +449,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (thumbDue) takeThumb(m);
         SDL_Texture* canvas = nullptr;
         if (staged) {
-            const std::vector<CharPose>& poses = glide.update(m.viewSnapshot(), cdt);
+            const std::vector<CharPose>& poses = posesNow(m, cdt);
             if (!opt.headless) {
                 canvas = drawStage(m, poses);
                 if (!canvas && !classic) {
@@ -702,9 +713,20 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 prepareFrame(m, true);
                 SDL_Texture* canvas = nullptr;
                 if (onStage(statusScreenShown(screen320.data())))
-                    canvas = drawStage(m, glide.update(m.viewSnapshot(), 0));
+                    canvas = drawStage(m, posesNow(m, 0));
                 if (!canvas || !video.saveCanvasBMP(canvas, s.a))
                     std::fprintf(stderr, "[shotscene f%d] no scene canvas: %s not written\n", frameNo, s.a.c_str());
+            } else if (s.cmd == "frames") {  // changes of frame so far, the most frequent first
+                std::vector<std::pair<int, std::string>> lines;
+                for (const auto& [change, count] : frameChanges) {
+                    char line[64];
+                    std::snprintf(line, sizeof line, "[frames] %03d-%03d %d%s", change.second.first,
+                                  change.second.second, count, change.first ? " Robin" : "");
+                    lines.push_back({count, line});
+                }
+                std::stable_sort(lines.begin(), lines.end(),
+                                 [](const auto& a, const auto& b) { return a.first > b.first; });
+                for (const auto& line : lines) logLine(line.second.c_str());
             } else if (s.cmd == "devicereset") {
                 texturesLost();
             } else if (s.cmd == "targetsreset") {

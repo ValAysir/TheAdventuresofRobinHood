@@ -18,7 +18,7 @@ struct OriginalOptions {
     // stick X Y (left stick, -1..1) | shotscene FILE.bmp (the scene canvas) |
     // devicereset (as if the graphics device had lost its textures) |
     // targetsreset (as if only its render targets, as Direct3D 9 does when the
-    // window changes size)
+    // window changes size) | frames (the changes of character frame so far)
     std::string script;
     bool sound = true;
     bool widescreen = true;  // widen the world view to the window's shape

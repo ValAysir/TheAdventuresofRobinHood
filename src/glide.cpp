@@ -127,7 +127,7 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         } else if (c.frame != st.frame) {
             st.fromFrame = isMan(st.frame) ? st.frame : -1;
             st.changeElapsed = 0;
-            if (st.fromFrame >= 0) changed_.push_back(i);
+            if (st.fromFrame >= 0) changed_.push_back({i, st.fromFrame, c.frame});
         }
         if (st.fromFrame >= 0) {
             st.changeElapsed = std::min(st.changeElapsed + dt, GLIDE_TIME);

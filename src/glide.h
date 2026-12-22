@@ -18,8 +18,10 @@ public:
     // valid until the next call.
     const std::vector<CharPose>& update(const recomp::ViewSnapshot& s, double dt);
 
-    // The characters whose change of frame began with the last update().
-    const std::vector<size_t>& changed() const { return changed_; }
+    // The changes of frame that began with the last update(), without those
+    // that show the new frame at once.
+    struct Change { size_t who; int from, to; };
+    const std::vector<Change>& changed() const { return changed_; }
 
 private:
     struct Point { double x = 0, y = 0, height = 0; };
@@ -39,7 +41,7 @@ private:
     };
     std::vector<State> states_;
     std::vector<CharPose> poses_;
-    std::vector<size_t> changed_;
+    std::vector<Change> changed_;
     bool enabled_ = true;
 };
 

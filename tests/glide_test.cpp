@@ -449,8 +449,9 @@ void reported() {
     Glide g;
     g.update(showing(1), DT);
     check(g.changed().empty(), "reported", "nothing changed yet");
-    g.update(showing(2), 0);
-    check(g.changed() == std::vector<size_t>{0}, "reported", "a change");
+    g.update(showing(2), 5);  // over at once, but it did happen
+    const auto& now = g.changed();
+    check(now.size() == 1 && now[0].who == 0 && now[0].from == 1 && now[0].to == 2, "reported", "a change");
     g.update(showing(2), DT);
     check(g.changed().empty(), "reported", "reported twice");
     g.update(showing(3, 16, true), DT);
