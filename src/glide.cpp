@@ -46,8 +46,19 @@ std::vector<int> rideDepths(const ViewSnapshot& s) {
 }
 }  // namespace
 
+void Glide::noteFrames(const ViewSnapshot& s) {
+    if (seen_.size() != s.chars.size()) seen_.assign(s.chars.size(), Seen());
+    for (size_t i = 0; i < seen_.size(); ++i) {
+        const int frame = s.chars[i].frame;
+        if (frame == 0xFFFF) seen_[i] = Seen();  // it may come back as somebody else
+        else if (isMan(frame) && frame != seen_[i].frame) seen_[i] = {frame, seen_[i].frame};
+        poses_[i].before = seen_[i].before;
+    }
+}
+
 const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
     poses_ = restPoses(s);
+    noteFrames(s);
     changed_.clear();
     if (!enabled_) {
         states_.clear();

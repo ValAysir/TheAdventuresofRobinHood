@@ -44,7 +44,10 @@ public:
     // The next one to load in the background, -1 for none.
     int next();
     // Is there room to load `id`? If one has to go first, drop is that one, else
-    // -1. For pieces in view more may go than for the background.
+    // -1; nothing has changed until dropped(). For a piece in view anything not
+    // drawn just now may go. For the background, only what nobody about uses, or
+    // for a frame also in-betweens: never one in-between for another of those
+    // present, which would go round in circles.
     bool makeRoom(int id, bool inView, int& drop);
 
     void loaded(int id);

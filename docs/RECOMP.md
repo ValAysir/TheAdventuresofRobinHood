@@ -141,13 +141,18 @@ shape, so tiles meet without seams), then scaled once, smoothly, to the window.
   the textures made from the game's memory and keeps the pack's, its tiles only if the
   season is the same. A device reset drops everything.
 * **Character pictures** (`src/artcache.cpp` decides, `SceneDraw` loads) are loaded within the
-  same time per frame: first the pieces in view, then the in-betweens playing, then everything
-  the characters in or near the view use, all their frames before any in-betweens. What one uses
-  is its sheet, from its base frame (`DS:0261`) over both facings (`DS:02D9` apart), and the
-  folders `AAA-BBB` with AAA in it. At most 256 MB are held (30,720 bytes each). Over that, the
-  ones unused for longest go, never one drawn in the last two seconds. If those present need
-  more than that, the least important aren't loaded until they are to be drawn. If the driver
-  refuses an in-between, no more of them are loaded, but the other pieces still are.
+  same time per frame: first the pieces in view, then the in-between each running change should
+  show now, then the rest of those changes, then everything the characters in or near the view
+  use: all their frames, then their in-betweens, the player's first, then those in view, then
+  those near it. What one uses is its sheet, from its base frame (`DS:0261`) over both facings
+  (`DS:02D9` apart), and the folders `AAA-BBB` with AAA in it. At most 256 MB are held (30,720
+  bytes each). Over that, one goes for each that comes: of those nobody present uses the
+  longest unused, then in-betweens of those present, and only then their frames, again the
+  longest undrawn first; never one drawn in the last two seconds. In the background, an
+  in-between never replaces one of somebody present: if they need more than fits, the rest load
+  when they are to be drawn. While a frame isn't in yet, the character's frame before it stays.
+  If the driver refuses an in-between, no more of them are loaded, but the other pieces still
+  are.
 * Mirrored characters are the same texture drawn with `SDL_FLIP_HORIZONTAL`. At its own size and
   whole-pixel positions that samples every pixel at its centre in SDL's Direct3D and OpenGL
   renderers, as unflipped, and is exact in the software renderer. (The game's own art is scaled

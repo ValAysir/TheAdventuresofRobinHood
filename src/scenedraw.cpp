@@ -179,7 +179,13 @@ SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
     const size_t slot = hdSlot(p.art, p.index);
     SDL_Texture* const own = hdTexture(slot);
     const auto [change, progress] = playingOf(p);
-    if (!change) return {own, p.index, slot};
+    if (!change) {
+        // Not in yet: better the picture before it than the game's art.
+        if (!own && pack_ && p.art == Art::Man && p.before >= 0 && cache_.pending(p.index))
+            if (SDL_Texture* const before = hdTexture(hdSlot(Art::Man, p.before)))
+                return {before, p.before, hdSlot(Art::Man, p.before)};
+        return {own, p.index, slot};
+    }
     const int n = inBetween(progress, change->count);
     if (n >= 1 && n <= change->count) {
         const size_t between = change->slot + size_t(n - 1);
@@ -202,27 +208,26 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     const double limit = artBudget_ * double(SDL_GetPerformanceFrequency());
     bool worked = false;  // a file was read, not just found missing
     auto timeIsUp = [&] { return worked && double(SDL_GetPerformanceCounter() - start) >= limit; };
-    // False if the driver refused it.
-    auto read = [&](HdPiece& hd, bool between, auto&& ask) {
+    auto read = [&](auto&& ask) {
         const int problems = pack_->problems();
         const Image* img = ask();
         worked = worked || img || pack_->problems() != problems;
-        if (!img) return true;
+        return img;
+    };
+    auto keep = [&](HdPiece& hd, const Image* img, bool between) {
         if (!upload(hd.texture, img->w, img->h, SDL_BLENDMODE_BLEND, argbPixels(*img)) ||
             SDL_SetTextureScaleMode(hd.texture.get(), SDL_ScaleModeLinear) != 0) {
             logLine((std::string("Art pack: ") + SDL_GetError() +
                      (between ? ", loading no more in-betweens" : ", using the original art for the rest")).c_str());
             hd.texture.reset();
             (between ? betweensFailed_ : hdFailed_) = true;  // pieces still to come into view matter more
-            return false;
         }
-        return true;
     };
     auto load = [&](size_t slot, auto&& ask) {
         HdPiece& hd = hd_[slot];
         if (hd.tried || hdFailed_ || timeIsUp()) return;
         hd.tried = true;
-        read(hd, false, ask);
+        if (const Image* const img = read(ask)) keep(hd, img, false);
     };
     // False if there is no more time or room.
     auto loadMan = [&](int id, bool inView, auto&& ask) {
@@ -235,12 +240,17 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
         }
         int drop = -1;
         if (!cache_.makeRoom(id, inView, drop)) return false;
+        const Image* const img = read(ask);
+        if (!img) {  // a bad file pushes nothing out
+            cache_.failed(id);
+            return true;
+        }
         if (drop >= 0) {
             hd_[slotOf(drop)] = HdPiece();
             cache_.dropped(drop);
         }
         HdPiece& hd = hd_[slotOf(id)];
-        read(hd, between, ask);
+        keep(hd, img, between);
         if (hd.texture) cache_.loaded(id);
         else cache_.failed(id);
         return true;

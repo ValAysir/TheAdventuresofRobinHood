@@ -188,6 +188,102 @@ void tooMany() {
     check(cache.held() == 9, "at the limit");
 }
 
+// Plays `seconds` at 60 frames a second as SceneDraw does, 40 files a frame at
+// most: what `scene` says is in view first, then the background. Returns the files read.
+template <typename Scene> int play(ArtCache& cache, int seconds, Scene scene) {
+    int reads = 0;
+    for (int f = 0; f < seconds * 60; ++f) {
+        std::vector<SheetRange> cast;
+        Ids inView;
+        scene(f / 60.0, cast, inView);
+        cache.frame(1.0 / 60, cast);
+        for (const int id : inView) cache.drawn(id);
+        int left = 40;
+        auto load = [&](int id, bool wanted) {
+            int drop = -1;
+            if (left == 0 || !cache.makeRoom(id, wanted, drop)) return false;
+            if (drop >= 0) cache.dropped(drop);
+            cache.loaded(id);
+            if (wanted) cache.drawn(id);
+            --left;
+            ++reads;
+            return true;
+        };
+        for (const int id : inView)
+            if (cache.pending(id)) load(id, true);
+        for (int id; (id = cache.next()) >= 0;)
+            if (!load(id, false)) break;
+    }
+    return reads;
+}
+
+// Those present need more than fits, and the least of them does something now and then.
+void repeatedChange() {
+    std::vector<ArtPack::Change> changes;
+    for (int from = 0; from < 480; ++from)
+        for (int k = 0; k < 2; ++k) changes.push_back({from, from / 20 * 20 + (from + 1 + k) % 20, 12});
+    ArtCache cache;
+    cache.reset(all(), changes, 8738);
+    std::vector<SheetRange> cast;
+    for (int k = 0; k < 24; ++k) cast.push_back({k * 20, k * 20 + 19});
+    auto quiet = [&](double, std::vector<SheetRange>& who, Ids&) { who = cast; };
+    check(play(cache, 10, quiet) == 8738, "filled to the limit, each picture read once");
+    const int last = BETWEEN + 480 * 24 - 12;  // the last change of the last character
+    const int reads = play(cache, 60, [&](double t, std::vector<SheetRange>& who, Ids& inView) {
+        who = cast;
+        inView = {460};
+        const double since = t - int(t / 3) * 3;
+        if (since < 0.22)
+            for (int n = 0; n < 12; ++n) inView.push_back(last + n);
+    });
+    if (reads != 12) std::printf("%d reads\n", reads);
+    check(reads == 12, "a change that plays again and again is read once");
+    check(cache.held() == 8738, "at the limit");
+}
+
+void changingOrder() {
+    std::vector<ArtPack::Change> changes;
+    for (int from = 0; from < 300; ++from)
+        for (int k = 0; k < 3; ++k) changes.push_back({from, from / 20 * 20 + (from + 1 + k) % 20, 10});
+    ArtCache cache;  // 15 sheets of 620 pictures: 9300
+    cache.reset(all(), changes, 8738);
+    auto crossing = [](double t, std::vector<SheetRange>& who, Ids&) {
+        for (int k = 0; k < 15; ++k) who.push_back({k * 20, k * 20 + 19});
+        if (int(t / 5) % 2) std::rotate(who.begin(), who.begin() + 1, who.end());  // the first is now the last
+    };
+    const int reads = play(cache, 60, crossing);
+    if (reads != 8738) std::printf("%d reads\n", reads);
+    check(reads == 8738, "one crossing the edge of the view makes nobody else's pictures go");
+}
+
+// Recent use counts among those present, but their frames stay before in-betweens.
+void presentByUse() {
+    ArtCache cache;
+    cache.reset(all(), {{0, 1, 3}, {100, 101, 3}}, 8);
+    const std::vector<SheetRange> cast = {{0, 1}, {100, 101}};
+    cache.frame(1, cast);
+    fill(cache);  // the frames, then all of 000-001 and one of 100-101
+    cache.drawn(BETWEEN + 3);
+    cache.frame(1, cast);
+    cache.drawn(BETWEEN + 1);
+    cache.frame(5, cast);
+    Ids gone;
+    for (const int id : {BETWEEN + 4, BETWEEN + 5}) {
+        int drop = -1;
+        check(cache.makeRoom(id, true, drop) && drop >= 0, "room for one in view");
+        int again = -1;
+        check(cache.makeRoom(id, true, again) && again == drop, "asking changes nothing");
+        cache.dropped(drop);
+        cache.loaded(id);
+        cache.drawn(id);
+        gone.push_back(drop);
+    }
+    check(gone == Ids{BETWEEN + 2, BETWEEN}, "those never drawn go first");
+    int drop = -1;
+    check(cache.makeRoom(BETWEEN + 2, true, drop) && drop == BETWEEN + 3, "then the one drawn longest ago, not a frame");
+    check(!cache.makeRoom(BETWEEN + 2, false, drop), "the background doesn't take from those present");
+}
+
 }  // namespace
 
 int main() {
@@ -197,6 +293,9 @@ int main() {
     limit();
     twoSeconds();
     tooMany();
+    repeatedChange();
+    changingOrder();
+    presentByUse();
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

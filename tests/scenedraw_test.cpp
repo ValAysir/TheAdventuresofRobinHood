@@ -510,6 +510,9 @@ private:
         }
         save("full/characters/021-020/1.png", 50);
         save("full/tiles/spring/05.png", 1);  // the wrong size
+        save("keys/tiles/spring/05.png", 1);
+        save("old only/tiles/spring/05.png", 1);
+        save("old only/characters/020.png", FROM);
         for (const char* p : {"steps", "steps alone", "no steps"}) {
             const std::string chars = std::string(p) + "/characters/";
             if (std::string(p) != "steps alone") save(chars + "021.png", TO);
@@ -647,6 +650,27 @@ private:
             check(show(stepping(step)) == TO && show(stepping(step, false, 20, 0.5)) == 1,
                   "without a folder for the step all is as before");
 
+        // The new frame isn't in yet, and there is no folder for the change: the old one stays, not the original.
+        std::vector<std::unique_ptr<ArtPack>> opened;  // a pack must outlive the next one's start
+        for (const char* name : {"keys", "old only"})
+            for (const bool over : {false, true}) {
+                opened.push_back(std::make_unique<ArtPack>((top / name).u8string()));
+                ArtPack& pack = *opened.back();
+                stage_->setArtBudget(0);
+                stage_->setArtPack(&pack);
+                check(show(man(20, false)) == FROM, "the old frame");
+                Piece p = over ? man(21, true) : man(21, true, 20, 0.6);
+                p.before = 20;
+                const Pixels got = drawBare(m, pal, {tile, p});  // the bad tile takes this frame's time
+                if (pack.hasMan(21)) {
+                    check(shown(got, true) == FROM && stage_->waiting() == 0, "the old frame until the new one is in");
+                    check(show(p) == TO, "then the new one");
+                } else {
+                    check(got == drawOriginal(m, pal, {tile, p}, &pack), "the pack has no new frame: the original");
+                }
+                stage_->setArtPack(nullptr);
+            }
+
         // Little memory: more characters than fit come and go.
         for (int k = 100; k < 120; ++k) save("many/characters/" + std::to_string(k) + ".png", uint8_t(k));
         for (int k = 1; k <= 5; ++k) save("many/characters/100-101/" + std::to_string(k) + ".png", uint8_t(k));
@@ -664,6 +688,16 @@ private:
             }
         check(stage_->artBytes() == LIMIT, "which is used");
         check(show(man(101, false, 100, 0.5)) == 3, "in-betweens of a change in view take the place of others");
+        png::save(top / "many/characters/130.png", hdPng(81, 96, 1));
+        ArtPack bad((top / "many").u8string());
+        stage_->setArtPack(&bad);
+        stage_->setCast({{100, 105}}, 0.1);
+        drawBare(m, pal, {});
+        stage_->setCast({}, 3);
+        drawBare(m, pal, {man(130, false)});
+        check(bad.problems() == 1 && stage_->artBytes() == LIMIT, "a bad file pushes nothing out");
+        stage_->setArtPack(&many);
+
         // Nothing drawn just now goes, not even for a piece in view.
         stage_->setCast({}, 3);
         for (int k = 110; k < 116; ++k) show(man(k, false));

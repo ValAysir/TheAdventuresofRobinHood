@@ -111,8 +111,9 @@ everybody else, in view or not. A line such as `000-000` counts steps without a 
 A character's frames and in-betweens load when they come near the view, and stay. Each picture
 takes at least 30 KB of memory, so 2,000 of them take at least 61 MB: Windows may keep a second
 copy in ordinary memory besides the one in graphics memory. The game holds up to 256 MB of
-character pictures, about 8,700. In a larger pack, those unused for longest make room for new
-ones, and are read again when they are needed.
+character pictures, about 8,700. In a larger pack, new ones take the place of those unused for
+longest, first of characters who aren't near. If the characters near need more than fits, the
+in-betweens that found no room load when their change is played.
 
 ## 6. Frame numbers
 

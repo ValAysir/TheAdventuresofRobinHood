@@ -108,14 +108,17 @@ int ArtCache::next() {
     return next_ < queue_.size() ? queue_[next_] : -1;
 }
 
-// Of two that may go: those nobody about uses, the longest unused first; then
-// the least important.
+// Of two that may go: those nobody about uses come first, then in-betweens, then
+// frames; among each, the longest unused.
 bool ArtCache::goesBefore(int a, int b) const {
     const Picture &pa = pictures_[size_t(a)], &pb = pictures_[size_t(b)];
     if ((pa.place < 0) != (pb.place < 0)) return pa.place < 0;
-    if (pa.place >= 0) return pa.place > pb.place;
-    const double ua = std::max(pa.drawn, pa.left), ub = std::max(pb.drawn, pb.left);
-    return ua != ub ? ua < ub : a > b;
+    if (pa.place < 0) {
+        const double ua = std::max(pa.drawn, pa.left), ub = std::max(pb.drawn, pb.left);
+        return ua != ub ? ua < ub : a > b;
+    }
+    if ((a < FRAMES) != (b < FRAMES)) return b < FRAMES;
+    return pa.drawn != pb.drawn ? pa.drawn < pb.drawn : pa.place > pb.place;
 }
 
 bool ArtCache::makeRoom(int id, bool inView, int& drop) {
@@ -132,14 +135,13 @@ bool ArtCache::makeRoom(int id, bool inView, int& drop) {
     while (!candidates_.empty()) {
         const int first = candidates_.front();
         const Picture& p = pictures_[size_t(first)];
-        const bool may = p.held && now_ - p.drawn >= KEEP;
-        // The background doesn't replace what matters as much: it would go round in circles.
-        if (may && !inView && p.place >= 0 && p.place < pictures_[size_t(id)].place) return false;
+        if (p.held && now_ - p.drawn >= KEEP) {
+            if (!inView && p.place >= 0 && (id >= FRAMES || first < FRAMES)) return false;
+            drop = first;
+            return true;
+        }
         std::pop_heap(candidates_.begin(), candidates_.end(), later);
         candidates_.pop_back();
-        if (!may) continue;
-        drop = first;
-        return true;
     }
     return false;
 }

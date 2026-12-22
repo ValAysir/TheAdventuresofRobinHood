@@ -20,6 +20,7 @@ struct CharPose {
     // one before, and how far the change is, 0 to 1. Otherwise -1 and 1.
     int fromFrame = -1;
     double progress = 1;
+    int before = -1;  // the character frame it showed before this one, however long ago
     // How far a move without a change of frame is, 0 to 1. Otherwise 1.
     double step = 1;
 };
@@ -40,6 +41,7 @@ struct Piece {
     int from = -1;        // a character's change of frame, as in CharPose
     double progress = 1;
     double step = 1;      // a character's move, as in CharPose
+    int before = -1;      // as in CharPose
 };
 
 struct SceneView {

@@ -546,6 +546,27 @@ void riderSteps() {
     check(noStep(g.update(s, DT)[1]), "riderSteps", "getting on ends it");
 }
 
+// The frame before this one, however the change came about and however long ago.
+void frameBefore() {
+    for (const bool on : {true, false}) {
+        Glide g;
+        g.setEnabled(on);
+        check(g.update(showing(1), DT)[0].before == -1, "frameBefore", "nothing before the first");
+        check(g.update(showing(2), DT)[0].before == 1, "frameBefore", "during the change");
+        for (int f = 0; f < 30; ++f) g.update(showing(2), DT);
+        check(g.update(showing(2), DT)[0].before == 1, "frameBefore", "long after it");
+        check(g.update(showing(3, 16, true), DT)[0].before == 2, "frameBefore", "turned to a mirrored facing");
+        check(g.update(showing(4, 60, true), DT)[0].before == 3, "frameBefore", "teleport");
+        g.update(showing(-0x52, 60, true), DT);
+        check(g.update(showing(5, 60, true), DT)[0].before == 4, "frameBefore", "smoke in between");
+        g.update(showing(0xFFFF, 60), DT);
+        check(g.update(showing(6, 60), DT)[0].before == -1, "frameBefore", "appeared: maybe somebody else");
+        g.update(showing(7, 60), DT);
+        g.reset();
+        check(g.update(showing(8, 60), DT)[0].before == -1, "frameBefore", "reset");
+    }
+}
+
 void riderFrames() {
     Glide g;
     ViewSnapshot s = snap({man(16, 16), man(16, 16, 12, 0)});
@@ -622,6 +643,7 @@ int main() {
     noSteps();
     riderSteps();
     riderFrames();
+    frameBefore();
     reported();
     disabled();
     if (fails) return 1;

@@ -12,7 +12,7 @@ namespace rh {
 class Glide {
 public:
     void setEnabled(bool on) { enabled_ = on; }
-    void reset() { states_.clear(); }  // next update snaps
+    void reset() { states_.clear(); seen_.clear(); }  // next update snaps
 
     // Once per drawn frame, dt seconds after the last. One pose per character,
     // valid until the next call.
@@ -41,7 +41,11 @@ private:
         bool stepping = false;           // moving on foot without a change of frame
         double stepElapsed = 0;
     };
+    void noteFrames(const recomp::ViewSnapshot& s);
+
     std::vector<State> states_;
+    struct Seen { int frame = -1, before = -1; };
+    std::vector<Seen> seen_;  // the last two character frames of each, gliding or not
     std::vector<CharPose> poses_;
     std::vector<Change> changed_;
     bool enabled_ = true;
