@@ -1,0 +1,57 @@
+// Optional full-colour art: a folder of PNGs, each replacing one of the game's
+// pieces (docs/superpowers/specs/2026-12-22-hd-renderer-design.md, section 5):
+//   tiles/spring|summer|autumn|winter/00.png .. 59.png   160 x 192
+//   characters/000.png .. 479.png, icons/00.png .. 99.png   80 x 96
+//   backdrop.png   1280 x 1200
+// Upper and lower case are the same. Any file may be missing. One that can't be
+// used is skipped, with one line in the log. No SDL here.
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace rh {
+
+struct Image {
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;  // straight (not premultiplied) alpha
+};
+
+class ArtPack {
+public:
+    static constexpr int TILE_W = 160, TILE_H = 192, FRAME_W = 80, FRAME_H = 96, BACKDROP_W = 1280, BACKDROP_H = 1200;
+
+    // dir is UTF-8. Looks at the names only; a missing folder is an empty pack.
+    explicit ArtPack(std::string dir);
+    bool empty() const { return files_.empty(); }
+
+    // The piece's picture, decoded when first asked for; nullptr = use the
+    // original. Valid until freeImages(), or until a tile of another season is
+    // asked for: only one season's tiles are kept.
+    const Image* cube(int cubesFile, int index);  // the n of CUBESn.GFX, 0..59
+    const Image* man(int index);                  // 0..479
+    const Image* icon(int index);                 // 0..99
+    const Image* backdrop();
+    // Forget the decoded pictures. Asked for again, they are read again.
+    void freeImages();
+
+    int problems() const { return problems_; }  // files rejected so far
+
+private:
+    struct File {
+        std::filesystem::path path;
+        bool rejected = false;
+        std::unique_ptr<Image> image;
+    };
+    void addFolder(const std::filesystem::path& folder, const std::string& key);
+    const Image* get(const std::string& key, int w, int h);
+
+    std::map<std::string, File> files_;  // by lower-case name in the pack, "tiles/spring/07.png"
+    int cubesFile_ = -1;                 // whose tiles are decoded
+    int problems_ = 0;
+};
+
+}  // namespace rh

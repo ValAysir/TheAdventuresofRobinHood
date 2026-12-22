@@ -14,6 +14,7 @@
 #include <memory>
 #include <vector>
 
+#include "artpack.h"
 #include "controller.h"
 #include "glide.h"
 #include "hud.h"
@@ -186,12 +187,21 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     wide.setCentreSprites(opt.centreSprites);
     wide.setSmoothScroll(opt.smoothScroll);
     Widescreen::Layout layout;
+    std::unique_ptr<ArtPack> artPack;  // only if there's something in it
+    bool hdArt = false;                // it's switched on (F8)
     // The layered renderer for the live view; without it, or whenever it can't
     // draw, everything goes through the classic frame in video.pixels().
     std::unique_ptr<SceneDraw> stage;
     if (opt.widescreen && !opt.classicGraphics) {
         if (opt.headless || !video.softwareRendering()) stage = std::make_unique<SceneDraw>(video.renderer());
         else logLine("Graphics: no graphics acceleration, using the classic renderer");  // the canvas takes ~70 ms
+    }
+    if (stage && !opt.artPack.empty()) {
+        artPack = std::make_unique<ArtPack>(opt.artPack);
+        if (artPack->empty()) artPack.reset();
+        hdArt = artPack != nullptr;
+        stage->setArtPack(artPack.get());
+        if (opt.headless) stage->setArtBudget(1e9);  // test pictures show the pack at once
     }
     Glide glide;
     glide.setEnabled(opt.smoothMotion);
@@ -332,6 +342,13 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             if (down && !loading && !restartPending) {
                 const SlotMeta q = store.meta(QUICK);
                 if (q.used && !q.damaged) requestLoad(QUICK);
+            }
+            return true;
+        }
+        if (sc == SDL_SCANCODE_F8) {  // original or full-colour art
+            if (down && artPack) {
+                hdArt = !hdArt;
+                stage->setArtPack(hdArt ? artPack.get() : nullptr);
             }
             return true;
         }

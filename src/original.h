@@ -26,6 +26,7 @@ struct OriginalOptions {
     bool smoothScroll = true;  // glide the camera between the game's positions
     bool smoothMotion = true;  // glide the characters between the game's positions
     bool classicGraphics = false;  // the original-resolution renderer in the live view too
+    std::string artPack;    // folder with full-colour art (src/artpack.h), UTF-8; empty = none
     std::string wav;        // capture audio to a WAV file (testing)
 };
 

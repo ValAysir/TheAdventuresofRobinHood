@@ -1,16 +1,22 @@
 // Runs the real game, unseen and as fast as it goes, to its live view and
 // draws it there with SceneDraw: one pixel of every 5x6 block must be what the
-// classic renderer paints for the same moment.
+// classic renderer paints for the same moment. Then a few pieces by hand, with
+// art packs: what they replace, fades, seasons, resets and loading bit by bit.
 #define SDL_MAIN_HANDLED  // an ordinary main(), on Windows too
 #include <SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "artpack.h"
 #include "assets.h"
+#include "png_writer.h"
 #include "recomp/machine.h"
 #include "scene.h"
 #include "scenedraw.h"
@@ -47,6 +53,19 @@ std::vector<uint32_t> readCanvas(SDL_Renderer* renderer, SDL_Texture* canvas) {
     return px;
 }
 
+// An HD piece's pixel at x, y: every one different, some see-through.
+std::array<uint8_t, 4> hdPixel(int x, int y, int seed) {
+    return {uint8_t(x), uint8_t(y), uint8_t(seed + x / 256 + y / 256 * 8), uint8_t((x / 8 + y / 8) % 4 ? 255 : 0)};
+}
+
+png::Bytes hdPng(int w, int h, int seed) {
+    png::Bytes px;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (uint8_t v : hdPixel(x, y, seed)) px.push_back(v);
+    return png::encode(w, h, 8, 6, px);
+}
+
 class Test {
 public:
     explicit Test(const DataDir& dir) : frame_(loadPicture(dir, "SCREEN.GFX")), wide_(frame_) {
@@ -75,7 +94,10 @@ public:
         if (++live_ % 30 == 0 && layout_.scrollFx == layout_.scrollX && layout_.scrollFy == layout_.scrollY)
             compareWithClassic(m);
         if (live_ == 450) wide_.setLook(1, -1);  // the rest of the pictures with the world shifted
-        if (live_ == 900) m.requestQuit();
+        if (live_ == 900) {
+            artPacks(m);
+            m.requestQuit();
+        }
     }
 
     void finish() {
@@ -105,6 +127,161 @@ private:
         const recomp::ViewSnapshot& s = m.viewSnapshot();
         const SDL_Point origin = SceneDraw::viewOrigin(layout_);
         return draw(m, pal, buildScene(s, restPoses(s), m.memory(), {WIDTH, origin.x, origin.y, true}));
+    }
+
+    using Pixels = std::vector<uint32_t>;
+
+    // The pieces alone on the backdrop: no UI, nothing the game drew itself.
+    Pixels drawBare(Machine& m, const Palette& pal, const std::vector<Piece>& pieces) {
+        const std::vector<uint8_t> none(size_t(WIDTH) * H, 0);
+        const std::vector<int16_t> noExtras(wide_.viewExtras().size(), -1);
+        return readCanvas(renderer_.get(), stage_->draw(m, pieces, layout_, noExtras, frame_, pal, none.data(),
+                                                        none.data()));
+    }
+
+    // The game opens another season's cubes, as it does before loading them.
+    static void openCubes(Machine& m, int n) {
+        const std::string name = "CUBES" + std::to_string(n) + ".GFX";
+        const recomp::Cpu before = m.cpu();
+        std::copy_n(name.c_str(), name.size() + 1, m.memory() + 0xF0000);  // unused BIOS space
+        m.cpu().ds = 0xF000;
+        m.cpu().dx = 0;
+        m.cpu().ax = 0x3D00;
+        m.interrupt(m.cpu(), 0x21);
+        m.cpu() = before;
+    }
+    static void newView(Machine& m) { m.hook(m.cpu(), 0x4CC5); }
+
+    void artPacks(Machine& m) {
+        const std::filesystem::path top = std::filesystem::temp_directory_path() / "rh scenedraw test";
+        std::filesystem::remove_all(top);
+        png::save(top / "a/tiles/spring/05.png", hdPng(160, 192, 1));
+        png::save(top / "a/tiles/summer/05.png", hdPng(160, 192, 2));
+        png::save(top / "a/characters/010.png", hdPng(80, 96, 3));
+        png::save(top / "a/icons/82.png", hdPng(80, 96, 4));
+        png::save(top / "a/characters/012.png", png::encode(80, 96, 8, 6, png::Bytes(80 * 96 * 4, 0)));
+        png::save(top / "b/backdrop.png", hdPng(1280, 1200, 5));
+
+        const Palette pal = frame_.palette;
+        const std::vector<Piece> pieces = {
+            {Piece::Sprite, Art::Cube, 5, 803, 481, 160, 192, false},
+            {Piece::Sprite, Art::Man, 10, 300, 300, 80, 96, false},
+            {Piece::Sprite, Art::Man, 10, 400, 301, 80, 96, true},
+            {Piece::Sprite, Art::Icon, 82, 500, 300, 80, 96, false},
+            {Piece::Sprite, Art::Man, 11, 600, 300, 80, 96, false},  // the pack has none
+            {Piece::Sprite, Art::Man, 12, 700, 300, 80, 96, false},  // invisible in the pack
+        };
+        check(m.season() == 0, "a new game starts with the spring tiles");
+        newView(m);
+        const Pixels bare = drawBare(m, pal, {}), original = drawBare(m, pal, pieces);
+        const Pixels one = drawBare(m, pal, {pieces[4]}), invisible = drawBare(m, pal, {pieces[5]});
+        if (bare.empty() || original.empty() || one.empty() || invisible.empty()) {
+            check(false, "pieces drawn by hand");
+            return;
+        }
+        check(invisible != bare, "the original of the invisible piece can be seen");
+        // The same with the HD art in place, tiles with this seed.
+        auto withHd = [&](int tileSeed, std::function<uint32_t(uint32_t)> change = {}) {
+            Pixels want = one;
+            for (size_t i = 0; i < 4; ++i) {
+                const Piece& p = pieces[i];
+                for (int y = 0; y < p.h; ++y)
+                    for (int x = 0; x < p.w; ++x) {
+                        const auto c = hdPixel(p.mirrored ? p.w - 1 - x : x, y, i == 0 ? tileSeed : i == 3 ? 4 : 3);
+                        const uint32_t v = 0xFF000000u | uint32_t(c[0]) << 16 | uint32_t(c[1]) << 8 | c[2];
+                        if (c[3]) want[size_t((p.y + y) * CANVAS_W + p.x + x)] = change ? change(v) : v;
+                    }
+            }
+            return want;
+        };
+        const Pixels spring = withHd(1), summer = withHd(2);
+
+        ArtPack pack((top / "a").u8string());
+        stage_->setArtBudget(1e9);
+        stage_->setArtPack(&pack);
+        check(drawBare(m, pal, pieces) == spring, "HD pieces in their places, the original where there's none");
+        check(drawBare(m, pal, pieces) == spring, "and again");
+        stage_->setArtPack(nullptr);
+        check(drawBare(m, pal, pieces) == original, "switched off: the original picture");
+        stage_->setArtPack(&pack);
+        check(drawBare(m, pal, pieces) == spring, "switched on again");
+        // Everything is read again after a reset, which a changed file shows.
+        png::save(top / "a/tiles/spring/05.png", hdPng(160, 192, 2));
+        stage_->devicesReset();
+        check(drawBare(m, pal, pieces) == summer, "after a device reset");
+        png::save(top / "a/tiles/spring/05.png", hdPng(160, 192, 1));
+        stage_->devicesReset();
+        check(drawBare(m, pal, pieces) == spring, "after another");
+
+        // The game's palette, faded and changed.
+        const Pixels black = drawBare(m, Palette(), pieces);
+        check(std::all_of(black.begin(), black.end(), [](uint32_t c) { return c == 0xFF000000u; }), "fade to black");
+        Palette bright = pal, noRed = pal, half = pal;
+        for (size_t i = 0; i < 256; ++i) {
+            bright.rgb[i * 3] = 255;
+            noRed.rgb[i * 3] = 0;
+            for (size_t c = 0; c < 3; ++c) half.rgb[i * 3 + c] = uint8_t(pal.rgb[i * 3 + c] / 2);
+        }
+        auto hdOnly = [&](const Pixels& got, const Pixels& want, int slack) {
+            int worst = 0;
+            for (size_t k = 0; k < got.size(); ++k)
+                if (spring[k] != one[k])  // the HD pieces' own pixels
+                    for (int shift : {0, 8, 16})
+                        worst = std::max(worst, std::abs(int(got[k] >> shift & 255) - int(want[k] >> shift & 255)));
+            return !got.empty() && worst <= slack;
+        };
+        check(hdOnly(drawBare(m, bright, pieces), spring, 0), "a brighter palette leaves HD art alone");
+        check(hdOnly(drawBare(m, noRed, pieces), withHd(1, [](uint32_t c) { return c & 0xFF00FFFFu; }), 0),
+              "each channel fades by itself");
+        check(hdOnly(drawBare(m, half, pieces), withHd(1, [](uint32_t c) { return c >> 1 & 0x7F7F7Fu; }), 2),
+              "half way through a fade");
+        check(drawBare(m, pal, pieces) == spring, "the usual palette again: the art's own colours");
+
+        // Seasons: only along with the view they were loaded for.
+        openCubes(m, 2);
+        check(drawBare(m, pal, pieces) == spring, "still spring while summer loads");
+        newView(m);
+        check(drawBare(m, pal, pieces) == summer, "summer's tiles");
+        stage_->setArtPack(nullptr);
+        openCubes(m, 3);
+        newView(m);
+        check(drawBare(m, pal, pieces) == original, "the season changes while HD art is off");
+        stage_->setArtPack(&pack);
+        Pixels autumn = spring;  // no autumn tile in the pack: the original
+        for (int y = 0; y < 192; ++y)
+            for (int x = 0; x < 160; ++x) {
+                const size_t k = size_t((481 + y) * CANVAS_W + 803 + x);
+                autumn[k] = original[k];
+            }
+        check(drawBare(m, pal, pieces) == autumn, "an original tile where the season has none");
+        openCubes(m, 0);
+        newView(m);
+        check(drawBare(m, pal, pieces) == spring, "spring again");
+        check(pack.problems() == 0, "nothing wrong with the pack");
+
+        // One file a frame: four files, the invisible one last.
+        ArtPack slow((top / "a").u8string());
+        stage_->setArtBudget(0);
+        stage_->setArtPack(&slow);
+        const Pixels first = drawBare(m, pal, pieces);
+        check(first != original && first != spring, "the first file after one frame");
+        drawBare(m, pal, pieces);
+        check(drawBare(m, pal, pieces) != spring, "not all after three");
+        check(drawBare(m, pal, pieces) == spring, "all four after four");
+
+        ArtPack leaves((top / "b").u8string());
+        stage_->setArtPack(&leaves);
+        Pixels want(bare.size());
+        for (int y = 0; y < CANVAS_H; ++y)
+            for (int x = 0; x < CANVAS_W; ++x) {
+                const int at = x - layout_.viewX * SX + 2 * 1280, off = at % 1280;  // mirrored every other time
+                const auto c = hdPixel(at / 1280 % 2 ? 1279 - off : off, y, 5);
+                want[size_t(y * CANVAS_W + x)] =
+                    c[3] ? 0xFF000000u | uint32_t(c[0]) << 16 | uint32_t(c[1]) << 8 | c[2] : 0xFF000000u;
+            }
+        check(drawBare(m, pal, {}) == want, "the HD backdrop, black where it's see-through");
+        stage_->setArtPack(nullptr);
+        std::filesystem::remove_all(top);
     }
 
     std::vector<uint32_t> draw(Machine& m, const Palette& pal, const std::vector<Piece>& pieces) {

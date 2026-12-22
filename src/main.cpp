@@ -45,6 +45,8 @@ struct Options {
     bool smoothScroll = true;
     bool smoothMotion = true;
     bool classicGraphics = false;
+    std::string artPack;     // folder; empty: "hd" next to the program, if there
+    bool useArtPack = true;
     bool newGame = false;
     bool calendar = true;
     bool solidText = true;
@@ -71,6 +73,8 @@ const char* kUsage =
         "  --no-smooth-scroll    let the camera jump as in the original\n"
         "  --no-smooth-motion    let the characters hop as in the original\n"
         "  --classic-graphics    draw the game's view at the original resolution\n"
+        "  --art-pack DIR    folder with full-colour art (default: hd next to the program)\n"
+        "  --no-art-pack     original art only (F8 switches while playing)\n"
         "  --new-game        start a new game instead of resuming the newest save\n"
         "  --no-calendar     hide the Year / Season / Day panel\n"
         "  --gradient-text   keep the original shaded speech text\n"
@@ -105,6 +109,19 @@ std::string findData(const std::string& requested, const char* argv0) {
     return {};
 }
 
+// The art pack's folder (UTF-8), empty for none.
+std::string findArtPack(const Options& o) {
+    if (!o.useArtPack) return {};
+    if (!o.artPack.empty()) return o.artPack;
+    std::string dir;
+    if (char* base = SDL_GetBasePath()) {
+        dir = std::string(base) + "hd";
+        SDL_free(base);
+    }
+    std::error_code ec;
+    return fs::is_directory(fs::u8path(dir), ec) ? dir : std::string();
+}
+
 bool parse(int argc, char** argv, Options& o) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -129,6 +146,8 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--no-smooth-scroll") o.smoothScroll = false;
         else if (a == "--no-smooth-motion") o.smoothMotion = false;
         else if (a == "--classic-graphics") o.classicGraphics = true;
+        else if (a == "--art-pack") o.artPack = next();
+        else if (a == "--no-art-pack") o.useArtPack = false;
         else if (a == "--new-game") o.newGame = true;
         else if (a == "--no-calendar") o.calendar = false;
         else if (a == "--gradient-text") o.solidText = false;
@@ -218,6 +237,7 @@ int main(int argc, char** argv) {
         oo.smoothScroll = o.smoothScroll;
         oo.smoothMotion = o.smoothMotion;
         oo.classicGraphics = o.classicGraphics;
+        oo.artPack = findArtPack(o);
         oo.newGame = o.newGame;
         oo.calendar = o.calendar;
         oo.solidText = o.solidText;

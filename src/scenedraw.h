@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "artpack.h"
 #include "assets.h"
 #include "recomp/machine.h"
 #include "scene.h"
@@ -25,6 +26,13 @@ public:
     // Drop all textures (the graphics device lost them, or the game was
     // restarted); the next draw builds them again.
     void devicesReset();
+
+    // Full-colour art to use in place of the game's from the next draw on, where
+    // the pack has it; nullptr: the game's art only. The pack must outlive this.
+    void setArtPack(ArtPack* pack);
+    // Pieces are loaded as they come into view, for about this long a frame
+    // (always at least one); the rest show the game's art until their turn.
+    void setArtBudget(double seconds) { artBudget_ = seconds; }
 
     // Draw one frame. extras is Widescreen::viewExtras(). ui and uiMask are
     // layout.width x 200: palette colours, and non-zero where the UI covers the
@@ -47,6 +55,9 @@ private:
     bool updateArt(const recomp::Machine& m, const std::vector<int16_t>& extras, const Picture& frameArt,
                    const Palette& pal);
     bool updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* uiMask);
+    void dropHd(size_t from, size_t count);
+    void loadHd(const std::vector<Piece>& pieces);
+    SDL_Texture* hdTexture(size_t slot) const { return pack_ ? hd_[slot].texture.get() : nullptr; }
     void fail();
 
     SDL_Renderer* renderer_;
@@ -58,6 +69,18 @@ private:
     Palette artPal_;
     uint32_t artSerial_ = 0;             // the snapshot they were taken for
     bool anyExtras_ = false;
+
+    // The pack's pieces, a texture each: tiles (of season_), characters, icons,
+    // backdrop. All but the tiles have their mirror image to the right.
+    struct HdPiece {
+        Texture texture;  // none: the game's art is shown
+        bool tried = false;
+    };
+    std::vector<HdPiece> hd_;
+    ArtPack *pack_ = nullptr, *hdFrom_ = nullptr;  // hdFrom_: the pack hd_ was loaded from
+    int season_ = -1;                              // the n of the CUBESn.GFX in art_
+    double artBudget_ = 0.005;
+    bool hdFailed_ = false;  // the driver refused a texture: load no more
 };
 
 }  // namespace rh

@@ -13,5 +13,8 @@ data/
 *.OVL
 __pycache__/
 
+# art packs: made from the original art, or by enlarging it
+hd/
+
 # generated from the original ISOVGA.EXE - derivative of copyrighted code
 src/generated/

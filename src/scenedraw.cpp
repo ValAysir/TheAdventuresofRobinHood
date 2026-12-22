@@ -58,9 +58,42 @@ std::vector<uint32_t> paintAtlas(const std::vector<uint8_t>& art, const std::arr
         for (const bool mirrored : {false, true}) add(i < MEN ? Art::Man : Art::Icon, i < MEN ? i : i - MEN, mirrored);
     return px;
 }
+
+// Where a piece's full-colour version is kept.
+constexpr size_t HD_BACKDROP = CUBES + MEN + ICONS, HD_SLOTS = HD_BACKDROP + 1;
+size_t hdSlot(Art art, int index) {
+    return size_t(art == Art::Cube ? index : art == Art::Man ? CUBES + index : CUBES + MEN + index);
+}
+
+std::vector<uint32_t> argbPixels(const Image& img, bool addMirrored) {
+    const size_t w = size_t(img.w), stride = addMirrored ? w * 2 : w;
+    std::vector<uint32_t> px(stride * size_t(img.h));
+    const uint8_t* src = img.rgba.data();
+    for (size_t row = 0; row < px.size(); row += stride)
+        for (size_t x = 0; x < w; ++x, src += 4) {
+            const uint32_t c = uint32_t(src[3]) << 24 | uint32_t(src[0]) << 16 | uint32_t(src[1]) << 8 | src[2];
+            px[row + x] = c;
+            if (addMirrored) px[row + stride - 1 - x] = c;
+        }
+    return px;
+}
+
+// How bright each channel of the palette is beside the usual one, 255 = as
+// bright or brighter. The game fades by its palette, which HD art doesn't use.
+SDL_Color dimming(const Palette& pal, const Palette& usual) {
+    uint32_t now[3] = {}, full[3] = {};
+    for (size_t i = 0; i < pal.rgb.size(); ++i) {
+        now[i % 3] += pal.rgb[i];
+        full[i % 3] += usual.rgb[i];
+    }
+    auto ratio = [&](int c) {
+        return now[c] >= full[c] ? uint8_t(255) : uint8_t((now[c] * 255 + full[c] / 2) / full[c]);
+    };
+    return {ratio(0), ratio(1), ratio(2), 255};
+}
 }  // namespace
 
-SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer) {
+SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer), hd_(HD_SLOTS) {
     ok_ = supported_ = renderer_ && SDL_RenderTargetSupported(renderer_);
     if (!ok_) logLine("Graphics: the driver has no render targets, using the classic renderer");
 }
@@ -71,7 +104,54 @@ void SceneDraw::devicesReset() {
     atlas_.reset();
     backdrop_.reset();
     extras_.reset();
+    dropHd(0, HD_SLOTS);
     ok_ = supported_;
+}
+
+void SceneDraw::setArtPack(ArtPack* pack) {
+    if (pack && pack != hdFrom_) {
+        dropHd(0, HD_SLOTS);
+        hdFrom_ = pack;
+    }
+    pack_ = pack;  // textures stay when it's switched off, ready for its return
+}
+
+void SceneDraw::dropHd(size_t from, size_t count) {
+    for (size_t i = from; i < from + count; ++i) hd_[i] = HdPiece();
+    hdFailed_ = false;
+}
+
+void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
+    if (!pack_ || hdFailed_) return;
+    const Uint64 start = SDL_GetPerformanceCounter();
+    const double limit = artBudget_ * double(SDL_GetPerformanceFrequency());
+    bool worked = false;  // a file was read, not just found missing
+    auto load = [&](size_t slot, auto&& ask) {
+        HdPiece& hd = hd_[slot];
+        if (hd.tried || hdFailed_ || (worked && double(SDL_GetPerformanceCounter() - start) >= limit)) return;
+        hd.tried = true;
+        const int problems = pack_->problems();
+        const Image* img = ask();
+        worked = worked || img || pack_->problems() != problems;
+        if (!img) return;
+        const bool mirrored = slot >= size_t(CUBES);
+        if (!upload(hd.texture, mirrored ? img->w * 2 : img->w, img->h, SDL_BLENDMODE_BLEND,
+                    argbPixels(*img, mirrored)) ||
+            SDL_SetTextureScaleMode(hd.texture.get(), SDL_ScaleModeLinear) != 0) {
+            logLine((std::string("Art pack: ") + SDL_GetError() + ", using the original art for the rest").c_str());
+            hd.texture.reset();
+            hdFailed_ = true;
+        }
+    };
+    load(HD_BACKDROP, [&] { return pack_->backdrop(); });
+    for (const Piece& p : pieces)
+        if (p.kind == Piece::Sprite)
+            load(hdSlot(p.art, p.index), [&] {
+                return p.art == Art::Cube  ? pack_->cube(season_, p.index)
+                       : p.art == Art::Man ? pack_->man(p.index)
+                                           : pack_->icon(p.index);
+            });
+    if (worked) pack_->freeImages();  // the textures hold them now
 }
 
 void SceneDraw::fail() {
@@ -124,6 +204,10 @@ bool SceneDraw::updateArt(const recomp::Machine& m, const std::vector<int16_t>& 
         std::vector<uint8_t> art = gatherArt(const_cast<recomp::Machine&>(m).memory(), s);
         newArt = art != art_;
         if (newArt) art_ = std::move(art);
+        if (season_ != m.season()) {
+            season_ = m.season();
+            dropHd(0, CUBES);
+        }
     }
     const std::array<uint32_t, 256> argb = argbColours(pal);
     if ((!atlas_ || newArt || newPalette) &&
@@ -162,19 +246,34 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
                              const Picture& frameArt, const Palette& pal, const uint8_t* ui, const uint8_t* uiMask) {
     if (!ok_) return nullptr;
     SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
-    if (!resize(layout.width) || !updateArt(m, extras, frameArt, pal) || !updateUi(pal, ui, uiMask) ||
-        SDL_SetRenderTarget(renderer_, canvas_.get()) != 0) {
+    if (!resize(layout.width) || !updateArt(m, extras, frameArt, pal) || !updateUi(pal, ui, uiMask)) {
         fail();
         return nullptr;
     }
+    loadHd(pieces);
+    if (SDL_SetRenderTarget(renderer_, canvas_.get()) != 0) {
+        fail();
+        return nullptr;
+    }
+    const SDL_Color dim = dimming(pal, frameArt.palette);
+    auto copyHd = [&](SDL_Texture* t, const SDL_Rect& src, const SDL_Rect& dst) {
+        return SDL_SetTextureColorMod(t, dim.r, dim.g, dim.b) == 0 && SDL_RenderCopy(renderer_, t, &src, &dst) == 0;
+    };
 
     // Backdrop: the original view column at its place, mirrored tile by tile
-    // to both sides. It covers the whole canvas, so there's nothing to clear.
+    // to both sides. It covers the whole canvas, so there's nothing to clear
+    // unless a full-colour one has see-through parts.
     bool drawn = true;
+    SDL_Texture* const hdBackdrop = hdTexture(HD_BACKDROP);
+    if (hdBackdrop) {
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+        drawn &= SDL_RenderClear(renderer_) == 0;
+    }
     for (int tile = -((layout.viewX + VW - 1) / VW); layout.viewX + tile * VW < layout.width; ++tile) {
         const SDL_Rect src{tile & 1 ? VW : 0, 0, VW, H};
         const SDL_Rect dst{(layout.viewX + tile * VW) * SX, 0, VW * SX, H * SY};
-        drawn &= SDL_RenderCopy(renderer_, backdrop_.get(), &src, &dst) == 0;
+        if (hdBackdrop) drawn &= copyHd(hdBackdrop, {src.x * SX, 0, VW * SX, H * SY}, dst);
+        else drawn &= SDL_RenderCopy(renderer_, backdrop_.get(), &src, &dst) == 0;
     }
 
     const SDL_Color beam{pal.rgb[0x11 * 3], pal.rgb[0x11 * 3 + 1], pal.rgb[0x11 * 3 + 2], 255};
@@ -184,6 +283,10 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
         const SDL_Rect dst{p.x, p.y, p.w, p.h};
         if (p.kind == Piece::Beam) {
             drawn &= SDL_RenderFillRect(renderer_, &dst) == 0;
+            continue;
+        }
+        if (SDL_Texture* const hd = hdTexture(hdSlot(p.art, p.index))) {
+            drawn &= copyHd(hd, {p.mirrored ? p.w : 0, 0, p.w, p.h}, dst);
             continue;
         }
         const SDL_Rect src = atlasRect(p.art, p.index, p.mirrored);
