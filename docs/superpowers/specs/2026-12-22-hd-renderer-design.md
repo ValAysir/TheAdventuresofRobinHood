@@ -31,7 +31,7 @@ half-finished art pack, visible seams between tiles, or losing the original look
 * The game updates every 11 ticks of its 50 Hz timer (220 ms). Each time it copies its view,
   `Machine::hook` (0080:4CC5) takes a `ViewSnapshot`: map, camera, characters.
 * `Widescreen::rebuild` paints the world into an indexed frame 200 lines high.
-  `Widescreen::compose` adds the game's overlays (speech, pointer). `original.cpp` then paints
+  `Widescreen::compose` (since split into `prepare` and `paint`) adds the game's overlays (speech, pointer). `original.cpp` then paints
   the target bracket, HUD, calendar and menus into the same frame.
 * `Video::present` stretches that frame to the window with nearest-pixel scaling. On the Deck
   (384x200 to 1280x800) a pixel is 3.33 x 4 screen pixels, so columns are uneven.

@@ -283,13 +283,6 @@ bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen, f
     return same * 2 >= total;
 }
 
-Widescreen::Layout Widescreen::compose(const recomp::Machine& m, const uint8_t* screen, int width, uint8_t* out,
-                                       float dt) {
-    prepare(m, screen, width, dt);
-    paint(m, screen, out);
-    return layout_;
-}
-
 Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* screen, int width, float dt) {
     Layout& L = layout_;
     L = Layout();

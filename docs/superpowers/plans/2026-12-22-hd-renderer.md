@@ -16,7 +16,7 @@
 - Glide time: 11 ticks of 50 Hz = 0.22 s. Snap when a character moves more than 8 units (one cell) on either axis.
 - Season folders: spring = CUBES0, summer = CUBES2, autumn = CUBES3, winter = CUBES1.
 - Options, exact names: `--classic-graphics`, `--no-smooth-motion`, `--no-art-pack`, `--art-pack DIR`; F8 switches HD art on and off.
-- Game rules, timing, collision, clicks and saves don't change. `renderWorld` and `Widescreen::compose` keep their present output.
+- Game rules, timing, collision, clicks and saves don't change. `renderWorld` and `Widescreen::compose` keep their present output. (Later: `compose` had no callers left after the split into `prepare` and `paint` and was removed; `renderWorld` puts two characters on one spot in the game's own order.)
 - New stage only when `Layout::world` is true (live view, wider than 320); everything else uses the present path.
 - No game-derived images in git: `hd/` goes in `.gitignore`.
 - Build and test: `cmake -B <dir> -S port && cmake --build <dir> -j && ctest --test-dir <dir>`, with `<dir>` outside the project folder. Baseline on 2026-12-22: 6/6 pass, `mismatch=0`.

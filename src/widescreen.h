@@ -46,13 +46,10 @@ public:
         int toOriginalX(int x) const;
     };
 
-    // Compose one output frame of `width` x 200 from the machine's state and
-    // the 320x200 screen (with any port overlays already drawn on it).
-    // dt: seconds since the previous frame (drives smooth scrolling, and tells
-    // when the game has stopped updating its view).
-    Layout compose(const recomp::Machine& m, const uint8_t* screen320, int width, uint8_t* out, float dt = 0);
-    // The two halves of compose. prepare: once per frame, everything but the
-    // painting (what is shown, scrolling, the game's overlays and extras).
+    // Work out one output frame of `width` x 200 from the machine's state and
+    // the 320x200 screen: what is shown, scrolling, the game's overlays and
+    // extras. Once per frame. dt: seconds since the previous one (drives smooth
+    // scrolling, and tells when the game has stopped updating its view).
     Layout prepare(const recomp::Machine& m, const uint8_t* screen320, int width, float dt);
     // Paint the frame of the last prepare, with the same screen320.
     void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out);
@@ -75,7 +72,7 @@ public:
     // drew over the view or its frame) inside a rectangle of `out`, after the
     // port drew something there: the game's messages stay on top.
     void restoreOverlays(uint8_t* out, int x0, int y0, int w, int h) const;
-    // The last compose saw the game's live view (gameplay), at any width.
+    // The last prepare saw the game's live view (gameplay), at any width.
     bool liveView() const { return live_; }
 
     int lastMismatch() const { return mismatch_; }  // native vs game, last snapshot
