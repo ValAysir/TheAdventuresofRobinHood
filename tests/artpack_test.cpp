@@ -170,6 +170,59 @@ void clashes(const fs::path& dir) {
     check(isSolid(pack.man(0), 80, 96, {1, 0, 0, 255}), "of two folders for one, the first by name");
 }
 
+void inBetweens(const fs::path& dir) {
+    auto save = [&](const std::string& name, int n, int w = 80) {
+        png::save(dir / "characters" / name, solid(w, 96, {uint8_t(n), 2, 3, 255}));
+    };
+    for (int n = 1; n <= 12; ++n) save("001-002/" + std::to_string(n) + ".png", n);
+    save("001-002/13.png", 13);  // over the limit
+    for (const char* name : {"001-002/0.png", "001-002/01.png", "001-002/x.png", "001-002/1.txt", "001-002/more/1.png"})
+        save(name, 99);
+    save("002-001/1.PNG", 21);
+    save("479-000/1.png", 31);
+    save("479-000/2.png", 32, 81);  // the wrong size: still counts, so the others keep their time
+    save("479-000/3.png", 33);
+    // Not changes of frame.
+    for (const char* name : {"003-003", "480-001", "001-480", "1-2", "0001-002", "001_002", "001-002-003", "00a-001",
+                             "walk", "001-", "001--02"})
+        save(std::string(name) + "/1.png", 99);
+    fs::create_directories(dir / "characters/005-006");  // empty
+
+    size_t lines = logged.size();
+    ArtPack pack(dir.u8string());
+    check(logged.size() == lines && pack.problems() == 0, "odd names are passed over quietly");
+    const auto& all = pack.changes();
+    auto is = [&](size_t i, int from, int to, int count) {
+        return i < all.size() && all[i].from == from && all[i].to == to && all[i].count == count;
+    };
+    check(all.size() == 3 && is(0, 1, 2, 12) && is(1, 2, 1, 1) && is(2, 479, 0, 3), "the changes, in order");
+    bool right = true;
+    for (int n = 1; n <= 12; ++n) right &= isSolid(pack.between(1, 2, n), 80, 96, {uint8_t(n), 2, 3, 255});
+    check(right, "the pictures of a change by number");
+    check(isSolid(pack.between(2, 1, 1), 80, 96, {21, 2, 3, 255}), "the way back has its own, capitals or not");
+    check(!pack.between(1, 2, 0) && !pack.between(1, 2, 13) && !pack.between(2, 1, 2) && !pack.between(1, 3, 1) &&
+              !pack.between(-1, 2, 1) && !pack.between(1, 480, 1),
+          "no such picture");
+    check(!pack.man(1) && !pack.man(2), "and none of them is a frame");
+    rejected(pack, [&] { return pack.between(479, 0, 2); }, "an in-between of the wrong size");
+    check(isSolid(pack.between(479, 0, 3), 80, 96, {33, 2, 3, 255}), "the one after it loads");
+
+    // Gaps: what comes after isn't used, and the log says so once.
+    const fs::path gaps = dir / "gaps";
+    for (const char* name : {"001-002/1.png", "001-002/2.png", "001-002/4.png", "001-002/7.png", "002-001/2.png"})
+        png::save(gaps / "characters" / name, solid(80, 96, {1, 2, 3, 255}));
+    lines = logged.size();
+    ArtPack holed(gaps.u8string());
+    check(logged.size() == lines + 2, "one log line for each folder with a gap");
+    check(holed.changes().size() == 1 && holed.changes()[0].count == 2, "the pictures before the gap are used");
+    check(holed.between(1, 2, 2) && !holed.between(1, 2, 4) && !holed.between(2, 1, 2), "those after it aren't");
+    check(logged.size() == lines + 2, "and it isn't logged again");
+    check(!holed.empty(), "in-betweens alone make a pack");
+
+    png::save(dir / "just/characters/001-002/2.png", solid(80, 96, {1, 2, 3, 255}));
+    check(ArtPack((dir / "just").u8string()).empty(), "nothing before the gap: nothing usable");
+}
+
 // A likely mistake, such as a pack one folder too deep: say so, once.
 void nothingUsable(const fs::path& dir) {
     const png::Bytes man = solid(80, 96, {1, 2, 3, 255});
@@ -223,6 +276,7 @@ int main() {
     otherFormats(top / "formats");
     names(top / "Names");
     clashes(top / "clashes");
+    inBetweens(top / "in-betweens");
     nothingUsable(top / "too deep");
     unlistable(top / "shut");
     noFolder(top / "none");

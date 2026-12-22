@@ -2,6 +2,7 @@
 // pieces (docs/superpowers/specs/2026-12-22-hd-renderer-design.md, section 5):
 //   tiles/spring|summer|autumn|winter/00.png .. 59.png   160 x 192
 //   characters/000.png .. 479.png, icons/00.png .. 99.png   80 x 96
+//   characters/AAA-BBB/1.png .. 12.png   80 x 96, shown between frames AAA and BBB
 //   backdrop.png   1280 x 1200
 // Upper and lower case are the same (of two files that differ only in that, the
 // first by name). Any file may be missing. One that can't be used is skipped,
@@ -24,6 +25,7 @@ struct Image {
 class ArtPack {
 public:
     static constexpr int TILE_W = 160, TILE_H = 192, FRAME_W = 80, FRAME_H = 96, BACKDROP_W = 1280, BACKDROP_H = 1200;
+    static constexpr int MAX_BETWEENS = 12;
 
     // dir is UTF-8. Looks at the names only; a missing folder is an empty pack.
     explicit ArtPack(std::string dir);
@@ -36,6 +38,11 @@ public:
     const Image* man(int index);                  // 0..479
     const Image* icon(int index);                 // 0..99
     const Image* backdrop();
+    // The changes of character frame that have in-between pictures (numbered
+    // 1..count without a gap), by from, then to.
+    struct Change { int from, to, count; };
+    const std::vector<Change>& changes() const { return changes_; }
+    const Image* between(int from, int to, int n);  // 1..count
     // Forget the decoded pictures. Asked for again, they are read again.
     void freeImages();
 
@@ -49,9 +56,11 @@ private:
     };
     // False, with one line in the log, if the folder can't be listed.
     bool addFolder(const std::filesystem::path& folder, const std::string& key);
+    void findChanges();
     const Image* get(const std::string& key, int w, int h);
 
     std::map<std::string, File> files_;  // by lower-case name in the pack, "tiles/spring/07.png"
+    std::vector<Change> changes_;
     int cubesFile_ = -1;                 // whose tiles are decoded
     int problems_ = 0;
 };

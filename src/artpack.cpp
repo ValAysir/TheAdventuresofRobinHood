@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <iterator>
 
 #include "report.h"
 
@@ -66,6 +67,31 @@ std::string numbered(const std::string& folder, int index, int digits) {
     return folder + "/" + name;
 }
 
+std::string betweenName(int from, int to, int n) {
+    char name[40];
+    std::snprintf(name, sizeof name, "characters/%03d-%03d/%d.png", from, to, n);
+    return name;
+}
+
+// AAA-BBB: two different character frames.
+bool parseChange(const std::string& name, int& from, int& to) {
+    if (name.size() != 7 || name[3] != '-') return false;
+    for (const size_t i : {0u, 1u, 2u, 4u, 5u, 6u})
+        if (name[i] < '0' || name[i] > '9') return false;
+    from = std::atoi(name.c_str());
+    to = std::atoi(name.c_str() + 4);
+    return from < 480 && to < 480 && from != to;
+}
+
+// "characters/AAA-BBB/N.png"
+bool isBetween(const std::string& key) {
+    int from = 0, to = 0;
+    if (key.compare(0, 11, "characters/") != 0 || !parseChange(key.substr(11, 7), from, to)) return false;
+    for (int n = 1; n <= ArtPack::MAX_BETWEENS; ++n)
+        if (key == betweenName(from, to, n)) return true;
+    return false;
+}
+
 // The name of one of the pieces in artpack.h.
 bool isPiece(const std::string& key) {
     auto oneOf = [&](const std::string& folder, int count, int digits) {
@@ -77,7 +103,7 @@ bool isPiece(const std::string& key) {
     };
     for (const char* season : SEASON)
         if (oneOf(std::string("tiles/") + season, 60, 2)) return true;
-    return key == "backdrop.png" || oneOf("characters", 480, 3) || oneOf("icons", 100, 2);
+    return key == "backdrop.png" || oneOf("characters", 480, 3) || oneOf("icons", 100, 2) || isBetween(key);
 }
 
 // nullptr, and why, if it isn't a w x h PNG.
@@ -110,7 +136,9 @@ ArtPack::ArtPack(std::string dir) {
             logLine(("Art pack: there is no folder " + dir + ", using the original art").c_str());
             return;
         }
-        if (addFolder(top, "") && files_.empty())  // likely a mistake, such as a pack one folder too deep
+        const bool listed = addFolder(top, "");
+        findChanges();
+        if (listed && files_.empty())  // likely a mistake, such as a pack one folder too deep
             logLine(("Art pack: nothing usable in " + dir + ", using the original art").c_str());
     } catch (const std::exception& ex) {
         logLine(("Art pack: " + dir + ": " + ex.what()).c_str());
@@ -134,12 +162,38 @@ bool ArtPack::addFolder(const fs::path& folder, const std::string& key) {
         std::error_code unreadable;
         const bool isFolder = fs::is_directory(path, unreadable);
         // The only folders with pieces in them.
-        if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons" : key == "tiles/"))
+        int from = 0, to = 0;
+        if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons"
+                                     : key == "tiles/" || (key == "characters/" && parseChange(name, from, to))))
             addFolder(path, key + name + "/");
         else if (!isFolder && isPiece(key + name))
             files_.emplace(key + name, File{path, false, nullptr});
     }
     return listed;
+}
+
+// Counts the in-betweens of each change, and forgets those after a gap.
+void ArtPack::findChanges() {
+    for (auto it = files_.begin(); it != files_.end();) {
+        if (!isBetween(it->first)) {
+            ++it;
+            continue;
+        }
+        const std::string folder = it->first.substr(0, 19);  // "characters/AAA-BBB/"
+        Change change{0, 0, 0};
+        parseChange(folder.substr(11, 7), change.from, change.to);
+        while (files_.count(betweenName(change.from, change.to, change.count + 1))) ++change.count;
+        bool gap = false;
+        while (it != files_.end() && it->first.compare(0, folder.size(), folder) == 0) {
+            const bool used = std::atoi(it->first.c_str() + folder.size()) <= change.count;
+            gap |= !used;
+            it = used ? std::next(it) : files_.erase(it);
+        }
+        if (gap)
+            logLine(("Art pack: " + folder + ": there is no " + std::to_string(change.count + 1) +
+                     ".png, so the pictures after it aren't used").c_str());
+        if (change.count > 0) changes_.push_back(change);
+    }
 }
 
 const Image* ArtPack::get(const std::string& key, int w, int h) {
@@ -165,7 +219,8 @@ const Image* ArtPack::get(const std::string& key, int w, int h) {
     if (!file.image) {
         file.rejected = true;
         ++problems_;
-        logLine(("Art pack: " + key + ": " + why + ", using the original").c_str());
+        logLine(("Art pack: " + key + ": " + why +
+                 (isBetween(key) ? ", showing the nearest frame" : ", using the original")).c_str());
     }
     return file.image.get();
 }
@@ -189,6 +244,10 @@ const Image* ArtPack::icon(int index) {
 }
 
 const Image* ArtPack::backdrop() { return get("backdrop.png", BACKDROP_W, BACKDROP_H); }
+
+const Image* ArtPack::between(int from, int to, int n) {
+    return get(betweenName(from, to, n), FRAME_W, FRAME_H);  // any other name isn't in files_
+}
 
 void ArtPack::freeImages() {
     for (auto& [key, file] : files_) file.image.reset();
