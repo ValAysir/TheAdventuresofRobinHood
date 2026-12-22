@@ -13,7 +13,18 @@ constexpr int SX = 5, SY = 6;  // canvas pixels per original pixel
 
 // Where a character is drawn. x and y are map units (1/8 cell) and may fall
 // between two; cellX/cellY decide depth order and hiding.
-struct CharPose { double x, y, height; int cellX, cellY; };
+struct CharPose {
+    double x, y, height;
+    int cellX, cellY;
+    // While it changes from one of the game's character frames to another: the
+    // one before, and how far the change is, 0 to 1. Otherwise -1 and 1.
+    int fromFrame = -1;
+    double progress = 1;
+};
+
+// Which of `count` in-between pictures, spread evenly over a change, to show:
+// 0 is the frame before, 1..count the pictures, count + 1 the new frame.
+int inBetween(double progress, int count);
 
 // Cube: index into the season's cubes (0-59). Man: 0-479, MEN2 from 240. Icon: 0-99.
 enum class Art { Cube, Man, Icon };
@@ -24,6 +35,8 @@ struct Piece {
     int index;
     int x, y, w, h;  // canvas pixels, top-left
     bool mirrored;
+    int from = -1;        // a character's change of frame, as in CharPose
+    double progress = 1;
 };
 
 struct SceneView {

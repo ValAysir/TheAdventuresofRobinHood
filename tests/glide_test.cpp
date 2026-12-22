@@ -342,6 +342,121 @@ void loadMidGlide() {
     check(same(g.update(s, DT), restPoses(s)), "loadMidGlide", "slid after reset");
 }
 
+// A character showing `frame`, one unit further on x per step.
+ViewSnapshot showing(int frame, int wx = 16, bool mirrored = false) {
+    ViewSnapshot s = snap({man(wx, 16)});
+    s.chars[0].frame = frame;
+    s.chars[0].mirrored = mirrored;
+    return s;
+}
+
+bool still(const CharPose& p) { return p.fromFrame < 0 && p.progress == 1; }
+
+// Each of K pictures shows equally long, whether or not the character moves.
+void evenSpacing() {
+    for (const int count : {1, 5, 12})
+        for (const int step : {0, 3}) {
+            Glide g;
+            g.update(showing(1), DT);
+            std::vector<int> shown(size_t(count) + 2);
+            bool from = true;
+            const int frames = 10 * (count + 1);
+            int last = 0;
+            bool inOrder = true;
+            for (int f = 1; f <= frames; ++f) {
+                const CharPose p = g.update(showing(2, 16 + step), 0.22 / frames)[0];
+                const int n = inBetween(p.progress, count);
+                inOrder &= n == last || n == last + 1;
+                last = n;
+                ++shown[size_t(n)];
+                from &= f == frames || p.fromFrame == 1;
+            }
+            check(inOrder && from, "evenSpacing", "pictures out of order, or not from the last frame");
+            check(shown.front() == 9 && shown.back() == 1, "evenSpacing", "the game's frames at the ends");
+            for (int n = 1; n <= count; ++n) check(shown[size_t(n)] == 10, "evenSpacing", "not evenly spread");
+            // At 60 Hz every picture still gets its turn.
+            g.update(showing(3), 0);
+            for (int f = last = 0; f < 14; ++f) {
+                const int n = inBetween(g.update(showing(3), DT)[0].progress, count);
+                check(n <= last + 1, "evenSpacing", "skipped a picture at 60 Hz");
+                last = n;
+            }
+            check(last == count + 1, "evenSpacing", "did not finish in one update");
+        }
+    check(inBetween(0, 5) == 0 && inBetween(1, 5) == 6 && inBetween(0.5, 0) == 0 && inBetween(1, 0) == 1,
+          "evenSpacing", "the ends");
+}
+
+// A change that arrives early starts from the last game frame, and the count begins again.
+void earlyChange() {
+    Glide g;
+    g.update(showing(1), DT);
+    g.update(showing(2), 0.1);
+    const CharPose p = g.update(showing(3), 0.022)[0];
+    check(p.fromFrame == 2 && near(p.progress, 0.1), "earlyChange", "not from the last game frame");
+    const CharPose same = g.update(showing(3, 17), 0.022)[0];
+    check(same.fromFrame == 2 && near(same.progress, 0.2), "earlyChange", "a step disturbed the pictures");
+}
+
+void straightTo() {
+    Glide g;
+    auto start = [&] {
+        g.reset();
+        g.setEnabled(true);
+        g.update(showing(1), DT);
+        check(!still(g.update(showing(2), DT)[0]), "straightTo", "the change plays when nothing is in its way");
+    };
+    // Each arrives with a change of frame, and in the middle of one.
+    for (const int frame : {2, 3}) {
+        start();
+        check(still(g.update(showing(frame, 25), DT)[0]), "straightTo", "teleport");
+        start();
+        check(still(g.update(showing(frame, 16, true), DT)[0]), "straightTo", "turned to a mirrored facing");
+        check(still(g.update(showing(frame, 16, true), DT)[0]), "straightTo", "and took it up again");
+        start();
+        g.reset();  // the view returns, quick load
+        check(still(g.update(showing(frame), DT)[0]), "straightTo", "reset");
+        start();
+        g.setEnabled(false);
+        check(still(g.update(showing(frame), DT)[0]), "straightTo", "--no-smooth-motion");
+        start();
+        ViewSnapshot two = showing(frame);
+        two.chars.push_back(man(40, 40));
+        check(still(g.update(two, DT)[0]), "straightTo", "another number of characters");
+    }
+    start();
+    check(still(g.update(showing(0xFFFF), DT)[0]), "straightTo", "disappears");
+    check(still(g.update(showing(3), DT)[0]), "straightTo", "appears");
+    start();
+    check(still(g.update(showing(-0x52), DT)[0]), "straightTo", "smoke");
+    check(still(g.update(showing(3), DT)[0]), "straightTo", "out of smoke");
+}
+
+void riderFrames() {
+    Glide g;
+    ViewSnapshot s = snap({man(16, 16), man(16, 16, 12, 0)});
+    g.update(s, DT);
+    s.chars[0].frame = 5;
+    g.update(s, 0.11);
+    s.chars[1].frame = 7;
+    const auto& p = g.update(s, 0.022);
+    check(p[0].fromFrame == 0 && near(p[0].progress, 0.6), "riderFrames", "the mount's own change");
+    check(p[1].fromFrame == 0 && near(p[1].progress, 0.1), "riderFrames", "the rider's own change");
+}
+
+// Each change is reported once, by the update it begins with, if it plays.
+void reported() {
+    Glide g;
+    g.update(showing(1), DT);
+    check(g.changed().empty(), "reported", "nothing changed yet");
+    g.update(showing(2), 0);
+    check(g.changed() == std::vector<size_t>{0}, "reported", "a change");
+    g.update(showing(2), DT);
+    check(g.changed().empty(), "reported", "reported twice");
+    g.update(showing(3, 16, true), DT);
+    check(g.changed().empty(), "reported", "one that doesn't play");
+}
+
 void disabled() {
     Glide g;
     g.update(snap({man(16, 16)}), DT);
@@ -376,6 +491,11 @@ int main() {
     clippedCorner();
     inStep();
     loadMidGlide();
+    evenSpacing();
+    earlyChange();
+    straightTo();
+    riderFrames();
+    reported();
     disabled();
     if (fails) return 1;
     std::printf("glide: all passed\n");

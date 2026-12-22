@@ -13,6 +13,8 @@ namespace {
 constexpr double GLIDE_TIME = 11.0 / 50;  // one game update
 constexpr int CELL = 8;                   // units; a longer move is a jump, not a step
 
+bool isMan(int frame) { return frame >= 0 && frame < 480; }  // else smoke, or not shown
+
 int cellOf(double v) { return int(std::floor(v / CELL)); }
 
 // The cell of a position between two places, kept to the cell it left and the
@@ -46,6 +48,7 @@ std::vector<int> rideDepths(const ViewSnapshot& s) {
 
 const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
     poses_ = restPoses(s);
+    changed_.clear();
     if (!enabled_) {
         states_.clear();
         return poses_;
@@ -117,11 +120,32 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
             cellOnTheWay(pose, st.fromCellX, st.fromCellY);
         }
 
+        // The change of picture: whatever snaps, or turns to its mirror image,
+        // shows the new one at once.
+        if (snap || c.mirrored != st.mirrored || !isMan(c.frame)) {
+            st.fromFrame = -1;
+        } else if (c.frame != st.frame) {
+            st.fromFrame = isMan(st.frame) ? st.frame : -1;
+            st.changeElapsed = 0;
+            if (st.fromFrame >= 0) changed_.push_back(i);
+        }
+        if (st.fromFrame >= 0) {
+            st.changeElapsed = std::min(st.changeElapsed + dt, GLIDE_TIME);
+            if (st.changeElapsed < GLIDE_TIME) {
+                pose.fromFrame = st.fromFrame;
+                pose.progress = st.changeElapsed / GLIDE_TIME;
+            } else {
+                st.fromFrame = -1;
+            }
+        }
+
         st.shown = pose;
         st.wx = c.wx;
         st.wy = c.wy;
         st.height = c.height;
         st.visible = visible;
+        st.frame = c.frame;
+        st.mirrored = c.mirrored;
         st.mount = mount;
     }
     return poses_;

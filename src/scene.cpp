@@ -13,6 +13,11 @@ namespace {
 constexpr int CANVAS_H = 200 * SY;
 }  // namespace
 
+int inBetween(double progress, int count) {
+    // The bit extra: a progress added up from many small steps may fall just short.
+    return std::clamp(int(std::floor(progress * (count + 1) + 1e-9)), 0, count + 1);
+}
+
 std::vector<CharPose> restPoses(const ViewSnapshot& s) {
     std::vector<CharPose> poses;
     poses.reserve(s.chars.size());
@@ -30,9 +35,10 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
                               const SceneView& view) {
     std::vector<Piece> out;
     const int canvasW = view.width * SX;
-    auto add = [&](Piece::Kind kind, Art art, int index, int x, int y, int w, int h, bool mirrored) {
+    auto add = [&](Piece::Kind kind, Art art, int index, int x, int y, int w, int h, bool mirrored,
+                   int from = -1, double progress = 1) {
         if (x + w <= 0 || x >= canvasW || y + h <= 0 || y >= CANVAS_H) return;
-        out.push_back({kind, art, index, x, y, w, h, mirrored});
+        out.push_back({kind, art, index, x, y, w, h, mirrored, from, progress});
     };
     auto cubeAt = [&](int mx, int my, int layer, uint8_t c) {
         // 0080:49A9, as in renderWorld
@@ -112,7 +118,7 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
                 }
                 const int shift = (view.centreSprites && c.frame >= 0) ? spriteShift(mem, s, p.idx) : 0;
                 add(Piece::Sprite, art, index, view.originX + int(std::lround(SX * p.px)) + shift * SX,
-                    view.originY + int(std::lround(SY * p.py)), 16 * SX, 16 * SY, c.mirrored);
+                    view.originY + int(std::lround(SY * p.py)), 16 * SX, 16 * SY, c.mirrored, pose.fromFrame, pose.progress);
             }
             if (cell[2] != 0xFF) cubeAt(mx, my, 2, animated(cell[2]));
         }

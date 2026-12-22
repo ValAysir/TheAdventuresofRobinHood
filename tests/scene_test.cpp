@@ -262,6 +262,19 @@ void betweenCells(const std::vector<uint8_t>& mem) {
         check(p.y == 96 + int(std::lround(6 * py)), "y is round(6 * py) from the origin");
     }
 
+    // A change of frame is passed on, and moves nothing.
+    std::vector<CharPose> changing = poses;
+    changing[0].fromFrame = 7;
+    changing[0].progress = 0.25;
+    const auto passed = buildScene(s, changing, mem.data(), view);
+    check(passed.size() == 2, "two characters, one changing");
+    for (size_t i = 0; i < passed.size() && i < list.size(); ++i) {
+        const Piece &p = passed[i], &before = list[i];
+        check(p.index == before.index && p.x == before.x && p.y == before.y, "a change of frame moves nothing");
+        check(p.index == 1 ? p.from == 7 && p.progress == 0.25 : p.from == -1 && p.progress == 1,
+              "each piece has its own character's change");
+    }
+
     // Same spot, but the first belongs to a farther row: it is drawn first.
     poses = {{92, 100, 0, 11, 12}, {92, 100, 0, 11, 11}};
     list = buildScene(s, poses, mem.data(), view);

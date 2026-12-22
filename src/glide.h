@@ -1,6 +1,7 @@
 // Where each character is drawn on every frame. The game moves them once per
 // update (11 ticks of 50 Hz); in between, the displayed position travels there
-// in a straight line. Only drawing uses these. No SDL here.
+// in a straight line, and a change of frame is counted from 0 to 1 for the
+// in-between pictures. Only drawing uses these. No SDL here.
 #pragma once
 #include <vector>
 
@@ -17,6 +18,9 @@ public:
     // valid until the next call.
     const std::vector<CharPose>& update(const recomp::ViewSnapshot& s, double dt);
 
+    // The characters whose change of frame began with the last update().
+    const std::vector<size_t>& changed() const { return changed_; }
+
 private:
     struct Point { double x = 0, y = 0, height = 0; };
     struct State {
@@ -28,9 +32,14 @@ private:
         Point from;                      // on foot: where the glide started
         int fromCellX = 0, fromCellY = 0;
         Point lag;                       // riding: distance from the seat when it got on
+        int frame = 0xFFFF;              // the game's picture at the last update
+        bool mirrored = false;
+        int fromFrame = -1;              // the one it is changing from, -1: none
+        double changeElapsed = 0;
     };
     std::vector<State> states_;
     std::vector<CharPose> poses_;
+    std::vector<size_t> changed_;
     bool enabled_ = true;
 };
 
