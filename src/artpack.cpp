@@ -1,5 +1,6 @@
 #include "artpack.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -65,6 +66,20 @@ std::string numbered(const std::string& folder, int index, int digits) {
     return folder + "/" + name;
 }
 
+// The name of one of the pieces in artpack.h.
+bool isPiece(const std::string& key) {
+    auto oneOf = [&](const std::string& folder, int count, int digits) {
+        const size_t at = folder.size() + 1;
+        if (key.size() != at + size_t(digits) + 4 || key.compare(0, at, folder + "/") != 0) return false;
+        for (int i = 0; i < count; ++i)
+            if (key == numbered(folder, i, digits)) return true;
+        return false;
+    };
+    for (const char* season : SEASON)
+        if (oneOf(std::string("tiles/") + season, 60, 2)) return true;
+    return key == "backdrop.png" || oneOf("characters", 480, 3) || oneOf("icons", 100, 2);
+}
+
 // nullptr, and why, if it isn't a w x h PNG.
 std::unique_ptr<Image> decode(const std::vector<uint8_t>& file, int w, int h, std::string& why) {
     int fw = 0, fh = 0, channels = 0;
@@ -95,25 +110,36 @@ ArtPack::ArtPack(std::string dir) {
             logLine(("Art pack: there is no folder " + dir + ", using the original art").c_str());
             return;
         }
-        addFolder(top, "");
+        if (addFolder(top, "") && files_.empty())  // likely a mistake, such as a pack one folder too deep
+            logLine(("Art pack: nothing usable in " + dir + ", using the original art").c_str());
     } catch (const std::exception& ex) {
         logLine(("Art pack: " + dir + ": " + ex.what()).c_str());
     }
 }
 
-void ArtPack::addFolder(const fs::path& folder, const std::string& key) {
+bool ArtPack::addFolder(const fs::path& folder, const std::string& key) {
     std::error_code ec;
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = plainName(it->path());
+    std::vector<fs::path> found;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) found.push_back(it->path());
+    const bool listed = !ec;
+    if (!listed)
+        logLine(("Art pack: can't list " + (key.empty() ? folder.u8string() : key) + ": " + ec.message()).c_str());
+    // Names that differ only in capitals can both be here: the first one wins,
+    // whatever order the disk lists them in.
+    std::sort(found.begin(), found.end(),
+              [](const fs::path& a, const fs::path& b) { return a.filename().native() < b.filename().native(); });
+    for (const fs::path& path : found) {
+        const std::string name = plainName(path);
         if (name.empty()) continue;
         std::error_code unreadable;
-        const bool isFolder = it->is_directory(unreadable);
+        const bool isFolder = fs::is_directory(path, unreadable);
         // The only folders with pieces in them.
         if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons" : key == "tiles/"))
-            addFolder(it->path(), key + name + "/");
-        else if (!isFolder && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0)
-            files_[key + name].path = it->path();
+            addFolder(path, key + name + "/");
+        else if (!isFolder && isPiece(key + name))
+            files_.emplace(key + name, File{path, false, nullptr});
     }
+    return listed;
 }
 
 const Image* ArtPack::get(const std::string& key, int w, int h) {

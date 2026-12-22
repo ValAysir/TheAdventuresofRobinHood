@@ -3,8 +3,9 @@
 //   tiles/spring|summer|autumn|winter/00.png .. 59.png   160 x 192
 //   characters/000.png .. 479.png, icons/00.png .. 99.png   80 x 96
 //   backdrop.png   1280 x 1200
-// Upper and lower case are the same. Any file may be missing. One that can't be
-// used is skipped, with one line in the log. No SDL here.
+// Upper and lower case are the same (of two files that differ only in that, the
+// first by name). Any file may be missing. One that can't be used is skipped,
+// with one line in the log. No SDL here.
 #pragma once
 #include <cstdint>
 #include <filesystem>
@@ -26,7 +27,7 @@ public:
 
     // dir is UTF-8. Looks at the names only; a missing folder is an empty pack.
     explicit ArtPack(std::string dir);
-    bool empty() const { return files_.empty(); }
+    bool empty() const { return files_.empty(); }  // no file has the name of a piece
 
     // The piece's picture, decoded when first asked for; nullptr = use the
     // original. Valid until freeImages(), or until a tile of another season is
@@ -46,7 +47,8 @@ private:
         bool rejected = false;
         std::unique_ptr<Image> image;
     };
-    void addFolder(const std::filesystem::path& folder, const std::string& key);
+    // False, with one line in the log, if the folder can't be listed.
+    bool addFolder(const std::filesystem::path& folder, const std::string& key);
     const Image* get(const std::string& key, int w, int h);
 
     std::map<std::string, File> files_;  // by lower-case name in the pack, "tiles/spring/07.png"

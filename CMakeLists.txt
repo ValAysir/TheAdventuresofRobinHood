@@ -13,7 +13,9 @@ option(RH_FETCH_SDL2 "Download and build SDL2 if it is not installed" ON)
 # 2.0.12 is the first with SDL_SetTextureScaleMode.
 find_package(SDL2 2.0.12 CONFIG QUIET)
 if(NOT SDL2_FOUND AND RH_FETCH_SDL2)
-  message(STATUS "SDL2 2.0.12 or newer not found - fetching release-2.30.10 from GitHub")
+  # An install without a CMake version file can't be checked, so it isn't used.
+  message(STATUS "SDL2 2.0.12 or newer not found (nor is an install with no CMake version file used) - "
+                 "fetching release-2.30.10 from GitHub")
   include(FetchContent)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
   set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -24,7 +26,8 @@ if(NOT SDL2_FOUND AND RH_FETCH_SDL2)
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(SDL2)
 elseif(NOT SDL2_FOUND)
-  message(FATAL_ERROR "SDL2 2.0.12 or newer not found. Install it or enable RH_FETCH_SDL2.")
+  message(FATAL_ERROR "SDL2 2.0.12 or newer not found. An install with no CMake version file "
+                      "(sdl2-config-version.cmake) counts as not found. Install one or enable RH_FETCH_SDL2.")
 endif()
 if(TARGET SDL2::SDL2-static)
   set(RH_SDL2 SDL2::SDL2-static)
@@ -155,6 +158,9 @@ set_tests_properties(scene PROPERTIES TIMEOUT 60)
 add_executable(scenedraw_test tests/scenedraw_test.cpp src/scenedraw.cpp src/scene.cpp src/widescreen.cpp
   src/artpack.cpp src/video.cpp src/report.cpp)
 target_link_libraries(scenedraw_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(scenedraw_test PRIVATE -Wall -Wextra)
+endif()
 add_test(NAME scenedraw COMMAND scenedraw_test "${RH_TEST_DATA}")
 set_tests_properties(scenedraw PROPERTIES TIMEOUT 120)
 

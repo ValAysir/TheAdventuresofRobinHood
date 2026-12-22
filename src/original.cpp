@@ -949,7 +949,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             machine.reset();
             wide.reset();
             glide.reset();
-            if (stage) stage->devicesReset();  // its art belongs to the old machine
+            if (stage) stage->machineRestarted();  // the game's art belongs to the old machine
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;

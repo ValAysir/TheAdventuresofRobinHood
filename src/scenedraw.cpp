@@ -101,10 +101,14 @@ SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer), hd_(HD_SLOTS
 void SceneDraw::devicesReset() {
     canvas_.reset();
     ui_.reset();
-    atlas_.reset();
+    dropHd(0, HD_SLOTS);
+    machineRestarted();
+}
+
+void SceneDraw::machineRestarted() {
+    atlas_.reset();  // without it, the next draw reads the game's art afresh
     backdrop_.reset();
     extras_.reset();
-    dropHd(0, HD_SLOTS);
     ok_ = supported_;
 }
 

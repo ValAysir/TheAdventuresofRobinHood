@@ -149,6 +149,58 @@ void names(const fs::path& dir) {
     check(pack.problems() == 0, "other files in the pack don't matter");
 }
 
+// Differing only in capital letters: possible on Linux, and the choice must not
+// depend on the order the disk lists them in.
+void clashes(const fs::path& dir) {
+    for (int n = 0; n < 12; ++n) {
+        const std::string name = (n < 10 ? "0" : "") + std::to_string(n);
+        const fs::path first = dir / "tiles/spring" / (name + ".PNG"), second = dir / "tiles/spring" / (name + ".png");
+        const png::Bytes a = solid(160, 192, {1, 0, 0, 255}), b = solid(160, 192, {2, 0, 0, 255});
+        png::save(n % 2 ? first : second, n % 2 ? a : b);
+        png::save(n % 2 ? second : first, n % 2 ? b : a);
+    }
+    png::save(dir / "characters/000.png", solid(80, 96, {2, 0, 0, 255}));
+    png::save(dir / "Characters/000.png", solid(80, 96, {1, 0, 0, 255}));
+    const auto entries = std::distance(fs::directory_iterator(dir / "tiles/spring"), fs::directory_iterator());
+    if (entries != 24) return;  // a disk that ignores case: no clashes there
+    ArtPack pack(dir.u8string());
+    bool sorted = true;
+    for (int n = 0; n < 12; ++n) sorted = tile(pack.cube(0, n), {1, 0, 0, 255}) && sorted;
+    check(sorted, "of two files for one piece, the first by name");
+    check(isSolid(pack.man(0), 80, 96, {1, 0, 0, 255}), "of two folders for one, the first by name");
+}
+
+// A likely mistake, such as a pack one folder too deep: say so, once.
+void nothingUsable(const fs::path& dir) {
+    const png::Bytes man = solid(80, 96, {1, 2, 3, 255});
+    for (const char* name : {"hd/characters/000.png", "preview.png", "tiles/07.png", "tiles/spring/7.png",
+                             "tiles/spring/60.png", "characters/480.png", "characters/01.png", "icons/100.png",
+                             "icons/a1.png"})
+        png::save(dir / name, man);
+    const size_t lines = logged.size();
+    ArtPack pack(dir.u8string());
+    check(pack.empty() && logged.size() == lines + 1, "a folder with no pieces in it: empty, and one log line");
+}
+
+void unlistable(const fs::path& dir) {
+    png::save(dir / "one/characters/000.png", solid(80, 96, {1, 2, 3, 255}));
+    png::save(dir / "one/icons/00.png", solid(80, 96, {1, 2, 3, 255}));
+    png::save(dir / "all/icons/00.png", solid(80, 96, {1, 2, 3, 255}));
+    for (const fs::path& shut : {dir / "one/characters", dir / "all"}) fs::permissions(shut, fs::perms::none);
+    std::error_code listable;
+    fs::directory_iterator(dir / "all", listable);
+    if (listable) {  // not on Windows, nor for root
+        size_t lines = logged.size();
+        ArtPack one((dir / "one").u8string());
+        check(!one.empty() && logged.size() == lines + 1, "a folder that can't be listed: one log line");
+        check(one.icon(0) != nullptr, "and the rest of the pack is used");
+        lines = logged.size();
+        ArtPack all((dir / "all").u8string());
+        check(all.empty() && logged.size() == lines + 1, "the pack's own folder can't be listed: one log line");
+    }
+    for (const fs::path& shut : {dir / "one/characters", dir / "all"}) fs::permissions(shut, fs::perms::owner_all);
+}
+
 void noFolder(const fs::path& dir) {
     const size_t lines = logged.size();
     ArtPack pack((dir / "nothing here").u8string());
@@ -156,7 +208,8 @@ void noFolder(const fs::path& dir) {
     check(!pack.cube(0, 0) && !pack.man(0) && !pack.icon(0) && !pack.backdrop(), "an empty pack has nothing");
     check(pack.problems() == 0 && logged.size() == lines + 1, "and says no more about it");
     fs::create_directories(dir / "empty");
-    check(ArtPack((dir / "empty").u8string()).empty(), "an empty folder is an empty pack");
+    check(ArtPack((dir / "empty").u8string()).empty() && logged.size() == lines + 2,
+          "an empty folder is an empty pack and one log line");
 }
 
 }  // namespace
@@ -169,6 +222,9 @@ int main() {
     badFiles(top / "bad pack");
     otherFormats(top / "formats");
     names(top / "Names");
+    clashes(top / "clashes");
+    nothingUsable(top / "too deep");
+    unlistable(top / "shut");
     noFolder(top / "none");
     fs::remove_all(top);
     for (const std::string& line : logged) std::printf("log: %s\n", line.c_str());

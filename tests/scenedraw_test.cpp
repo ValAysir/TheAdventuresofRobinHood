@@ -213,6 +213,32 @@ private:
         stage_->devicesReset();
         check(drawBare(m, pal, pieces) == spring, "after another");
 
+        // A restart, after a quick load: the game's art comes from the new
+        // machine's memory, but the pack's pieces are kept, so no originals
+        // flash by. One file a frame shows what was kept.
+        uint8_t* const frame11 = m.memory() + m.viewSnapshot().men + 11 * 256;  // pieces[4], the game's art
+        const std::vector<uint8_t> was(frame11, frame11 + 256);
+        std::fill_n(frame11, 256, uint8_t(0));
+        check(drawBare(m, pal, pieces) == spring, "the game's art is only read along with a new view");
+        stage_->setArtBudget(0);
+        stage_->machineRestarted();
+        const Pixels restarted = drawBare(m, pal, pieces);
+        std::copy(was.begin(), was.end(), frame11);
+        stage_->machineRestarted();
+        check(restarted != spring, "after a restart the game's art is read again");
+        check(drawBare(m, pal, pieces) == spring, "after a restart into the same season HD pieces show at once");
+        // Into another season: its tiles, never the old ones.
+        openCubes(m, 2);
+        newView(m);
+        stage_->machineRestarted();
+        const Pixels other = drawBare(m, pal, pieces);
+        check(other != spring, "after a restart into another season the old tiles are gone");
+        stage_->setArtBudget(1e9);
+        check(drawBare(m, pal, pieces) == summer, "and the new season's come");
+        openCubes(m, 0);
+        newView(m);
+        check(drawBare(m, pal, pieces) == spring, "spring once more");
+
         // The game's palette, faded and changed.
         const Pixels black = drawBare(m, Palette(), pieces);
         check(std::all_of(black.begin(), black.end(), [](uint32_t c) { return c == 0xFF000000u; }), "fade to black");

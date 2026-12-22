@@ -23,9 +23,13 @@ public:
     // The canvas can be used. Turns false, with one line in the log, when the
     // graphics driver refuses something; devicesReset() gives it another try.
     bool ok() const { return ok_; }
-    // Drop all textures (the graphics device lost them, or the game was
-    // restarted); the next draw builds them again.
+    // Drop all textures (the graphics device lost them); the next draw builds
+    // them again.
     void devicesReset();
+    // The game was restarted (quick load, new game): what was made from the old
+    // machine's memory is built again from the new one's. The pack's pieces
+    // stay, its tiles only if the next draw shows the same season.
+    void machineRestarted();
 
     // Full-colour art to use in place of the game's from the next draw on, where
     // the pack has it; nullptr: the game's art only. The pack must outlive this.
