@@ -10,7 +10,6 @@ namespace rh {
 using recomp::ViewSnapshot;
 
 namespace {
-constexpr int SX = 5, SY = 6;           // canvas pixels per original pixel
 constexpr int CANVAS_H = 200 * SY;
 }  // namespace
 

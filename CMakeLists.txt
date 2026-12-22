@@ -26,6 +26,11 @@ if(NOT SDL2_FOUND AND RH_FETCH_SDL2)
 elseif(NOT SDL2_FOUND)
   message(FATAL_ERROR "SDL2 2.0.12 or newer not found. Install it or enable RH_FETCH_SDL2.")
 endif()
+if(TARGET SDL2::SDL2-static)
+  set(RH_SDL2 SDL2::SDL2-static)
+else()
+  set(RH_SDL2 SDL2::SDL2)
+endif()
 
 # Recompiled original game logic. Generated from your ISOVGA.EXE by
 # tools/recomp.py (see docs/RECOMP.md); it is a derivative of the original
@@ -75,9 +80,32 @@ set_target_properties(ymfm PROPERTIES CXX_STANDARD 17)
 
 file(GLOB RH_GENERATED CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/generated/*.cpp)
 
+# The recompiled game and the machine it runs in; the scenedraw test runs it too.
+add_library(rh_machine STATIC
+  src/assets.cpp
+  src/saves.cpp
+  src/recomp/cpu.cpp
+  src/recomp/machine.cpp
+  src/recomp/exepack.cpp
+  src/audio/opl.cpp
+  ${RH_GENERATED})
+target_include_directories(rh_machine PUBLIC src src/generated)
+target_link_libraries(rh_machine PUBLIC ymfm ${RH_SDL2})
+if(MSVC)
+  target_compile_options(rh_machine PRIVATE /W4 /permissive-)
+  # Windows' default 1 MB stack is small for the recompiled code; match Linux.
+  target_link_options(rh_machine INTERFACE /STACK:8388608)
+  set_source_files_properties(${RH_GENERATED} PROPERTIES COMPILE_OPTIONS "/W0;/bigobj")
+else()
+  target_compile_options(rh_machine PRIVATE -Wall -Wextra)
+  if(MINGW)
+    target_link_options(rh_machine INTERFACE -Wl,--stack,8388608)
+  endif()
+  set_source_files_properties(${RH_GENERATED} PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 add_executable(robinhood
   src/main.cpp
-  src/assets.cpp
   src/rules.cpp
   src/video.cpp
   src/input.cpp
@@ -88,80 +116,50 @@ add_executable(robinhood
   src/padmap.cpp
   src/hud.cpp
   src/hud_input.cpp
-  src/saves.cpp
   src/savemenu.cpp
   src/calendar.cpp
   src/widescreen.cpp
   src/scene.cpp
   src/glide.cpp
   src/scenedraw.cpp
-  src/report.cpp
-  src/recomp/cpu.cpp
-  src/recomp/machine.cpp
-  src/recomp/exepack.cpp
-  src/audio/opl.cpp
-  ${RH_GENERATED})
-
-target_include_directories(robinhood PRIVATE src src/generated)
-if(MSVC)
-  set_source_files_properties(${RH_GENERATED} PROPERTIES COMPILE_OPTIONS "/W0;/bigobj")
-else()
-  set_source_files_properties(${RH_GENERATED} PROPERTIES COMPILE_OPTIONS "-w")
-endif()
-
-target_link_libraries(robinhood PRIVATE ymfm)
+  src/report.cpp)
 if(TARGET SDL2::SDL2main)
   target_link_libraries(robinhood PRIVATE SDL2::SDL2main)
 endif()
-if(TARGET SDL2::SDL2-static)
-  target_link_libraries(robinhood PRIVATE SDL2::SDL2-static)
-else()
-  target_link_libraries(robinhood PRIVATE SDL2::SDL2)
-endif()
+target_link_libraries(robinhood PRIVATE rh_machine)
 
 if(MSVC)
   target_compile_options(robinhood PRIVATE /W4 /permissive-)
-  # Windows' default 1 MB stack is small for the recompiled code; match Linux.
-  target_link_options(robinhood PRIVATE /STACK:8388608)
   if(TARGET SDL2::SDL2main)
     set_target_properties(robinhood PROPERTIES WIN32_EXECUTABLE ON)
   endif()
 else()
   target_compile_options(robinhood PRIVATE -Wall -Wextra)
-  if(MINGW)
-    target_link_options(robinhood PRIVATE -Wl,--stack,8388608)
-  endif()
 endif()
 
 # Tests (need the original data files): ctest -C Release
 enable_testing()
 add_executable(sprite_centring_test tests/sprite_centring_test.cpp src/widescreen.cpp src/assets.cpp)
 target_include_directories(sprite_centring_test PRIVATE src src/generated)
-if(TARGET SDL2::SDL2-static)
-  target_link_libraries(sprite_centring_test PRIVATE SDL2::SDL2-static)
-else()
-  target_link_libraries(sprite_centring_test PRIVATE SDL2::SDL2)
-endif()
+target_link_libraries(sprite_centring_test PRIVATE ${RH_SDL2})
 get_filename_component(RH_TEST_DATA "${RH_ISOVGA_EXE}" DIRECTORY)
 add_test(NAME sprite_centring COMMAND sprite_centring_test "${RH_TEST_DATA}" 0 40)
 
 add_executable(scene_test tests/scene_test.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
 target_include_directories(scene_test PRIVATE src src/generated)
-if(TARGET SDL2::SDL2-static)
-  target_link_libraries(scene_test PRIVATE SDL2::SDL2-static)
-else()
-  target_link_libraries(scene_test PRIVATE SDL2::SDL2)
-endif()
+target_link_libraries(scene_test PRIVATE ${RH_SDL2})
 add_test(NAME scene COMMAND scene_test "${RH_TEST_DATA}")
 set_tests_properties(scene PROPERTIES TIMEOUT 60)
 
+add_executable(scenedraw_test tests/scenedraw_test.cpp src/scenedraw.cpp src/scene.cpp src/widescreen.cpp
+  src/video.cpp src/report.cpp)
+target_link_libraries(scenedraw_test PRIVATE rh_machine)
+add_test(NAME scenedraw COMMAND scenedraw_test "${RH_TEST_DATA}")
+set_tests_properties(scenedraw PROPERTIES TIMEOUT 120)
+
 add_executable(glide_test tests/glide_test.cpp src/glide.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
 target_include_directories(glide_test PRIVATE src src/generated)
-if(TARGET SDL2::SDL2-static)
-  target_link_libraries(glide_test PRIVATE SDL2::SDL2-static)
-else()
-  target_link_libraries(glide_test PRIVATE SDL2::SDL2)
-endif()
+target_link_libraries(glide_test PRIVATE ${RH_SDL2})
 add_test(NAME glide COMMAND glide_test)
 set_tests_properties(glide PROPERTIES TIMEOUT 60)
 

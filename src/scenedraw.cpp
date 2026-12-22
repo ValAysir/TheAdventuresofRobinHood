@@ -13,7 +13,6 @@ namespace rh {
 using recomp::ViewSnapshot;
 
 namespace {
-constexpr int SX = 5, SY = 6;  // canvas pixels per original pixel
 constexpr int H = 200;
 constexpr int VW = ViewSnapshot::VW, VH = ViewSnapshot::VH;
 constexpr int VIEW_X = 64, VIEW_Y = 16;  // of the view on the original screen
@@ -171,10 +170,11 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
 
     // Backdrop: the original view column at its place, mirrored tile by tile
     // to both sides. It covers the whole canvas, so there's nothing to clear.
+    bool drawn = true;
     for (int tile = -((layout.viewX + VW - 1) / VW); layout.viewX + tile * VW < layout.width; ++tile) {
         const SDL_Rect src{tile & 1 ? VW : 0, 0, VW, H};
         const SDL_Rect dst{(layout.viewX + tile * VW) * SX, 0, VW * SX, H * SY};
-        SDL_RenderCopy(renderer_, backdrop_.get(), &src, &dst);
+        drawn &= SDL_RenderCopy(renderer_, backdrop_.get(), &src, &dst) == 0;
     }
 
     const SDL_Color beam{pal.rgb[0x11 * 3], pal.rgb[0x11 * 3 + 1], pal.rgb[0x11 * 3 + 2], 255};
@@ -183,20 +183,26 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
     for (const Piece& p : pieces) {
         const SDL_Rect dst{p.x, p.y, p.w, p.h};
         if (p.kind == Piece::Beam) {
-            SDL_RenderFillRect(renderer_, &dst);
+            drawn &= SDL_RenderFillRect(renderer_, &dst) == 0;
             continue;
         }
         const SDL_Rect src = atlasRect(p.art, p.index, p.mirrored);
-        SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst);
+        drawn &= SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst) == 0;
     }
 
     if (anyExtras_) {
         const SDL_Point at = viewOrigin(layout);
         const SDL_Rect dst{at.x, at.y, VW * SX, VH * SY};
-        SDL_RenderCopy(renderer_, extras_.get(), nullptr, &dst);
+        drawn &= SDL_RenderCopy(renderer_, extras_.get(), nullptr, &dst) == 0;
     }
-    SDL_RenderCopy(renderer_, ui_.get(), nullptr, nullptr);
-    SDL_SetRenderTarget(renderer_, before);
+    drawn &= SDL_RenderCopy(renderer_, ui_.get(), nullptr, nullptr) == 0;
+    // SDL only queues all this: drawn now, a refusal still shows here.
+    drawn &= SDL_RenderFlush(renderer_) == 0;
+    drawn &= SDL_SetRenderTarget(renderer_, before) == 0;
+    if (!drawn) {
+        fail();
+        return nullptr;
+    }
     return canvas_.get();
 }
 

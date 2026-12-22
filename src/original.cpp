@@ -195,7 +195,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     }
     Glide glide;
     glide.setEnabled(opt.smoothMotion);
-    std::vector<uint8_t> uiOnBlack, uiOnWhite;  // the UI layer, see drawStage
+    std::vector<uint8_t> uiOnBlack, uiOnWhite, uiMask;  // the UI layer, see drawStage
     bool statusUp = false;  // the status screen (Robin's portrait) is showing
     std::vector<uint8_t> screen320(Video::W * Video::H);
     // With the pad in use, the button HUD replaces the icon panel.
@@ -392,11 +392,11 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         };
         paintUi(uiOnBlack, 0);
         paintUi(uiOnWhite, 255);
-        std::vector<uint8_t> mask(uiOnBlack.size());
-        for (size_t k = 0; k < mask.size(); ++k) mask[k] = uiOnBlack[k] == uiOnWhite[k];
+        uiMask.resize(uiOnBlack.size());
+        for (size_t k = 0; k < uiMask.size(); ++k) uiMask[k] = uiOnBlack[k] == uiOnWhite[k];
         const SDL_Point origin = SceneDraw::viewOrigin(layout);
         const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), {w, origin.x, origin.y, opt.centreSprites});
-        return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, uiOnBlack.data(), mask.data());
+        return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, uiOnBlack.data(), uiMask.data());
     };
     auto takeThumb = [&](recomp::Machine& m) {
         const int fw = video.width(), x0 = std::max(0, (fw - 320) / 2);
@@ -678,7 +678,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 paintFrame(m);
                 drawUi(m, video.pixels());
                 video.saveBMP(s.a);
-            } else if (s.cmd == "shotscene") {  // the canvas as last drawn; no time passes
+            } else if (s.cmd == "shotscene") {  // the canvas, drawn anew; no time passes
                 prepareFrame(m, true);
                 SDL_Texture* canvas = nullptr;
                 if (onStage(statusScreenShown(screen320.data())))

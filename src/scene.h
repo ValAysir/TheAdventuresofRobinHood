@@ -9,6 +9,8 @@
 
 namespace rh {
 
+constexpr int SX = 5, SY = 6;  // canvas pixels per original pixel
+
 // Where a character is drawn. x and y are map units (1/8 cell) and may fall
 // between two; cellX/cellY decide depth order and hiding.
 struct CharPose { double x, y, height; int cellX, cellY; };
