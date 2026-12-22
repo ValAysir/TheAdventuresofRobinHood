@@ -1,0 +1,162 @@
+cmake_minimum_required(VERSION 3.16)
+project(robinhood_port VERSION 0.1.0 LANGUAGES CXX C)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(RH_FETCH_SDL2 "Download and build SDL2 if it is not installed" ON)
+
+# Prefer an installed SDL2 (vcpkg, distro package, SDL2_DIR), else fetch it.
+find_package(SDL2 CONFIG QUIET)
+if(NOT SDL2_FOUND AND RH_FETCH_SDL2)
+  message(STATUS "SDL2 not found - fetching release-2.30.10 from GitHub")
+  include(FetchContent)
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(SDL_TEST OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(SDL2
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+    GIT_TAG release-2.30.10
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(SDL2)
+elseif(NOT SDL2_FOUND)
+  message(FATAL_ERROR "SDL2 not found. Install SDL2 or enable RH_FETCH_SDL2.")
+endif()
+
+# Recompiled original game logic. Generated from your ISOVGA.EXE by
+# tools/recomp.py (see docs/RECOMP.md); it is a derivative of the original
+# program, so it is not committed. Regenerate with -DRH_REGENERATE=ON.
+option(RH_REGENERATE "Regenerate src/generated from ISOVGA.EXE (needs Python 3 + capstone)" OFF)
+set(RH_ISOVGA_EXE "${CMAKE_SOURCE_DIR}/../the-adventures-of-robin-hood/ISOVGA.EXE" CACHE FILEPATH "Original ISOVGA.EXE")
+if(RH_REGENERATE OR NOT EXISTS "${CMAKE_SOURCE_DIR}/src/generated/recomp_funcs.h")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  message(STATUS "Recompiling ${RH_ISOVGA_EXE}")
+  execute_process(
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/recomp.py ${RH_ISOVGA_EXE}
+            ${CMAKE_SOURCE_DIR}/tools/isovga_dispatch_entries.txt ${CMAKE_SOURCE_DIR}/src/generated
+            --hooks 4cc5,6331
+    RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "Recompilation failed (pip install capstone?)")
+  endif()
+endif()
+if(RH_REGENERATE OR NOT EXISTS "${CMAKE_SOURCE_DIR}/src/generated/recomp_adlibovl_funcs.h")
+  get_filename_component(RH_DATA_DIR "${RH_ISOVGA_EXE}" DIRECTORY)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  execute_process(COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/recomp.py ${RH_DATA_DIR}/ADLIB.OVL -
+                          ${CMAKE_SOURCE_DIR}/src/generated --module adlibovl --extra-entries 0 RESULT_VARIABLE rc1)
+  execute_process(COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/recomp.py ${RH_DATA_DIR}/ADLIB.BIN -
+                          ${CMAKE_SOURCE_DIR}/src/generated --module adlibbin --extra-entries 0
+                          --computed 1d71=1d74,1d76,1d78,1d7a,1d7c,1d7e,1d80,1d82,1d84,1d86,1d88,1d8a,1d8c
+                  RESULT_VARIABLE rc2)
+  if(NOT rc1 EQUAL 0 OR NOT rc2 EQUAL 0)
+    message(FATAL_ERROR "Recompiling the AdLib driver failed")
+  endif()
+endif()
+
+# ymfm (BSD-3-Clause) emulates the AdLib's YM3812.
+include(FetchContent)
+FetchContent_Declare(ymfm
+  GIT_REPOSITORY https://github.com/aaronsgiles/ymfm.git
+  GIT_TAG 7c14828549bcfc0fde5347aa32518eb25386d68b)
+FetchContent_GetProperties(ymfm)
+if(NOT ymfm_POPULATED)
+  FetchContent_Populate(ymfm)
+endif()
+add_library(ymfm STATIC
+  ${ymfm_SOURCE_DIR}/src/ymfm_opl.cpp ${ymfm_SOURCE_DIR}/src/ymfm_adpcm.cpp
+  ${ymfm_SOURCE_DIR}/src/ymfm_pcm.cpp ${ymfm_SOURCE_DIR}/src/ymfm_misc.cpp)
+target_include_directories(ymfm PUBLIC ${ymfm_SOURCE_DIR}/src)
+set_target_properties(ymfm PROPERTIES CXX_STANDARD 17)
+
+file(GLOB RH_GENERATED CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/generated/*.cpp)
+
+add_executable(robinhood
+  src/main.cpp
+  src/assets.cpp
+  src/rules.cpp
+  src/video.cpp
+  src/input.cpp
+  src/iso.cpp
+  src/game.cpp
+  src/original.cpp
+  src/controller.cpp
+  src/padmap.cpp
+  src/hud.cpp
+  src/hud_input.cpp
+  src/saves.cpp
+  src/savemenu.cpp
+  src/calendar.cpp
+  src/widescreen.cpp
+  src/report.cpp
+  src/recomp/cpu.cpp
+  src/recomp/machine.cpp
+  src/recomp/exepack.cpp
+  src/audio/opl.cpp
+  ${RH_GENERATED})
+
+target_include_directories(robinhood PRIVATE src src/generated)
+if(MSVC)
+  set_source_files_properties(${RH_GENERATED} PROPERTIES COMPILE_OPTIONS "/W0;/bigobj")
+else()
+  set_source_files_properties(${RH_GENERATED} PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
+target_link_libraries(robinhood PRIVATE ymfm)
+if(TARGET SDL2::SDL2main)
+  target_link_libraries(robinhood PRIVATE SDL2::SDL2main)
+endif()
+if(TARGET SDL2::SDL2-static)
+  target_link_libraries(robinhood PRIVATE SDL2::SDL2-static)
+else()
+  target_link_libraries(robinhood PRIVATE SDL2::SDL2)
+endif()
+
+if(MSVC)
+  target_compile_options(robinhood PRIVATE /W4 /permissive-)
+  # Windows' default 1 MB stack is small for the recompiled code; match Linux.
+  target_link_options(robinhood PRIVATE /STACK:8388608)
+  if(TARGET SDL2::SDL2main)
+    set_target_properties(robinhood PROPERTIES WIN32_EXECUTABLE ON)
+  endif()
+else()
+  target_compile_options(robinhood PRIVATE -Wall -Wextra)
+  if(MINGW)
+    target_link_options(robinhood PRIVATE -Wl,--stack,8388608)
+  endif()
+endif()
+
+# Tests (need the original data files): ctest -C Release
+enable_testing()
+add_executable(sprite_centring_test tests/sprite_centring_test.cpp src/widescreen.cpp src/assets.cpp)
+target_include_directories(sprite_centring_test PRIVATE src src/generated)
+if(TARGET SDL2::SDL2-static)
+  target_link_libraries(sprite_centring_test PRIVATE SDL2::SDL2-static)
+else()
+  target_link_libraries(sprite_centring_test PRIVATE SDL2::SDL2)
+endif()
+get_filename_component(RH_TEST_DATA "${RH_ISOVGA_EXE}" DIRECTORY)
+add_test(NAME sprite_centring COMMAND sprite_centring_test "${RH_TEST_DATA}" 0 40)
+
+add_executable(padmap_test tests/padmap_test.cpp src/padmap.cpp)
+target_include_directories(padmap_test PRIVATE src)
+add_test(NAME padmap COMMAND padmap_test)
+
+add_executable(hud_test tests/hud_test.cpp src/hud.cpp src/padmap.cpp)
+target_include_directories(hud_test PRIVATE src src/generated)
+add_test(NAME hud COMMAND hud_test)
+
+add_executable(saves_test tests/saves_test.cpp src/saves.cpp)
+target_include_directories(saves_test PRIVATE src)
+add_test(NAME saves COMMAND saves_test)
+
+add_executable(savemenu_test tests/savemenu_test.cpp src/savemenu.cpp src/saves.cpp src/calendar.cpp)
+target_include_directories(savemenu_test PRIVATE src src/generated)
+add_test(NAME savemenu COMMAND savemenu_test)
+
+add_executable(calendar_test tests/calendar_test.cpp src/calendar.cpp)
+target_include_directories(calendar_test PRIVATE src)
+add_test(NAME calendar COMMAND calendar_test)

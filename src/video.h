@@ -1,0 +1,55 @@
+// 8-bit indexed framebuffer (320x200, or wider for widescreen) presented
+// through SDL with the original's pixel aspect (VGA mode 13h pixels are 5:6).
+#pragma once
+#include <SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "assets.h"
+
+namespace rh {
+
+class Video {
+public:
+    static constexpr int W = 320, H = 200, MAX_W = 640;
+
+    bool init(const std::string& title, int scale, bool fullscreen);
+    void shutdown();
+
+    uint8_t* pixels() { return fb_.data(); }  // stride = width()
+    int width() const { return width_; }
+    void setWidth(int w) { width_ = std::clamp(w, W, MAX_W) & ~1; }
+    // Width that fills the window at the original pixel aspect (for widescreen).
+    int widthForWindow() const;
+    void setPalette(const Palette& p) { pal_ = p; }
+    void clear(uint8_t c = 0) { std::fill(fb_.begin(), fb_.end(), c); }
+    void blit(const Bytes& src) { std::copy_n(src.begin(), std::min<size_t>(src.size(), size_t(W * H)), fb_.begin()); }
+    // Convert window coordinates to framebuffer coordinates.
+    void windowToFrame(int wx, int wy, int& fx, int& fy) const;
+    void present();
+
+    bool saveBMP(const std::string& path) const;  // works without a window
+    void toggleFullscreen();
+    void setAspectCorrect(bool on) { aspect_ = on; }
+    bool aspectCorrect() const { return aspect_; }
+    SDL_Window* window() const { return window_; }
+
+private:
+    SDL_Window* window_ = nullptr;
+    SDL_Renderer* renderer_ = nullptr;
+    SDL_Texture* texture_ = nullptr;
+    // On the heap: Windows threads get a 1 MB stack and a Video lives in main().
+    std::vector<uint8_t> fb_ = std::vector<uint8_t>(size_t(MAX_W) * H, 0);
+    std::vector<uint32_t> rgba_ = std::vector<uint32_t>(size_t(MAX_W) * H, 0);
+    int width_ = W, texWidth_ = 0;
+    SDL_Rect lastDst_{0, 0, 1, 1};
+    void displayRect(int ow, int oh, SDL_Rect& dst) const;
+    Palette pal_;
+    bool aspect_ = true;  // VGA mode 13h pixels are 5:6 (display 320x240)
+};
+
+}  // namespace rh

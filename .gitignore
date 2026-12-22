@@ -1,0 +1,17 @@
+build/
+build-*/
+*.bmp
+# never commit game data
+data/
+*.GFX
+*.VGA
+*.PRG
+*.DTA
+*.MUS
+*.EXE
+*.BIN
+*.OVL
+__pycache__/
+
+# generated from the original ISOVGA.EXE - derivative of copyrighted code
+src/generated/

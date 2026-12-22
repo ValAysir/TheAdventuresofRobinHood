@@ -1,0 +1,104 @@
+// Widescreen view for the recompiled game.
+//
+// The original draws an 8x8-cell isometric view into a 256x176 buffer that it
+// copies to the screen at (64,16). Here the same world is drawn natively
+// (exactly ISOVGA's rules: 0080:5C59/5C9F/5D53/49A9/4AFC/4C6F) across the whole
+// width, then everything the game drew that isn't world is layered on top:
+//   * pixels where the game's buffer differs from a native 8x8 render (e.g.
+//     anything drawn into the view buffer that isn't map or characters), and
+//   * pixels where the screen differs from that buffer / the frame art
+//     (pointer, speech, text) - drawn after the view was copied.
+// Screens without a live view (title, pictures, map) are shown 4:3, centred.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "assets.h"
+#include "recomp/machine.h"
+
+namespace rh {
+
+// Draw the world of a snapshot into dst (dw x dh, pre-filled with backdrop).
+// (ox, oy) is where the game's view-buffer origin lands in dst. With
+// onlyView the output reproduces the original 8x8 view exactly.
+// With centreSprites, character sprites are shifted horizontally so the feet
+// of each facing's standing frame sit on the character's position (the
+// original art is drawn left of centre, so mirrored facings jump sideways).
+void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* mem,
+                 const recomp::ViewSnapshot& s, bool onlyView, bool centreSprites = false);
+
+class Widescreen {
+public:
+    explicit Widescreen(const Picture& screenFrame) : frame_(screenFrame) {}
+
+    struct Layout {
+        bool world = false;  // widescreen world view (else centred 4:3 picture)
+        int width = 320;
+        int viewX = 64;      // where original x=64 landed (world mode)
+        int pictureX = 0;    // where original x=0 landed (picture mode)
+        int scrollX = 0, scrollY = 0;  // smooth-scroll offset applied to the world this frame
+        bool panel = true;   // the original panel is shown at x < 64
+        // map an output x back to the original 320-wide screen
+        int toOriginalX(int x) const;
+    };
+
+    // Compose one output frame of `width` x 200 from the machine's state and
+    // the 320x200 screen (with any port overlays already drawn on it).
+    // dt: seconds since the previous frame (drives smooth scrolling).
+    Layout compose(const recomp::Machine& m, const uint8_t* screen320, int width, uint8_t* out, float dt = 0);
+    void setCentreSprites(bool on) { centre_ = on; serial_ = ~0u; }
+    void setSmoothScroll(bool on) { smooth_ = on; }
+    // Look around (the right stick, -1..1): the view shifts toward it by up
+    // to LOOK_X x LOOK_Y pixels, easing out and back like the smooth scroll.
+    void setLook(float x, float y) { lookInX_ = x; lookInY_ = y; }
+    static constexpr double LOOK_X = 64, LOOK_Y = 32;  // about two cells
+    // Leave out the original icon panel: the world fills the whole width
+    // (the controller HUD is drawn over it instead).
+    void setHidePanel(bool on) { hidePanel_ = on; }
+    // Put back the game's own overlays (speech bubbles, pointer, anything it
+    // drew over the view or its frame) inside a rectangle of `out`, after the
+    // port drew something there: the game's messages stay on top.
+    void restoreOverlays(uint8_t* out, int x0, int y0, int w, int h) const;
+    // The last compose saw the game's live view (gameplay), at any width.
+    bool liveView() const { return live_; }
+
+    int lastMismatch() const { return mismatch_; }  // native vs game, last snapshot
+    // Forget everything about the last machine (the game was restarted).
+    void reset() {
+        base_.clear();
+        serial_ = lastSerialSeen_ = ~0u;
+        baseWidth_ = 0;
+        framesSinceSnapshot_ = 1000;
+        visValid_ = false;
+        velX_ = velY_ = 0;
+        builtViewX_ = -1;
+        lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
+        live_ = false;
+    }
+
+private:
+    void rebuild(const recomp::Machine& m, int width, int viewX, int scrollX, int scrollY);
+    void updateScroll(const recomp::ViewSnapshot& s, float dt, int& sx, int& sy);
+    bool worldVisible(const recomp::Machine& m, const uint8_t* screen320);
+
+    const Picture& frame_;
+    std::vector<uint8_t> base_;  // world + extras for the current snapshot
+    std::vector<uint8_t> view8_;
+    uint32_t serial_ = ~0u;
+    int baseWidth_ = 0;
+    int mismatch_ = 0;
+    uint32_t lastSerialSeen_ = ~0u;
+    int framesSinceSnapshot_ = 1000;
+    bool centre_ = true;
+    // Smooth scrolling: a visual camera (in cells) easing toward the game's.
+    bool smooth_ = true, visValid_ = false;
+    double visX_ = 0, visY_ = 0, velX_ = 0, velY_ = 0;
+    int builtScrollX_ = 0, builtScrollY_ = 0, builtViewX_ = -1;
+    float lookInX_ = 0, lookInY_ = 0;
+    bool hidePanel_ = false, live_ = false;
+    std::vector<int16_t> overlay_;  // per frame pixel: the game's overlay colour, -1 none
+    int overlayWidth_ = 0;
+    double lookX_ = 0, lookY_ = 0, lookVX_ = 0, lookVY_ = 0;  // eased look offset, pixels
+};
+
+}  // namespace rh

@@ -1,0 +1,853 @@
+// Runs the recompiled original game (src/generated) inside the port's window.
+// Keyboard -> PC scancodes; mouse -> INT 33h; controller -> virtual mouse.
+#include "original.h"
+
+#include <SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <sstream>
+#include <memory>
+#include <vector>
+
+#include "controller.h"
+#include "hud.h"
+#include "widescreen.h"
+#include "recomp/machine.h"
+#include "report.h"
+#include "calendar.h"
+#include "savemenu.h"
+#include "saves.h"
+
+namespace rh {
+
+namespace {
+
+uint8_t pcScancode(SDL_Scancode s) {
+    if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) {
+        static const uint8_t letters[26] = {0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
+                                            0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C};
+        return letters[s - SDL_SCANCODE_A];
+    }
+    if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9) return uint8_t(0x02 + (s - SDL_SCANCODE_1));
+    if (s >= SDL_SCANCODE_F1 && s <= SDL_SCANCODE_F10) return uint8_t(0x3B + (s - SDL_SCANCODE_F1));
+    switch (s) {
+        case SDL_SCANCODE_0: return 0x0B;
+        case SDL_SCANCODE_ESCAPE: return 0x01;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return 0x1C;
+        case SDL_SCANCODE_SPACE: return 0x39;
+        case SDL_SCANCODE_BACKSPACE: return 0x0E;
+        case SDL_SCANCODE_TAB: return 0x0F;
+        case SDL_SCANCODE_MINUS: return 0x0C;
+        case SDL_SCANCODE_EQUALS: return 0x0D;
+        case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return 0x1D;
+        case SDL_SCANCODE_LSHIFT: return 0x2A;
+        case SDL_SCANCODE_RSHIFT: return 0x36;
+        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return 0x38;
+        case SDL_SCANCODE_UP: case SDL_SCANCODE_KP_8: return 0x48;
+        case SDL_SCANCODE_DOWN: case SDL_SCANCODE_KP_2: return 0x50;
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_KP_4: return 0x4B;
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_KP_6: return 0x4D;
+        case SDL_SCANCODE_HOME: case SDL_SCANCODE_KP_7: return 0x47;
+        case SDL_SCANCODE_PAGEUP: case SDL_SCANCODE_KP_9: return 0x49;
+        case SDL_SCANCODE_END: case SDL_SCANCODE_KP_1: return 0x4F;
+        case SDL_SCANCODE_PAGEDOWN: case SDL_SCANCODE_KP_3: return 0x51;
+        case SDL_SCANCODE_KP_5: return 0x4C;
+        case SDL_SCANCODE_COMMA: return 0x33;
+        case SDL_SCANCODE_PERIOD: return 0x34;
+        case SDL_SCANCODE_SLASH: return 0x35;
+        default: return 0;
+    }
+}
+
+struct Pad {
+    SDL_GameController* gc = nullptr;
+    float fx = 160, fy = 100;  // sub-pixel pointer (left stick on the crystal-ball map)
+    bool a = false, b = false;  // previous A/B (map mode)
+    bool escDown = false;       // B sent Escape (map mode)
+    bool inMap = false;
+    bool parked = false;        // pointer moved out of sight since the pad took over
+    PadState prev;              // last frame's pad (menu edges)
+    float repeat = 0;           // menu navigation auto-repeat timer
+};
+
+PadState readPad(SDL_GameController* gc) {
+    PadState p;
+    if (!gc) return p;
+    auto ax = [&](SDL_GameControllerAxis a) { return SDL_GameControllerGetAxis(gc, a) / 32767.f; };
+    auto bt = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(gc, b) != 0; };
+    p.connected = true;
+    p.lx = ax(SDL_CONTROLLER_AXIS_LEFTX);
+    p.ly = ax(SDL_CONTROLLER_AXIS_LEFTY);
+    p.rx = ax(SDL_CONTROLLER_AXIS_RIGHTX);
+    p.ry = ax(SDL_CONTROLLER_AXIS_RIGHTY);
+    p.lt = ax(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+    p.rt = ax(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+    p.a = bt(SDL_CONTROLLER_BUTTON_A);
+    p.b = bt(SDL_CONTROLLER_BUTTON_B);
+    p.x = bt(SDL_CONTROLLER_BUTTON_X);
+    p.y = bt(SDL_CONTROLLER_BUTTON_Y);
+    p.lb = bt(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    p.rb = bt(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    p.start = bt(SDL_CONTROLLER_BUTTON_START);
+    p.back = bt(SDL_CONTROLLER_BUTTON_BACK);
+    p.l3 = bt(SDL_CONTROLLER_BUTTON_LEFTSTICK);
+    p.r3 = bt(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+    p.up = bt(SDL_CONTROLLER_BUTTON_DPAD_UP);
+    p.down = bt(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    p.left = bt(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+    p.right = bt(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    return p;
+}
+
+bool setPadField(PadState& p, const std::string& name, bool v) {
+    struct F { const char* n; bool PadState::*m; };
+    static const F fields[] = {{"a", &PadState::a},       {"b", &PadState::b},       {"x", &PadState::x},
+                               {"y", &PadState::y},       {"lb", &PadState::lb},     {"rb", &PadState::rb},
+                               {"start", &PadState::start}, {"back", &PadState::back}, {"up", &PadState::up},
+                               {"down", &PadState::down}, {"left", &PadState::left}, {"right", &PadState::right},
+                               {"r3", &PadState::r3}};
+    for (const auto& f : fields)
+        if (name == f.n) { p.*(f.m) = v; return true; }
+    if (name == "lt") { p.lt = v ? 1.f : 0.f; return true; }
+    if (name == "rt") { p.rt = v ? 1.f : 0.f; return true; }
+    return false;
+}
+
+// "Loading": a dark frame with the word in the middle (palette: the game's).
+void drawLoading(Video& video, const Palette& pal) {
+    const uint8_t black = nearestColour(pal, 0, 0, 0), ink = nearestColour(pal, 245, 230, 190);
+    std::fill(video.pixels(), video.pixels() + size_t(video.width()) * Video::H, black);
+    const char* t = "Loading...";
+    drawText(video.pixels(), video.width(), (video.width() - textWidth(t)) / 2, Video::H / 2 - 4, t, ink);
+}
+
+// A short note in the top-right corner of the frame.
+// Returns the box drawn (x, y, w, h).
+std::array<int, 4> drawToast(Video& video, const Palette& pal, const char* text, int y0 = 6) {
+    const uint8_t bg = nearestColour(pal, 40, 26, 14), edge = nearestColour(pal, 210, 170, 70);
+    const uint8_t ink = nearestColour(pal, 245, 230, 190);
+    const int w = textWidth(text) + 12, h = 14, x0 = video.width() - w - 6;
+    for (int y = y0; y < y0 + h; ++y)
+        for (int x = x0; x < x0 + w; ++x)
+            video.pixels()[y * video.width() + x] = (y == y0 || y == y0 + h - 1 || x == x0 || x == x0 + w - 1) ? edge : bg;
+    drawText(video.pixels(), video.width(), x0 + 6, y0 + 3, text, ink);
+    return {x0, y0, w, h};
+}
+
+}  // namespace
+
+int runOriginal(const DataDir& dir, char language, const std::string& saveDir, Video& video, const OriginalOptions& opt) {
+    Pad pad;
+    for (int i = 0; i < SDL_NumJoysticks() && !pad.gc; ++i)
+        if (SDL_IsGameController(i)) pad.gc = SDL_GameControllerOpen(i);
+
+    int framesLeft = opt.frames;
+    struct Step { int frame; std::string cmd; std::string a, b; };
+    std::vector<Step> script;
+    {
+        std::stringstream ss(opt.script);
+        std::string item;
+        while (std::getline(ss, item, ';')) {
+            const auto colon = item.find(':');
+            if (colon == std::string::npos) continue;
+            Step s;
+            s.frame = std::atoi(item.substr(0, colon).c_str());
+            std::stringstream is(item.substr(colon + 1));
+            is >> s.cmd >> s.a >> s.b;
+            script.push_back(s);
+        }
+    }
+    int frameNo = 0;
+    ControllerScheme scheme;
+    scheme.setStepSpeedScreen(opt.screenSpeed);
+    struct { bool up = false, down = false, left = false, right = false; } arrows;
+    Picture screenArt;
+    try {
+        screenArt = loadPicture(dir, "SCREEN.GFX");
+    } catch (const std::exception& ex) {
+        reportError(ex.what(), opt.headless ? nullptr : video.window());
+        if (pad.gc) SDL_GameControllerClose(pad.gc);
+        return 1;
+    }
+    Picture pauseArt;  // the status screen (floppy / bin / ear), to recognise it
+    try {
+        pauseArt = loadPicture(dir, "PAUSE.GFX");
+    } catch (const std::exception&) {
+    }
+    Widescreen wide(screenArt);
+    wide.setCentreSprites(opt.centreSprites);
+    wide.setSmoothScroll(opt.smoothScroll);
+    Widescreen::Layout layout;
+    bool statusUp = false;  // the status screen (Robin's portrait) is showing
+    std::vector<uint8_t> screen320(Video::W * Video::H);
+    // Compose the presented frame: the game's screen + port overlays, widened.
+    Uint64 lastCompose = SDL_GetPerformanceCounter();
+    auto composeFrame = [&](recomp::Machine& m) {
+        const Uint64 nowC = SDL_GetPerformanceCounter();
+        float cdt = float(nowC - lastCompose) / float(SDL_GetPerformanceFrequency());
+        if (opt.headless) cdt = 1.0f / 60.0f;  // deterministic in tests
+        lastCompose = nowC;
+        std::copy_n(m.vram(), screen320.size(), screen320.begin());
+        const Palette pal = m.palette();
+        int w = Video::W;
+        if (opt.widescreen) w = opt.width > 0 ? opt.width : (opt.headless ? 426 : video.widthForWindow());
+        video.setWidth(w);
+        // With the pad in use, the button HUD replaces the icon panel.
+        const bool hud = scheme.active() && !ControllerScheme::mapMode(m);
+        wide.setHidePanel(hud);
+        layout = wide.compose(m, screen320.data(), video.width(), video.pixels(), cdt);
+        // Port overlays go on the composed frame: panel items at their place,
+        // view items following the (possibly scrolling) world.
+        if (hud && wide.liveView()) {
+            HudInput in = hudInputFrom(m, screen320.data(), screenArt.pixels.data());
+            in.layer = scheme.layer();
+            if (layout.world) {
+                drawHud(video.pixels(), video.width(), pal, in);
+            } else {  // 4:3: repaint the panel strip with plain foliage from the art
+                for (int y = 0; y < Video::H; ++y)
+                    for (int x = 0; x < 64; ++x)
+                        video.pixels()[y * video.width() + layout.pictureX + x] =
+                            screenArt.pixels[size_t(y * 320 + 38 + x % 20)];
+                drawHud(video.pixels(), video.width(), pal, in, layout.pictureX, true);
+            }
+        }
+        if (ControllerScheme::mapMode(m) || statusUp) {
+            // no target bracket on the crystal-ball map or the status screen
+        } else if (layout.world)
+            scheme.drawOverlay(m, video.pixels(), video.width(), pal, 0, layout.viewX + layout.scrollX,
+                               16 + layout.scrollY);
+        else
+            scheme.drawOverlay(m, video.pixels(), video.width(), pal, layout.pictureX, layout.pictureX + 64, 16);
+        video.setPalette(pal);
+    };
+    PadState scripted;      // test script input, merged with the real pad
+    bool scriptedPad = false;
+    std::vector<std::pair<int, int>> pendingUps;  // frame, button (1=left 2=right) or key<<8
+    Uint64 lastFrame = SDL_GetPerformanceCounter();
+
+    // Save slots (src/saves.h): saves are taken at the main loop's safe point;
+    // loading restarts the game with the slot served as STATUS.DTA and
+    // fast-forwards (turbo, title skipped) until the live view shows.
+    SaveStore store(saveDir);
+    store.migrateLegacy();
+    int startSlot = opt.newGame ? -1 : store.newest();
+    bool restartPending = false;
+    int restartSlot = -1;
+    bool loading = false;
+    int saveRequest = -1;     // slot to write at the next safe point
+    float toastLeft = 0;      // seconds the "Saved" note still shows
+    Uint64 lastLoadingPresent = 0;
+    int loadingFrames = 0;
+    bool backPrev = false;
+    // Status screen (Robin's portrait): its floppy opens the save window, its
+    // bin offers a new game. Boxes in the game's 320x200 screen.
+    struct Box { int x0, y0, x1, y1; };
+    static const Box kStatusBox[3] = {{118, 4, 146, 52}, {149, 4, 176, 52}, {180, 4, 202, 52}};  // floppy bin ear
+    int statusSel = 0;
+    bool newGamePrompt = false;
+    SaveMenu menu;
+    SlotList slots{};
+    auto refreshSlots = [&]() {
+        for (int i = 0; i < SLOT_COUNT; ++i) slots[size_t(i)] = store.meta(i);
+    };
+    auto openMenu = [&](bool saveTab) {
+        refreshSlots();
+        menu.open(saveTab);
+    };
+    // The last view picture, for save thumbnails (the status screen covers it).
+    std::vector<uint8_t> liveThumb;
+    std::array<uint8_t, 768> liveThumbPal{};
+    uint32_t seenSeasonChanges = 0;
+    // Calendar (src/calendar.h): the game keeps season and day; the port counts years.
+    int year = 1;
+    int lastSeasonByte = -1;
+    bool calendarShown = false;  // the panel is on screen this frame
+    auto statusScreenShown = [&](const uint8_t* screen) {
+        if (pauseArt.pixels.size() != 64000) return false;
+        const Box& b = kStatusBox[0];
+        int same = 0, all = 0;
+        for (int y = b.y0; y < b.y1; ++y)
+            for (int x = b.x0; x < b.x1; ++x, ++all) same += screen[y * 320 + x] == pauseArt.pixels[size_t(y * 320 + x)];
+        return same * 10 >= all * 9;
+    };
+    auto requestLoad = [&](int slot) {
+        restartPending = true;
+        restartSlot = slot;
+    };
+    auto canQuickSave = [&]() { return !loading && !restartPending && !menu.isOpen() && !statusUp && !newGamePrompt; };
+    auto takeSave = [&](recomp::Machine& m, int slot) {
+        SlotMeta meta;
+        meta.savedAt = int64_t(std::time(nullptr));
+        const GameDate date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
+        meta.season = date.season;
+        meta.year = year;
+        meta.day = date.valid() ? date.day : 0;
+        if (!liveThumb.empty()) {  // the view as last seen in play
+            meta.thumbW = 80;
+            meta.thumbH = 50;
+            meta.thumb = liveThumb;
+            meta.pal = liveThumbPal;
+        }
+        if (store.write(slot, m.statusBlock(), meta)) toastLeft = 1.5f;
+        else std::fprintf(stderr, "Couldn't write %s\n", store.path(slot).c_str());
+    };
+
+    // Keys the port handles itself (never passed to the game). True if used.
+    auto portKey = [&](SDL_Scancode sc, bool down) {
+        if (sc == SDL_SCANCODE_F5) {  // quick save
+            if (down && canQuickSave()) saveRequest = QUICK;
+            return true;
+        }
+        if (sc == SDL_SCANCODE_F9) {  // quick load
+            if (down && !loading && !restartPending) {
+                const SlotMeta q = store.meta(QUICK);
+                if (q.used && !q.damaged) requestLoad(QUICK);
+            }
+            return true;
+        }
+        return false;
+    };
+
+    // Yellow box over the status screen icon the pad would use.
+    auto drawStatusHighlight = [&](recomp::Machine& m) {
+        const Box& b = kStatusBox[statusSel];
+        const uint8_t yellow = nearestColour(m.palette(), 255, 230, 40);
+        const int ox = layout.world ? 0 : layout.pictureX, W = video.width();
+        uint8_t* px = video.pixels();
+        const int x0 = ox + b.x0 - 2, x1 = ox + b.x1 + 1, y0 = std::max(0, b.y0 - 2), y1 = b.y1 + 1;
+        for (int x = x0; x <= x1; ++x) { px[y0 * W + x] = yellow; px[y1 * W + x] = yellow; }
+        for (int y = y0; y <= y1; ++y) { px[y * W + x0] = yellow; px[y * W + x1] = yellow; }
+    };
+    // Port UI over the composed frame: status highlight, save window, prompt, note.
+    auto drawUi = [&](recomp::Machine& m) {
+        if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m);
+        if (menu.isOpen()) menu.draw(video.pixels(), video.width(), m.palette(), slots);
+        if (newGamePrompt) drawPrompt(video.pixels(), video.width(), m.palette(), "Start a new game?", "A Yes   B No");
+        calendarShown = false;
+        if (opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
+            !ControllerScheme::mapMode(m)) {
+            const GameDate date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
+            if (date.valid()) {
+                const auto r = drawToast(video, m.palette(), formatDate(date).c_str());
+                wide.restoreOverlays(video.pixels(), r[0], r[1], r[2], r[3]);  // speech bubbles on top
+                calendarShown = true;
+            }
+        }
+        if (toastLeft > 0) {
+            const auto r = drawToast(video, m.palette(), "Saved", calendarShown ? 24 : 6);
+            wide.restoreOverlays(video.pixels(), r[0], r[1], r[2], r[3]);
+        }
+    };
+    auto handleMenu = [&](const MenuResult& r) {
+        if (r.kind == MenuResult::Save) {
+            saveRequest = r.slot;  // taken at the next safe point
+            menu.close();
+        } else if (r.kind == MenuResult::Load) {
+            menu.close();
+            requestLoad(r.slot);
+        }
+    };
+    auto statusUse = [&](int which, recomp::Machine* m) {
+        if (which == 0) openMenu(true);
+        else if (which == 1) newGamePrompt = true;
+        else if (m) {  // ear: the game's own F3
+            m->keyEvent(0x3D, true);
+            m->keyEvent(0x3D, false);
+        }
+    };
+    // Keys for the save window, the new-game prompt and the status screen.
+    // True when used (not passed to the game).
+    auto uiKey = [&](SDL_Scancode sc, bool down) {
+        if (menu.isOpen()) {
+            if (!down) return true;
+            switch (sc) {
+                case SDL_SCANCODE_UP: handleMenu(menu.input(MenuInput::Up, slots)); break;
+                case SDL_SCANCODE_DOWN: handleMenu(menu.input(MenuInput::Down, slots)); break;
+                case SDL_SCANCODE_LEFT: handleMenu(menu.input(MenuInput::Left, slots)); break;
+                case SDL_SCANCODE_RIGHT: handleMenu(menu.input(MenuInput::Right, slots)); break;
+                case SDL_SCANCODE_TAB: handleMenu(menu.input(MenuInput::TabNext, slots)); break;
+                case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: handleMenu(menu.input(MenuInput::Confirm, slots)); break;
+                case SDL_SCANCODE_ESCAPE: handleMenu(menu.input(MenuInput::Back, slots)); break;
+                default: break;
+            }
+            return true;
+        }
+        if (newGamePrompt) {
+            if (down && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER)) { newGamePrompt = false; requestLoad(-1); }
+            if (down && sc == SDL_SCANCODE_ESCAPE) newGamePrompt = false;
+            return true;
+        }
+        if (statusUp && (sc == SDL_SCANCODE_F1 || sc == SDL_SCANCODE_F2)) {
+            if (down) statusUse(sc == SDL_SCANCODE_F1 ? 0 : 1, nullptr);
+            return true;
+        }
+        return false;
+    };
+    // Mouse buttons for the same. True when used.
+    auto uiClick = [&](int wx, int wy, int button, bool down) {
+        int fx, fy;
+        video.windowToFrame(wx, wy, fx, fy);
+        if (menu.isOpen()) {
+            if (down && button == SDL_BUTTON_LEFT) handleMenu(menu.click(fx, fy, video.width(), slots));
+            if (down && button == SDL_BUTTON_RIGHT) handleMenu(menu.input(MenuInput::Back, slots));
+            return true;
+        }
+        if (newGamePrompt) {
+            if (down && button == SDL_BUTTON_LEFT) { newGamePrompt = false; requestLoad(-1); }
+            if (down && button == SDL_BUTTON_RIGHT) newGamePrompt = false;
+            return true;
+        }
+        if (statusUp && button == SDL_BUTTON_LEFT) {
+            const int ox = layout.toOriginalX(fx);
+            for (int i = 0; i < 2; ++i) {
+                const Box& b = kStatusBox[i];
+                if (ox >= b.x0 && ox < b.x1 && fy >= b.y0 && fy < b.y1) {
+                    if (down) statusUse(i, nullptr);
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    recomp::Machine* mp = nullptr;
+    auto frontend = [&](recomp::Machine& m) {
+        auto& mouse = m.mouse();
+        bool moved = false, ld = false, lu = false, rd = false, ru = false;
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            switch (e.type) {
+                case SDL_QUIT: m.requestQuit(); break;
+                case SDL_KEYDOWN:
+                case SDL_KEYUP: {
+                    if (e.type == SDL_KEYDOWN && (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
+                                                  (e.key.keysym.scancode == SDL_SCANCODE_RETURN &&
+                                                   (e.key.keysym.mod & KMOD_ALT)))) {
+                        video.toggleFullscreen();
+                        break;
+                    }
+                    if (e.key.repeat) break;
+                    if (loading) break;  // no input reaches the game while loading
+                    if (uiKey(e.key.keysym.scancode, e.type == SDL_KEYDOWN)) break;
+                    if (portKey(e.key.keysym.scancode, e.type == SDL_KEYDOWN)) break;
+                    {
+                        // Arrow keys walk screen-relative (the game itself doesn't use them).
+                        const bool down = e.type == SDL_KEYDOWN;
+                        switch (e.key.keysym.scancode) {
+                            case SDL_SCANCODE_UP: arrows.up = down; continue;
+                            case SDL_SCANCODE_DOWN: arrows.down = down; continue;
+                            case SDL_SCANCODE_LEFT: arrows.left = down; continue;
+                            case SDL_SCANCODE_RIGHT: arrows.right = down; continue;
+                            default: break;
+                        }
+                    }
+                    if (uint8_t sc = pcScancode(e.key.keysym.scancode)) m.keyEvent(sc, e.type == SDL_KEYDOWN);
+                    break;
+                }
+                case SDL_MOUSEMOTION: {
+                    if (loading) break;
+                    // window -> presented frame -> the game's 320x200 screen
+                    int fx, fy;
+                    video.windowToFrame(e.motion.x, e.motion.y, fx, fy);
+                    mouse.x = layout.toOriginalX(fx);
+                    mouse.y = std::clamp(fy, 0, 199);
+                    pad.fx = float(mouse.x);
+                    pad.fy = float(mouse.y);
+                    moved = true;
+                    scheme.mouseUsed();
+                    pad.parked = false;
+                    break;
+                }
+                case SDL_MOUSEBUTTONDOWN:
+                case SDL_MOUSEBUTTONUP: {
+                    if (loading) break;
+                    const bool down = e.type == SDL_MOUSEBUTTONDOWN;
+                    if (uiClick(e.button.x, e.button.y, e.button.button, down)) break;
+                    if (e.button.button == SDL_BUTTON_LEFT) { mouse.left = down; (down ? ld : lu) = true; }
+                    if (e.button.button == SDL_BUTTON_RIGHT) { mouse.right = down; (down ? rd : ru) = true; }
+                    break;
+                }
+                case SDL_MOUSEWHEEL:
+                    if (menu.isOpen() && e.wheel.y != 0)
+                        handleMenu(menu.input(e.wheel.y > 0 ? MenuInput::Up : MenuInput::Down, slots));
+                    break;
+                case SDL_CONTROLLERDEVICEADDED:
+                    if (!pad.gc) pad.gc = SDL_GameControllerOpen(e.cdevice.which);
+                    break;
+                case SDL_CONTROLLERDEVICEREMOVED:
+                    if (pad.gc && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad.gc)) == e.cdevice.which) {
+                        SDL_GameControllerClose(pad.gc);
+                        pad.gc = nullptr;
+                    }
+                    break;
+                default: break;
+            }
+        }
+
+        // Scripted test input
+        ++frameNo;
+        static const bool watchRobin = std::getenv("RH_WATCH_ROBIN") != nullptr;
+        if (watchRobin) {  // diagnostics: Robin's facing/position/animation whenever they change
+            static int last = -1;
+            const int pl = m.ds16(0x0004);
+            const int st = (m.ds8(uint16_t(0x00D1 + pl)) << 24) ^ (m.ds16(uint16_t(0x0009 + 2 * pl)) << 12) ^
+                           m.ds16(uint16_t(0x0059 + 2 * pl)) ^ (m.ds8(uint16_t(0x02B1 + pl)) << 20);
+            if (st != last) {
+                std::fprintf(stderr, "[robin f%d] dir=%d pos=(%d,%d) anim=%d\n", frameNo, m.ds8(uint16_t(0x00D1 + pl)),
+                             m.ds16(uint16_t(0x0009 + 2 * pl)), m.ds16(uint16_t(0x0059 + 2 * pl)), m.ds8(uint16_t(0x02B1 + pl)));
+                last = st;
+            }
+        }
+        for (auto it = pendingUps.begin(); it != pendingUps.end();) {
+            if (it->first <= frameNo) {
+                if (it->second == 1) { mouse.left = false; lu = true; }
+                else if (it->second == 2) { mouse.right = false; ru = true; }
+                else m.keyEvent(uint8_t(it->second >> 8), false);
+                it = pendingUps.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto& s : script) {
+            if (s.frame != frameNo) continue;
+            if (s.cmd == "click" || s.cmd == "rclick" || s.cmd == "move") {
+                mouse.x = std::atoi(s.a.c_str());
+                mouse.y = std::atoi(s.b.c_str());
+                pad.fx = float(mouse.x);
+                pad.fy = float(mouse.y);
+                moved = true;
+                scheme.mouseUsed();
+                pad.parked = false;
+                if (s.cmd == "click") { mouse.left = true; ld = true; pendingUps.push_back({frameNo + 4, 1}); }
+                if (s.cmd == "rclick") { mouse.right = true; rd = true; pendingUps.push_back({frameNo + 4, 2}); }
+            } else if (s.cmd == "key") {
+                const int sc = int(std::strtol(s.a.c_str(), nullptr, 16));
+                m.keyEvent(uint8_t(sc), true);
+                pendingUps.push_back({frameNo + 4, sc << 8});
+            } else if (s.cmd == "fontdump") {  // test scaffolding: colours used by the text font
+                const uint32_t font = uint32_t(m.ds16(0x2198)) * 16 + m.ds16(0x2196);
+                int count[256] = {};
+                for (int i = 0; i < 4096; ++i) ++count[m.memory()[font + i]];
+                std::fprintf(stderr, "[font] at %05X:", font);
+                for (int c = 0; c < 256; ++c) if (count[c]) std::fprintf(stderr, " %d:%d", c, count[c]);
+                std::fprintf(stderr, "\n");
+            } else if (s.cmd == "poke") {  // poke <DS offset hex> <byte>: test scaffolding
+                m.setByte(uint16_t(std::strtol(s.a.c_str(), nullptr, 16)), uint8_t(std::atoi(s.b.c_str())));
+            } else if (s.cmd == "hkey") {  // a key the port handles: hkey F5
+                const SDL_Scancode sc = SDL_GetScancodeFromName(s.a.c_str());
+                if (!uiKey(sc, true)) portKey(sc, true);
+                if (!uiKey(sc, false)) portKey(sc, false);
+            } else if (s.cmd == "keydown" || s.cmd == "keyup") {  // hold a key (e.g. Alt codes)
+                m.keyEvent(uint8_t(std::strtol(s.a.c_str(), nullptr, 16)), s.cmd == "keydown");
+            } else if (s.cmd == "state") {
+                const int pl = m.ds16(0x0004);
+                std::fprintf(stderr, "[state f%d] robin=#%d pos=(%d,%d) armed=%d icons=", frameNo, pl,
+                             m.ds16(uint16_t(0x0009 + 2 * pl)), m.ds16(uint16_t(0x0059 + 2 * pl)), m.ds8(0x27CE));
+                for (int i = 0; i < 19; ++i) std::fprintf(stderr, "%d", m.ds8(uint16_t(0x1AE9 + i)));
+                std::fprintf(stderr, " cam=(%d,%d) map=%d mouse=(%d,%d) target=%d inview=", m.ds16(0x2200), m.ds16(0x2202), m.ds8(0x6708), m.mouse().x, m.mouse().y, scheme.target());
+                for (int c = 0; c < std::min<int>(m.ds16(0x0007), 40); ++c)
+                    if (c != pl && m.ds8(uint16_t(0x5973 + c)) != 0xFF && m.ds16(uint16_t(0x0261 + 2 * c)) != 0xFFFF)
+                        std::fprintf(stderr, "%d@(%d,%d) ", c, m.ds8(uint16_t(0x59C3 + c)), m.ds8(uint16_t(0x59EB + c)));
+                std::fprintf(stderr, " season=%d left=%d status=%d menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE), m.ds8(0x0FFF), statusUp ? 1 : 0,
+                             menu.isOpen() ? (menu.saveTab() ? "save" : "load") : "closed", newGamePrompt ? 1 : 0,
+                             menu.selected());
+            } else if (s.cmd == "pad") {
+                setPadField(scripted, s.a, std::atoi(s.b.c_str()) != 0);
+                scriptedPad = true;
+            } else if (s.cmd == "keys") {  // keys X Y : arrow keys -1/0/1
+                scripted.keyX = std::atoi(s.a.c_str());
+                scripted.keyY = std::atoi(s.b.c_str());
+                scriptedPad = true;
+            } else if (s.cmd == "rstick") {
+                scripted.rx = float(std::atof(s.a.c_str()));
+                scripted.ry = float(std::atof(s.b.c_str()));
+                scriptedPad = true;
+            } else if (s.cmd == "stick") {
+                scripted.lx = float(std::atof(s.a.c_str()));
+                scripted.ly = float(std::atof(s.b.c_str()));
+                scriptedPad = true;
+            } else if (s.cmd == "shot") {
+                composeFrame(m);
+                drawUi(m);
+                video.saveBMP(s.a);
+            } else if (s.cmd == "wide") {  // report native-vs-game mismatch
+                composeFrame(m);
+                std::fprintf(stderr, "[wide f%d] world=%d width=%d mismatch=%d scroll=(%d,%d)\n", frameNo,
+                             layout.world ? 1 : 0, layout.width, wide.lastMismatch(), layout.scrollX, layout.scrollY);
+                const auto& vs = m.viewSnapshot();
+                const int pl = m.ds16(0x0004);
+                if (pl < int(vs.chars.size())) {
+                    const auto& rc = vs.chars[size_t(pl)];
+                    std::fprintf(stderr, "[wide] robin frame=%d anchor=%d parent=%d mirrored=%d\n", rc.frame,
+                                 rc.anchorFrame, rc.parent, rc.mirrored ? 1 : 0);
+                }
+            }
+        }
+
+        if (restartPending) {  // leave this run; runOriginal starts the next one
+            m.requestQuit();
+            return;
+        }
+        if (loading) {
+            // Fast-forward: skip the title and credits with clicks, show
+            // "Loading" now and then, and stop at the first live view.
+            ++loadingFrames;
+            static const bool watchLoadF = std::getenv("RH_WATCH_LOAD") != nullptr;
+            if (watchLoadF && loadingFrames % 100 == 0)
+                std::fprintf(stderr, "[load] frame %d at %u ms turbo=%d\n", loadingFrames, unsigned(SDL_GetPerformanceCounter() * 1000 / SDL_GetPerformanceFrequency()), m.turbo() ? 1 : 0);
+            if (loadingFrames > 6000) {  // never reached the view (~100 s of game time): show the game as it is
+                std::fprintf(stderr, "Loading: no game view after %d frames, carrying on\n", loadingFrames);
+                loading = false;
+                m.setTurbo(false);
+                lastFrame = SDL_GetPerformanceCounter();
+                if (mouse.left) { mouse.left = false; m.mouseChanged(false, false, true, false, false); }
+                return;
+            }
+            const int phase = loadingFrames % 30;
+            if (loadingFrames % 4 == 0 || phase == 10) {
+                composeFrame(m);
+                if (wide.liveView()) {
+                    static const bool watchLoad = std::getenv("RH_WATCH_LOAD") != nullptr;
+                    if (watchLoad)
+                        std::fprintf(stderr, "[load] live at frame %d after %d loading frames, %u ms\n", frameNo, loadingFrames,
+                                     unsigned(SDL_GetPerformanceCounter() * 1000 / SDL_GetPerformanceFrequency()));
+                    loading = false;
+                    m.setTurbo(false);
+                    lastFrame = SDL_GetPerformanceCounter();
+                    if (mouse.left) { mouse.left = false; m.mouseChanged(false, false, true, false, false); }
+                    return;
+                }
+                // Not live yet: a click skips the title and credits. Checked on
+                // the same frame, so it never lands in play.
+                if (phase == 10) { mouse.x = 160; mouse.y = 100; mouse.left = true; m.mouseChanged(true, true, false, false, false); }
+            }
+            if (phase == 14 && mouse.left) { mouse.left = false; m.mouseChanged(false, false, true, false, false); }
+            const Uint64 t = SDL_GetPerformanceCounter();
+            if (t - lastLoadingPresent > SDL_GetPerformanceFrequency() / 30) {
+                lastLoadingPresent = t;
+                drawLoading(video, m.palette());
+                if (!opt.headless) video.present();
+            }
+            if (opt.frames > 0 && --framesLeft <= 0) m.requestQuit();
+            return;
+        }
+
+        // Controller: the scheme drives the game (src/controller.cpp).
+        const Uint64 now = SDL_GetPerformanceCounter();
+        const float dt = float(now - lastFrame) / float(SDL_GetPerformanceFrequency());
+        lastFrame = now;
+        PadState ps = readPad(pad.gc);
+        ps.keyX = (arrows.right ? 1 : 0) - (arrows.left ? 1 : 0);
+        ps.keyY = (arrows.down ? 1 : 0) - (arrows.up ? 1 : 0);
+        if (scriptedPad) {
+            const int kx = ps.keyX, ky = ps.keyY;
+            ps = scripted;
+            ps.connected = true;
+            if (!scripted.keyX && !scripted.keyY) { ps.keyX = kx; ps.keyY = ky; }
+        }
+        auto shape = [](float v) {
+            const float dz = 0.18f;
+            if (std::fabs(v) < dz) return 0.f;
+            const float s = (std::fabs(v) - dz) / (1 - dz);
+            return std::copysign(s * s, v);
+        };
+        // Save window, new-game prompt and status screen take the pad first.
+        const PadState& pq = pad.prev;
+        auto pedge = [](bool a, bool b) { return a && !b; };
+        const bool uiActive = menu.isOpen() || newGamePrompt || statusUp;
+        if (menu.isOpen()) {
+            const int vy = (ps.up || ps.ly < -0.5f) ? -1 : (ps.down || ps.ly > 0.5f) ? 1 : 0;
+            const int pvy = (pq.up || pq.ly < -0.5f) ? -1 : (pq.down || pq.ly > 0.5f) ? 1 : 0;
+            if (vy != 0 && (vy != pvy || (pad.repeat -= dt) <= 0)) {
+                pad.repeat = vy != pvy ? 0.35f : 0.12f;
+                handleMenu(menu.input(vy < 0 ? MenuInput::Up : MenuInput::Down, slots));
+            }
+            if (pedge(ps.lb, pq.lb) || pedge(ps.left, pq.left)) handleMenu(menu.input(MenuInput::TabPrev, slots));
+            if (pedge(ps.rb, pq.rb) || pedge(ps.right, pq.right)) handleMenu(menu.input(MenuInput::TabNext, slots));
+            if (pedge(ps.a, pq.a)) handleMenu(menu.input(MenuInput::Confirm, slots));
+            if (pedge(ps.b, pq.b)) handleMenu(menu.input(MenuInput::Back, slots));
+        } else if (newGamePrompt) {
+            if (pedge(ps.a, pq.a)) { newGamePrompt = false; requestLoad(-1); }
+            if (pedge(ps.b, pq.b)) newGamePrompt = false;
+        } else if (statusUp) {
+            const bool l = ps.left || ps.lx < -0.5f, r = ps.right || ps.lx > 0.5f;
+            const bool pl = pq.left || pq.lx < -0.5f, pr = pq.right || pq.lx > 0.5f;
+            if (l && !pl) statusSel = std::max(0, statusSel - 1);
+            if (r && !pr) statusSel = std::min(2, statusSel + 1);
+            if (pedge(ps.a, pq.a)) statusUse(statusSel, &m);
+            if (pedge(ps.b, pq.b)) {  // close it: the game leaves on any other key
+                m.keyEvent(0x01, true);
+                pendingUps.push_back({frameNo + 4, 0x01 << 8});
+            }
+        } else {
+            statusSel = 0;
+        }
+        pad.prev = ps;
+        if (uiActive) {
+            scheme.absorb(ps);
+            backPrev = ps.back;
+            if (moved || ld || lu || rd || ru) m.mouseChanged(moved, ld, lu, rd, ru);
+            if (m.seasonChanges() != seenSeasonChanges) seenSeasonChanges = m.seasonChanges();
+            composeFrame(m);
+            statusUp = statusScreenShown(screen320.data());
+            drawUi(m);
+            if (toastLeft > 0) toastLeft -= dt;
+            if (!opt.headless) video.present();
+            if (opt.frames > 0 && --framesLeft <= 0) {
+                if (!opt.shot.empty()) video.saveBMP(opt.shot);
+                m.requestQuit();
+            }
+            return;
+        }
+        // Speech text in one colour: the font (4x8 glyphs, 32 bytes each, far
+        // pointer DS:2196) shades letters 53..61 top to bottom; make the
+        // printable characters' shades the darkest one.
+        if (opt.solidText) {
+            const uint32_t font = uint32_t(m.ds16(0x2198)) * 16 + m.ds16(0x2196);
+            if (font != 0 && font + 4096 <= 0x100000) {
+                uint8_t* g = m.memory() + font;
+                for (int i = 33 * 32; i < 127 * 32; ++i)
+                    if (g[i] >= 53 && g[i] <= 60) g[i] = 61;
+            }
+        }
+        // A new year when Winter turns to Spring.
+        {
+            const int sb = m.ds8(SEASON_BYTE);
+            if (sb >= 0 && sb < 4) {
+                if (lastSeasonByte == 3 && sb == 0) ++year;
+                lastSeasonByte = sb;
+            }
+        }
+        // Autosave when the season changes.
+        if (m.seasonChanges() != seenSeasonChanges) {
+            seenSeasonChanges = m.seasonChanges();
+            if (saveRequest < 0) saveRequest = AUTO;
+        }
+
+        if (ControllerScheme::mapMode(m)) {
+            // Crystal-ball map: the left stick moves the game's pointer, A picks
+            // the place, B leaves (the game leaves on any key).
+            const float vx = shape(ps.lx) * 220.f, vy = shape(ps.ly) * 160.f;
+            if (!pad.inMap) {  // start in the middle of the map
+                pad.fx = 128;
+                pad.fy = 96;
+                mouse.x = 128;
+                mouse.y = 96;
+                moved = true;
+                pad.inMap = true;
+            }
+            if (vx != 0 || vy != 0) {
+                pad.fx = std::clamp(pad.fx + vx * dt, 0.f, 319.f);
+                pad.fy = std::clamp(pad.fy + vy * dt, 0.f, 199.f);
+                if (int(pad.fx) != mouse.x || int(pad.fy) != mouse.y) {
+                    mouse.x = int(pad.fx);
+                    mouse.y = int(pad.fy);
+                    moved = true;
+                }
+            }
+            if (ps.a && !pad.a) { mouse.left = true; ld = true; }
+            if (!ps.a && pad.a) { mouse.left = false; lu = true; }
+            if (ps.b && !pad.b) { m.keyEvent(0x01, true); pad.escDown = true; }
+            if (!ps.b && pad.escDown) { m.keyEvent(0x01, false); pad.escDown = false; }
+            pad.parked = false;
+            wide.setLook(0, 0);
+        } else {
+            pad.inMap = false;
+            // The right stick looks around (port-side view shift, widescreen).
+            wide.setLook(shape(ps.rx), shape(ps.ry));
+            // No free pointer with the pad: park the game's pointer on the
+            // (hidden) panel once the pad takes over.
+            if (scheme.active() && !pad.parked) {
+                mouse.x = 44;  // over the panel, away from the money corner
+                mouse.y = 140;
+                pad.fx = 44;
+                pad.fy = 140;
+                moved = true;
+                pad.parked = true;
+            }
+        }
+        pad.a = ps.a;
+        pad.b = ps.b;
+        if (ps.back && !backPrev && canQuickSave()) saveRequest = QUICK;
+        backPrev = ps.back;
+        scheme.update(m, ps, dt);
+        if (moved || ld || lu || rd || ru) m.mouseChanged(moved, ld, lu, rd, ru);
+
+        composeFrame(m);
+        statusUp = statusScreenShown(screen320.data());
+        if (wide.liveView() && !statusUp && (liveThumb.empty() || frameNo % 30 == 0)) {
+            const int fw = video.width(), x0 = std::max(0, (fw - 320) / 2);
+            liveThumb.resize(80 * 50);
+            for (int y = 0; y < 50; ++y)
+                for (int x = 0; x < 80; ++x) liveThumb[size_t(y * 80 + x)] = video.pixels()[(y * 4 + 2) * fw + x0 + x * 4 + 2];
+            liveThumbPal = m.palette().rgb;
+        }
+        drawUi(m);
+        if (toastLeft > 0) toastLeft -= dt;
+        static const bool watchScroll = std::getenv("RH_WATCH_SCROLL") != nullptr;
+        if (watchScroll && (layout.scrollX || layout.scrollY))
+            std::fprintf(stderr, "[scroll f%d] cam=(%d,%d) offset=(%d,%d)\n", frameNo, m.viewSnapshot().camX,
+                         m.viewSnapshot().camY, layout.scrollX, layout.scrollY);
+        if (!opt.headless) video.present();
+        if (opt.frames > 0 && --framesLeft <= 0) {
+            if (!opt.shot.empty()) video.saveBMP(opt.shot);
+            m.requestQuit();
+        }
+    };
+
+    try {
+        int slot = startSlot;
+        for (;;) {
+            recomp::MachineOptions mo;
+            mo.sound = opt.sound;
+            mo.wavCapture = opt.wav.empty() ? nullptr : opt.wav.c_str();
+            mo.statusFile = slot >= 0 ? store.path(slot) : std::string();
+            auto machine = std::make_unique<recomp::Machine>(dir, saveDir, language, frontend, mo);
+            mp = machine.get();
+            machine->setSafePoint([&](recomp::Machine& m) {
+                if (saveRequest < 0) return;
+                takeSave(m, saveRequest);
+                saveRequest = -1;
+            });
+            loading = slot >= 0;
+            loadingFrames = 0;
+            year = slot >= 0 ? std::max(1, store.meta(slot).year) : 1;
+            lastSeasonByte = -1;
+            if (loading) machine->setTurbo(true);
+            if (std::getenv("RH_WATCH_LOAD"))
+                std::fprintf(stderr, "[load] start slot %d at %u ms\n", slot,
+                             unsigned(SDL_GetPerformanceCounter() * 1000 / SDL_GetPerformanceFrequency()));
+            machine->run();
+            if (!restartPending) break;
+            // Restart into the requested save (or a new game: slot -1).
+            restartPending = false;
+            slot = restartSlot;
+            saveRequest = -1;
+            mp = nullptr;
+            machine.reset();
+            wide.reset();
+            scheme = ControllerScheme();
+            scheme.setStepSpeedScreen(opt.screenSpeed);
+            pad.parked = pad.inMap = false;
+            seenSeasonChanges = 0;
+            statusUp = newGamePrompt = false;
+            menu.close();
+            liveThumb.clear();
+        }
+    } catch (const std::exception& ex) {
+        if (!opt.shot.empty()) video.saveBMP(opt.shot);
+        reportError(ex.what(), opt.headless ? nullptr : video.window());
+        if (pad.gc) SDL_GameControllerClose(pad.gc);
+        return 1;
+    }
+    (void)mp;
+    if (pad.gc) SDL_GameControllerClose(pad.gc);
+    return 0;
+}
+
+}  // namespace rh

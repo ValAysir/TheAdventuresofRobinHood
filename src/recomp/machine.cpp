@@ -1,0 +1,600 @@
+#include "recomp/machine.h"
+
+#include <SDL.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <stdexcept>
+
+#include "recomp/exepack.h"
+#include "saves.h"
+#include "recomp_adlibbin_funcs.h"
+#include "recomp_adlibovl_funcs.h"
+#include "recomp_funcs.h"
+
+namespace fs = std::filesystem;
+
+namespace rh::recomp {
+
+namespace {
+const bool kTrace = std::getenv("RH_TRACE") != nullptr;
+// Fake BIOS addresses handed out for vectors we don't own.
+constexpr uint32_t BIOS_IRET = 0xF000FF53u;
+}  // namespace
+
+Machine::Machine(DataDir data, std::string saveDir, char language, Frontend frontend, MachineOptions opt)
+    : data_(std::move(data)), saveDir_(std::move(saveDir)), language_(language), frontend_(std::move(frontend)),
+      mem_(0x110000, 0), opt_(opt) {
+    cpu_.mem = mem_.data();
+    cpu_.host = this;
+    vectors_.fill(BIOS_IRET);
+    mem_[0xFFF53] = 0xCF;  // IRET at the fake BIOS vector
+    // The game looks for a mouse driver by checking that the INT 33h vector
+    // doesn't point at an IRET (0080:3EB3).
+    vectors_[0x33] = 0xF000FF60u;
+    mem_[0xFFF60] = 0xEA;
+    perfFreq_ = SDL_GetPerformanceFrequency();
+    loadProgram();
+}
+
+void Machine::loadProgram() {
+    const Bytes exe = data_.read("ISOVGA.EXE");
+    const UnpackedExe u = unpackExe(exe);
+    if (u.image.size() > 0x9000 || u.cs != CODE_SEG || u.ip != 0x23BB)
+        throw std::runtime_error("ISOVGA.EXE is not the expected version (entry " + std::to_string(u.cs) + ":" +
+                                 std::to_string(u.ip) + ")");
+    std::copy(u.image.begin(), u.image.end(), mem_.begin());  // load segment 0
+    nextFreeSeg_ = uint16_t((u.image.size() + 15) / 16 + 0x40);
+
+    // PSP: command tail " <lang>" (no sound letter = silent built-in driver).
+    const uint32_t psp = uint32_t(PSP_SEG) << 4;
+    mem_[psp + 0x80] = 2;
+    mem_[psp + 0x81] = ' ';
+    mem_[psp + 0x82] = uint8_t(language_);
+    mem_[psp + 0x83] = '\r';
+}
+
+void Machine::callNear(void (*fn)(Cpu&)) {
+    cpu_.push(0xFFFF);
+    fn(cpu_);
+    cpu_.unwind = 0;
+}
+
+void Machine::run() {
+    Cpu& c = cpu_;
+    c.cs = c.ds = CODE_SEG;
+    c.ss = 0;
+    c.sp = 0x0800;
+    c.es = PSP_SEG;
+    nextTick_ = nextFrame_ = SDL_GetPerformanceCounter();
+    applyTurbo();
+    try {
+        // Equivalent of the entry routine 0080:23BB without the manual-word
+        // copy protection (0080:43CB) and the DOS memory shrink.
+        c.wr16(CODE_SEG, 0x214C, PSP_SEG);
+        c.wr16(CODE_SEG, 0x214A, c.sp);
+        callNear(f_25e4);  // seed RNG from the BIOS clock
+        // Copy protection: setup (0080:445B) hangs unless the manual-word hash
+        // matches; 0x2BB is the value the check accepts unconditionally.
+        c.wr16(CODE_SEG, 0x43C7, 0x02BB);
+        c.wr8(CODE_SEG, 0x21DB, uint8_t(language_));  // rules filename letter
+        // Sound card letter (0080:4514): 'A' loads ADLIB.BIN + ADLIB.OVL.
+        const bool sound = opt_.sound && data_.exists("ADLIB.OVL") && data_.exists("ADLIB.BIN") &&
+                           data_.exists("ROBIN.MUS");
+        c.wr8(CODE_SEG, 0x2237, sound ? 'A' : 0);
+        if (sound) {
+            audioOpen_ = audioOut_.open();
+            if (opt_.wavCapture) audioOut_.startCapture(opt_.wavCapture);
+        }
+        callNear(f_4514);  // sound driver (built-in silent one)
+        callNear(f_2415);  // hook INT 9
+        callNear(f_24a1);  // setup: buffers, graphics, data, rules, INT 8
+        for (;;) {         // 0080:683A main loop
+            callNear(f_6842);
+            callNear(f_6883);
+            if (safePoint_) safePoint_(*this);
+            c.poll();
+            if (quit_) throw QuitGame{};
+        }
+    } catch (const QuitGame&) {
+    }
+}
+
+// ------------------------------------------------------------------ timing
+
+std::vector<uint8_t> Machine::statusBlock() const {
+    std::vector<uint8_t> v;
+    v.reserve(0x4000 + 0x2117);
+    const uint32_t map = farPtr(0x2162);
+    v.insert(v.end(), mem_.data() + map, mem_.data() + map + 0x4000);
+    const uint32_t ds = uint32_t(CODE_SEG) * 16;
+    v.insert(v.end(), mem_.data() + ds, mem_.data() + ds + 0x2117);
+    return v;
+}
+
+void Machine::setTurbo(bool on) {
+    // Takes effect at the start of the next top-level poll: switching inside
+    // a poll (the frontend runs in one) would mix the virtual and real clocks.
+    wantTurbo_ = on;
+}
+
+void Machine::applyTurbo() {
+    if (wantTurbo_ == turbo_) return;
+    turbo_ = wantTurbo_;
+    const uint64_t now = SDL_GetPerformanceCounter();
+    virtualNow_ = now;
+    nextTick_ = nextFrame_ = now;  // either way, carry on from "now"
+}
+
+void Machine::poll(Cpu& c) {
+    if (!inIsr_) applyTurbo();
+    const uint64_t tick = perfFreq_ / 50;  // PIT reprogrammed to 50 Hz (0x5D37)
+    // Turbo: a virtual clock that moves a quarter tick per poll, so waits in
+    // the game pass as fast as the code can run.
+    const uint64_t now = turbo_ ? (virtualNow_ += tick / 4) : SDL_GetPerformanceCounter();
+    bool idle = true;
+    if (!inIsr_ && c.ifl) {
+        while (!keyQueue_.empty()) {
+            port60_ = keyQueue_.front();
+            keyQueue_.pop_front();
+            runIsr(9);
+            idle = false;
+        }
+        if (mousePending_) { runMouseHandler(); idle = false; }
+        feedClickQueue();
+        int guard = 0;
+        while (now >= nextTick_ && guard++ < 5) {
+            nextTick_ += tick;
+            ++biosTicks_;
+            runIsr(8);  // the AdLib driver's tick runs inside (0080:264D)
+            if (!turbo_) renderAudio(1.0 / 50.0);
+            idle = false;
+        }
+        if (now > nextTick_ + tick * 10) nextTick_ = now;  // after a stall, don't fast-forward
+    }
+    if (now >= nextFrame_) {
+        nextFrame_ = now + perfFreq_ / 60;
+        if (kTrace) {
+            static int fr = 0;
+            if (++fr % 60 == 0) {
+                int nz = 0;
+                for (int k = 0; k < 64000; ++k) nz += vram()[k] != 0;
+                std::fprintf(stderr, "[frame %d] vram nonzero=%d ticks=%u int8=%08X loop=%04X\n", fr, nz, biosTicks_,
+                             vectors_[8], cpu_.lastLoop);
+            }
+        }
+        frontend_(*this);
+        if (quit_ && !inIsr_) throw QuitGame{};
+    }
+    if (idle && !inIsr_ && !turbo_) {
+        const uint64_t until = std::min(nextTick_, nextFrame_);
+        if (until > now && (until - now) * 1000 / perfFreq_ >= 2) SDL_Delay(1);
+    }
+}
+
+void Machine::runIsr(uint8_t vec) {
+    const uint32_t v = vectors_[vec];
+    const uint16_t seg = uint16_t(v >> 16), off = uint16_t(v);
+    if (seg != CODE_SEG || !hasFunction(off)) return;
+    Cpu saved = cpu_;  // a hardware interrupt is invisible to the interrupted code
+    inIsr_ = true;
+    cpu_.push(cpu_.flags());
+    cpu_.push(cpu_.cs);
+    cpu_.push(0xFFFF);
+    cpu_.ifl = false;
+    cpu_.cs = CODE_SEG;
+    dispatch(cpu_, off);
+    inIsr_ = false;
+    const uint16_t sp = saved.sp;
+    cpu_ = saved;
+    cpu_.sp = sp;
+}
+
+void Machine::mouseChanged(bool moved, bool leftDown, bool leftUp, bool rightDown, bool rightUp) {
+    mouse_.x = std::clamp(mouse_.x, 0, 319);
+    mouse_.y = std::clamp(mouse_.y, 0, 199);
+    mousePending_ |= uint16_t((moved ? 1 : 0) | (leftDown ? 2 : 0) | (leftUp ? 4 : 0) | (rightDown ? 8 : 0) |
+                              (rightUp ? 16 : 0));
+}
+
+void Machine::runMouseHandler() {
+    const uint16_t events = uint16_t(mousePending_ & mouseMask_);
+    mousePending_ = 0;
+    if (kTrace) std::fprintf(stderr, "[mouse] events=%X mask=%X handler=%04X:%04X at %d,%d\n", events, mouseMask_,
+                             mouseHandlerSeg_, mouseHandlerOff_, mouse_.x, mouse_.y);
+    if (!events || mouseHandlerSeg_ != CODE_SEG || !hasFunction(mouseHandlerOff_)) return;
+    Cpu saved = cpu_;
+    inIsr_ = true;
+    cpu_.ax = events;
+    cpu_.bx = uint16_t((mouse_.left ? 1 : 0) | (mouse_.right ? 2 : 0));
+    cpu_.cx = uint16_t(mouse_.x * 2);
+    cpu_.dx = uint16_t(mouse_.y);
+    // The game ignores CX/DX and uses the cumulative mickey counters as its
+    // pointer position: x = SI, y = DI/2 (0080:3F00 / 3F39).
+    cpu_.si = uint16_t(mouse_.x);
+    cpu_.di = uint16_t(mouse_.y * 2);
+    cpu_.push(cpu_.cs);
+    cpu_.push(0xFFFF);
+    cpu_.cs = CODE_SEG;
+    dispatch(cpu_, mouseHandlerOff_);  // far routine, ends in RETF
+    inIsr_ = false;
+    cpu_ = saved;
+}
+
+void Machine::renderAudio(double seconds) {
+    if (overlays_.empty() || (!audioOpen_ && !opt_.wavCapture)) return;
+    audioBuf_.clear();
+    opl_.generate(seconds, audioBuf_);
+    audioOut_.submit(audioBuf_);
+}
+
+void Machine::queueClick(int x, int y, bool press) {
+    if (clickQueue_.size() < 16) clickQueue_.push_back({x, y, press});
+}
+
+void Machine::feedClickQueue() {
+    // DS:219A: 0 = no click pending, 1 = press pending (coords at 219B/219D),
+    // 2 = release pending (consumed by 0080:28EE once per game update).
+    if (clickQueue_.empty() || ds8(0x219A) != 0) return;
+    const Click k = clickQueue_.front();
+    clickQueue_.pop_front();
+    if (k.press) {
+        cpu_.wr16(CODE_SEG, 0x219B, uint16_t(k.x));
+        cpu_.wr16(CODE_SEG, 0x219D, uint16_t(k.y));
+        cpu_.wr8(CODE_SEG, 0x219A, 1);
+    } else {
+        cpu_.wr8(CODE_SEG, 0x219A, 2);
+    }
+}
+
+void Machine::keyEvent(uint8_t scancode, bool down) {
+    if (keyQueue_.size() < 32) keyQueue_.push_back(uint8_t(down ? scancode : (scancode | 0x80)));
+}
+
+// ------------------------------------------------------------------ ports
+
+uint8_t Machine::in8(Cpu&, uint16_t port) {
+    switch (port) {
+        case 0x60: return port60_;
+        case 0x388: case 0x228: case 0x220: return opl_.readStatus();
+        case 0x61: return 0;
+        case 0x3DA: {  // vertical retrace: toggle so wait loops finish
+            static uint8_t t = 0;
+            t ^= 0x09;
+            return t;
+        }
+        case 0x3C9: {
+            const uint8_t v = dac_[dacRead_ % 768];
+            dacRead_ = (dacRead_ + 1) % 768;
+            return v;
+        }
+        default: return 0xFF;
+    }
+}
+
+void Machine::out8(Cpu&, uint16_t port, uint8_t v) {
+    switch (port) {
+        case 0x388: case 0x228: case 0x220: opl_.writeAddress(v); break;
+        case 0x389: case 0x229: case 0x221: opl_.writeData(v); break;
+        case 0x3C8: dacWrite_ = v * 3; break;
+        case 0x3C7: dacRead_ = v * 3; break;
+        case 0x3C9:
+            dac_[dacWrite_ % 768] = v & 0x3F;
+            dacWrite_ = (dacWrite_ + 1) % 768;
+            palDirty_ = true;
+            break;
+        default: break;  // PIC EOI, PIT, speaker gate, keyboard ack
+    }
+}
+
+Palette Machine::palette() const { return paletteFromVga(dac_.data()); }
+
+// ------------------------------------------------------------------ interrupts
+
+void Machine::interrupt(Cpu& c, uint8_t n) {
+    switch (n) {
+        case 0x21: int21(c); break;
+        case 0x33: int33(c); break;
+        case 0x10:
+            if (c.ax == 0x13) std::fill(mem_.begin() + 0xA0000, mem_.begin() + 0xAFA00, 0);
+            break;
+        case 0x1A:  // BIOS ticks
+            c.cx = uint16_t(biosTicks_ >> 16);
+            c.dx = uint16_t(SDL_GetTicks() / 55);
+            c.set_axl(0);
+            break;
+        default: std::fprintf(stderr, "[recomp] unhandled INT %02X ax=%04X\n", n, c.ax); break;
+    }
+}
+
+std::string Machine::readAsciiz(uint16_t seg, uint16_t off) const {
+    std::string s;
+    for (int k = 0; k < 128; ++k) {
+        const char ch = char(cpu_.rd8(seg, uint16_t(off + k)));
+        if (!ch) break;
+        s += ch;
+    }
+    return s;
+}
+
+void Machine::int21(Cpu& c) {
+    if (kTrace) std::fprintf(stderr, "[int21] ax=%04X bx=%04X cx=%04X dx=%04X ds=%04X\n", c.ax, c.bx, c.cx, c.dx, c.ds);
+    c.cf = false;
+    switch (c.axh()) {
+        case 0x25: vectors_[c.axl()] = (uint32_t(c.ds) << 16) | c.dx; break;
+        case 0x35:
+            c.es = uint16_t(vectors_[c.axl()] >> 16);
+            c.bx = uint16_t(vectors_[c.axl()]);
+            break;
+        case 0x4A: break;  // resize program block
+        case 0x48: {       // allocate bx paragraphs
+            if (nextFreeSeg_ + c.bx > MEM_TOP) { c.cf = true; c.ax = 8; c.bx = uint16_t(MEM_TOP - nextFreeSeg_); break; }
+            c.ax = nextFreeSeg_;
+            nextFreeSeg_ = uint16_t(nextFreeSeg_ + c.bx);
+            break;
+        }
+        case 0x09: {  // print $-string (copy protection / errors)
+            std::string s;
+            for (int k = 0; k < 400; ++k) {
+                const char ch = char(c.rd8(c.ds, uint16_t(c.dx + k)));
+                if (ch == '$') break;
+                s += ch;
+            }
+            std::fprintf(stderr, "%s", s.c_str());
+            break;
+        }
+        case 0x0A: c.wr8(c.ds, uint16_t(c.dx + 1), 0); break;  // buffered input: empty line
+        case 0x3C:                                             // create
+        case 0x3D: {                                           // open
+            const std::string name = readAsciiz(c.ds, c.dx);
+            std::string path;
+            std::ios::openmode mode = std::ios::binary | std::ios::in;
+            if (c.axh() == 0x3C) {
+                fs::create_directories(saveDir_);
+                path = (fs::path(saveDir_) / name).string();
+                mode = std::ios::binary | std::ios::out | std::ios::trunc;
+            } else {
+                std::string upper;
+                for (char ch : name) upper += char(std::toupper(static_cast<unsigned char>(ch)));
+                if (upper == "STATUS.DTA") {
+                    // The save to resume is chosen by the frontend (save slots).
+                    path = opt_.statusFile;
+                } else {
+                    const std::string saved = (fs::path(saveDir_) / name).string();
+                    path = fs::exists(saved) ? saved : data_.resolve(name);
+                    if ((c.axl() & 3) != 0) mode |= std::ios::out;
+                }
+                int season = -1;
+                if (seasonFromFile(name, season)) {
+                    if (season_ >= 0 && season != season_) ++seasonChanges_;
+                    season_ = season;
+                }
+            }
+            auto f = std::make_unique<std::fstream>(path, mode);
+            if (path.empty() || !f->is_open()) { c.cf = true; c.ax = 2; break; }
+            if (kTrace) std::fprintf(stderr, "[int21] open %s -> %s\n", name.c_str(), path.c_str());
+            const int h = nextHandle_++;
+            files_[h] = std::move(f);
+            c.ax = uint16_t(h);
+            break;
+        }
+        case 0x3E: files_.erase(c.bx); break;
+        case 0x3F: {  // read
+            auto it = files_.find(c.bx);
+            if (it == files_.end()) { c.cf = true; c.ax = 6; break; }
+            std::vector<char> buf(c.cx);
+            it->second->read(buf.data(), c.cx);
+            const auto n = it->second->gcount();
+            it->second->clear();
+            for (std::streamsize k = 0; k < n; ++k) c.wr8(c.ds, uint16_t(c.dx + k), uint8_t(buf[size_t(k)]));
+            c.ax = uint16_t(n);
+            break;
+        }
+        case 0x40: {  // write
+            if (c.bx == 1 || c.bx == 2) { c.ax = c.cx; break; }
+            auto it = files_.find(c.bx);
+            if (it == files_.end()) { c.cf = true; c.ax = 6; break; }
+            for (uint16_t k = 0; k < c.cx; ++k) it->second->put(char(c.rd8(c.ds, uint16_t(c.dx + k))));
+            c.ax = c.cx;
+            break;
+        }
+        case 0x41: {  // delete (save slots only)
+            std::error_code ec;
+            fs::remove(fs::path(saveDir_) / readAsciiz(c.ds, c.dx), ec);
+            break;
+        }
+        case 0x42: {  // seek
+            auto it = files_.find(c.bx);
+            if (it == files_.end()) { c.cf = true; break; }
+            const std::streamoff off = std::streamoff((uint32_t(c.cx) << 16) | c.dx);
+            const auto dir = c.axl() == 0 ? std::ios::beg : c.axl() == 1 ? std::ios::cur : std::ios::end;
+            it->second->seekg(off, dir);
+            it->second->seekp(off, dir);
+            const auto pos = uint32_t(it->second->tellg());
+            c.dx = uint16_t(pos >> 16);
+            c.ax = uint16_t(pos);
+            break;
+        }
+        case 0x4E: {  // find first: the overlay loader only wants the size, at DTA (PSP:80)+1A
+            const std::string p = data_.resolve(readAsciiz(c.ds, c.dx));
+            if (p.empty()) { c.cf = true; c.ax = 2; break; }
+            const uint32_t size = uint32_t(fs::file_size(p));
+            const uint32_t dta = (uint32_t(PSP_SEG) << 4) + 0x80;
+            for (int k = 0; k < 4; ++k) mem_[dta + 0x1A + k] = uint8_t(size >> (8 * k));
+            break;
+        }
+        case 0x4B:
+            if (c.axl() == 3) loadOverlay(c);
+            else { c.cf = true; c.ax = 1; }
+            break;
+        case 0x4C: throw QuitGame{};
+        default: std::fprintf(stderr, "[recomp] unhandled INT 21h AH=%02X\n", c.axh()); break;
+    }
+}
+
+void Machine::int33(Cpu& c) {
+    switch (c.ax) {
+        case 0x00: c.ax = mouse_.present ? 0xFFFF : 0; c.bx = 2; break;
+        case 0x01: case 0x02: break;  // show / hide pointer (the game draws its own)
+        case 0x03:
+            c.bx = uint16_t((mouse_.left ? 1 : 0) | (mouse_.right ? 2 : 0));
+            c.cx = uint16_t(mouse_.x * 2);
+            c.dx = uint16_t(mouse_.y);
+            break;
+        case 0x04: mouse_.x = c.cx / 2; mouse_.y = c.dx; break;
+        case 0x0C:
+            mouseMask_ = c.cx;
+            mouseHandlerSeg_ = c.es;
+            mouseHandlerOff_ = c.dx;
+            break;
+        default: break;
+    }
+}
+
+void Machine::setExtraStep(int primaryDir, int extraDir, StepSpeed speed) {
+    if (extraDir != stepExtra_ || primaryDir != stepPrimary_) stepAccPrimary_ = stepAccExtra_ = 0;
+    stepPrimary_ = primaryDir;
+    stepExtra_ = extraDir;
+    stepSpeed_ = speed;
+}
+
+void Machine::extraStep(Cpu& c) {
+    // Entry of 0080:6331 (AL = signed distance, SI = character, direction at
+    // DS:00D1[SI]). For Robin walking along stepPrimary_, split the step into
+    // two single-axis steps through the original routine.
+    if (inStepHook_ || stepExtra_ < 0) return;
+    const uint16_t ch = c.si;
+    if (ch != ds16(0x0004) || ch >= 40) return;
+    const uint16_t dirAt = uint16_t(0x00D1 + ch);
+    const uint8_t dir = ds8(dirAt);
+    if (dir != stepPrimary_) return;
+    const int amount = int8_t(c.axl());
+    // Combined directions are the screen's horizontal and vertical. World:
+    // same ground speed as walking along an axis (each axis 1/sqrt2). Screen:
+    // same on-screen speed (an axis step of n covers n*sqrt5 pixels; a
+    // horizontal step moves 4 px per unit on both axes, a vertical one 2 px).
+    const bool horizontal = (stepPrimary_ + stepExtra_ == 1) || (stepPrimary_ + stepExtra_ == 5);
+    const double k = stepSpeed_ == StepSpeed::World ? 0.70710678 : (horizontal ? 0.55901699 : 1.11803399);
+    stepAccPrimary_ += amount * k;
+    stepAccExtra_ += amount * k;
+    const int primary = int(stepAccPrimary_), extra = int(stepAccExtra_);
+    stepAccPrimary_ -= primary;
+    stepAccExtra_ -= extra;
+
+    const Cpu saved = c;
+    if (extra != 0) {
+        inStepHook_ = true;
+        c.wr8(CODE_SEG, dirAt, uint8_t(stepExtra_));
+        c.set_axl(uint8_t(int8_t(extra)));
+        c.push(0xFFFF);
+        f_6331(c);
+        c.unwind = 0;
+        c.wr8(CODE_SEG, dirAt, dir);
+        inStepHook_ = false;
+        // 0080:638F compares against the cached current cell (refreshed only
+        // once per update by 5A17); keep it current for the second step.
+        c.wr8(CODE_SEG, uint16_t(0x5923 + ch), uint8_t(ds16(uint16_t(0x0009 + 2 * ch)) >> 3));
+        c.wr8(CODE_SEG, uint16_t(0x594B + ch), uint8_t(ds16(uint16_t(0x0059 + 2 * ch)) >> 3));
+    }
+    c = saved;
+    c.set_axl(uint8_t(int8_t(primary)));  // the original routine continues with this
+}
+
+void Machine::hook(Cpu& c, uint16_t routine) {
+    if (routine == 0x6331) { extraStep(c); return; }
+    if (routine != 0x4CC5) return;
+    ViewSnapshot& v = view_;
+    const uint32_t buf = farPtr(0x2152), back = farPtr(0x215A), map = farPtr(0x2162);
+    std::copy_n(mem_.begin() + buf, v.buffer.size(), v.buffer.begin());
+    std::copy_n(mem_.begin() + back, v.backdrop.size(), v.backdrop.begin());
+    std::copy_n(mem_.begin() + map, v.map.size(), v.map.begin());
+    for (int i = 0; i < 60; ++i) v.attrs[size_t(i)] = ds8(uint16_t(0x223D + i));
+    v.camX = ds16(0x2200);
+    v.camY = ds16(0x2202);
+    v.phase = ds8(0x2204);
+    v.cubes = farPtr(0x2166);
+    v.men = farPtr(0x216A);
+    v.men2 = farPtr(0x216E);
+    v.ideo = farPtr(0x2172);
+    const int marker = ds16(0x801B);
+    const int n = std::min<int>(ds16(0x0007), 40);
+    v.marker = marker < n ? marker : -1;
+    v.chars.resize(size_t(n));
+    for (int i = 0; i < n; ++i) {
+        ViewSnapshot::Ch& ch = v.chars[size_t(i)];
+        ch.wx = ds16(uint16_t(0x0009 + 2 * i));
+        ch.wy = ds16(uint16_t(0x0059 + 2 * i));
+        ch.height = ds8(uint16_t(0x00A9 + i));
+        ch.inView = ds8(uint16_t(0x5973 + i)) != 0xFF;
+        const uint8_t dir = ds8(uint16_t(0x00D1 + i));
+        ch.mirrored = (dir & 2) != 0;
+        const uint16_t base = ds16(uint16_t(0x0261 + 2 * i));
+        const uint8_t parent = ds8(uint16_t(0x00F9 + i));
+        ch.parent = parent < n ? parent : -1;
+        ch.anchorFrame = -1;
+        if (base == 0xFFFF) { ch.frame = 0xFFFF; continue; }
+        ch.anchorFrame = uint16_t(base + ((dir & 1) ? ds8(uint16_t(0x02D9 + i)) : 0));
+        int f = uint16_t(base + ds8(uint16_t(0x02B1 + i)) + ((dir & 1) ? ds8(uint16_t(0x02D9 + i)) : 0));
+        const uint8_t fall = ds8(uint16_t(0x1A99 + i));
+        // 0080:5DD5: a running counter shows smoke frames (ideograms 0x52+n) and
+        // is decremented as the character is drawn, which happened already for
+        // characters in view.
+        if (fall != 0xFF) f = -(int(fall) + (ch.inView ? 1 : 0) + 0x52);
+        ch.frame = int16_t(f);
+    }
+    ++v.serial;
+}
+
+void Machine::loadOverlay(Cpu& c) {
+    // AX=4B03: load file DS:DX at segment ES:[BX], offset 0.
+    std::string name = readAsciiz(c.ds, c.dx);
+    for (auto& ch : name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    const uint16_t seg = c.rd16(c.es, c.bx);
+    Bytes data;
+    try { data = data_.read(name); } catch (const std::exception&) { c.cf = true; c.ax = 2; return; }
+    std::copy(data.begin(), data.end(), mem_.begin() + (uint32_t(seg) << 4));
+    if (name == "ADLIB.OVL") overlays_[seg] = {adlibovl_dispatch, adlibovl_has};
+    else if (name == "ADLIB.BIN") overlays_[seg] = {adlibbin_dispatch, adlibbin_has};
+    else std::fprintf(stderr, "[recomp] overlay %s has no recompiled code\n", name.c_str());
+    if (kTrace) std::fprintf(stderr, "[overlay] %s at %04X (%zu bytes)\n", name.c_str(), seg, data.size());
+}
+
+void Machine::farCallHook(Cpu& c, uint16_t seg, uint16_t off) {
+    if (auto it = overlays_.find(seg); it != overlays_.end() && it->second.has(off)) {
+        const uint16_t savedCs = c.cs;
+        const Cpu before = c;
+        c.push(c.cs);
+        c.push(0xFFFF);
+        c.cs = seg;
+        it->second.dispatch(c, off);  // ends in RETF
+        c.unwind = 0;
+        c.cs = savedCs;
+        if (kTrace && (c.sp != before.sp || c.ss != before.ss || c.di != before.di || c.si != before.si ||
+                       c.es != before.es || c.ds != before.ds || c.bp != before.bp))
+            std::fprintf(stderr, "[farcall %04X:%04X ah=%02X] regs changed: sp %04X->%04X ss %04X->%04X di %04X->%04X si %04X->%04X es %04X->%04X ds %04X->%04X\n",
+                         seg, off, before.axh(), before.sp, c.sp, before.ss, c.ss, before.di, c.di, before.si, c.si,
+                         before.es, c.es, before.ds, c.ds);
+        return;
+    }
+    // Chained old INT 8 handler (the caller did PUSHF first): behave like IRET.
+    if ((uint32_t(seg) << 16 | off) == BIOS_IRET) { c.pop(); return; }
+    // 0080:4559 is the built-in silent sound driver (a lone RETF).
+    if (!(seg == CODE_SEG && off == 0x4559)) std::fprintf(stderr, "[recomp] far call to %04X:%04X ignored\n", seg, off);
+}
+
+void Machine::fault(Cpu& c, const char* what, uint16_t at) {
+    std::fprintf(stderr, "[fault] es:di=%04X:%04X ds=%04X ss:sp=%04X:%04X lastLoop=%04X\n[fault] stream:", c.es, c.di,
+                 c.ds, c.ss, c.sp, c.lastLoop);
+    for (int k = -24; k < 8; k += 2) std::fprintf(stderr, "%s%04X", k == 0 ? " |" : " ", c.rd16(c.es, uint16_t(c.di + k)));
+    std::fprintf(stderr, "\n[fault] scripts seg=%04X init=%04X event=%04X\n", c.rd16(CODE_SEG, 0x218E),
+                 c.rd16(CODE_SEG, 0x2186), c.rd16(CODE_SEG, 0x218A));
+    char msg[200];
+    std::snprintf(msg, sizeof msg, "Recompiled code fault: %s at %04X (ax=%04X bx=%04X cx=%04X dx=%04X)", what, at,
+                  c.ax, c.bx, c.cx, c.dx);
+    throw std::runtime_error(msg);
+}
+
+}  // namespace rh::recomp

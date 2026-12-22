@@ -1,0 +1,144 @@
+# The recompiled original
+
+The game logic of `ISOVGA.EXE` is **statically recompiled** to C++: every routine becomes a
+C++ function that does exactly what the 16-bit x86 code did. At run time there's no CPU
+emulator, only generated code plus a small runtime that stands in for DOS and the PC hardware.
+
+```
+ISOVGA.EXE ──tools/recomp.py──▶ src/generated/recomp_*.cpp           (337 routines)
+ADLIB.OVL  ──tools/recomp.py──▶ src/generated/recomp_adlibovl_*.cpp  (driver glue, 10)
+ADLIB.BIN  ──tools/recomp.py──▶ src/generated/recomp_adlibbin_*.cpp  (music driver, 59)
+                                       │
+src/recomp/cpu.h      registers, flags, ALU/string helpers the generated code calls
+src/recomp/machine.*  memory, DOS, VGA DAC, keyboard, mouse driver, 50 Hz timer
+src/original.cpp      SDL frontend: video, keyboard→scancodes, controller→mouse
+```
+
+## Generating
+
+`src/generated/` is produced from **your** `ISOVGA.EXE` and is a derivative of the original
+program, so it's in `.gitignore`: don't publish it. CMake regenerates it automatically when
+it's missing, or with `-DRH_REGENERATE=ON` (needs Python 3 and `pip install capstone`). The main
+program:
+
+```
+python3 tools/recomp.py ../the-adventures-of-robin-hood/ISOVGA.EXE \
+        tools/isovga_dispatch_entries.txt src/generated
+```
+
+The recompiler unpacks EXEPACK, discovers routines (entry point, interrupt handlers, mouse
+callback `3F00`, rule-VM tables `670A`/`676E`, motion tables `5E06`/`5E9A`), and emits one
+function per routine. Code shared between routines through jumps is duplicated into each.
+Calls push a dummy return address on the emulated stack so `[bp+n]` argument offsets match
+the original.
+
+## Runtime decisions
+
+| Original | Port |
+|----------|------|
+| Load segment | Image at linear 0, code/data segment `0x80`, stack `0000:0800`, PSP `9F00` |
+| `INT 21h` | file I/O against the data folder; files the game creates or deletes go to the save folder (`SDL_GetPrefPath`) |
+| `INT 33h` | virtual mouse. The game's callback (`0080:3F00`) reads the **mickey counters SI/DI as its pointer position** (x = SI, y = DI/2), not CX/DX |
+| `INT 8` at 50 Hz | `Machine::poll` runs the original handler `0080:2611` on real time |
+| `INT 9` + port 0x60 | SDL keys → PC set-1 scancodes → original handler `0080:2542` |
+| VGA | `A000:0000` is shown directly; palette from writes to ports 0x3C8/0x3C9 |
+| Sound driver far call `[2238]` | recompiled ADLIB.OVL → recompiled ADLIB.BIN → OPL ports 0x388/0x389 → ymfm YM3812 → SDL audio (see Sound below) |
+| Main loop `683A` | host loop: `6842` (events) + `6883` (one character script) + poll |
+| Busy-wait loops | every backward branch calls `Cpu::poll`, which services timer, input and display |
+
+### Returning past the caller
+
+Some routines discard their own return address to abort the routine that called them: the
+speech guard `0080:7540` does `pop ax; ret` when the speaker is off screen, which leaves the
+calling action handler. Every generated function records SP on entry. A `ret` with SP above
+it sets `Cpu::unwind`, and each call site returns immediately while `unwind` is set. Without
+this the stack drifted two bytes per skipped speech and the rule interpreter ran off its
+stream after about a minute. `--check-stack` makes the recompiler verify SP after every call
+(allowing for `ret n`), which is how that bug was found.
+
+## Sound
+
+`ADLIB.OVL` (loaded with DOS 4B03 at its own segment) is the driver the game calls through
+`[2238]` with AH = function: 0 init (ES:BX = ADLIB.BIN), 1 tick (from the 50 Hz timer),
+2 play tune/effect AL (with source cell and camera, so effects are positional), 3 set source,
+4/5 camera/stop, 6 shut down. It loads `ROBIN.MUS` (53 entries) and calls `ADLIB.BIN`, the
+music driver (Richard Joseph's), through a far pointer. Both are recompiled like the main
+program (`--module`, loaded at offset 0; one computed jump into an unrolled multiply in
+ADLIB.BIN is given its targets with `--computed`). Far calls are routed by segment, and CS is
+switched to the overlay's segment for the duration.
+
+OPL writes go to [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause, fetched by CMake)
+emulating the YM3812 at 49,716 Hz. Audio for each 20 ms tick is generated right after the
+timer handler (which runs the driver tick), so music timing is exactly the original's; SDL
+resamples for the device and the queue keeps 60–150 ms. The status register reports timer
+flags as soon as a timer starts, which is all the driver's AdLib detection needs.
+`--no-sound` uses the built-in silent driver; `--wav FILE` records everything.
+The PC-speaker driver (BLEEP.OVL/BMUS.BIN) isn't hooked up.
+
+## Widescreen (`src/widescreen.cpp`)
+
+`--hooks` takes addresses: the generated code calls `Host::hook` before executing that
+instruction, wherever its code is inlined (`6331` is reached by jumps from four walk
+sub-steps, so it gets five call sites). The port uses `4cc5` (below) and `6331`
+(eight-direction walking, `docs/CONTROLS.md`). `--hooks 4cc5` makes the recompiled
+view-to-screen copy call `Machine::hook`, which snapshots
+the finished view buffer `[2152]`, its backdrop `[215A]`, the live map `[2162]`, cube
+attributes, camera, animation phase and every character's position, height and frame
+(computed like `5DB1`, including the smoke counter `1A99` and the marker `[801B]`). Graphics
+are read live from `[2166]` (cubes), `[216A]`/`[216E]` (MEN/MEN2) and `[2172]` (ideograms).
+
+Per snapshot (once per game update):
+1. `renderWorld(onlyView)` redraws the original 8×8 view over the game's backdrop. Pixels that
+   differ from the game's buffer are things the game drew that the renderer doesn't model;
+   they're kept as extras. In testing this difference is 0 pixels, and a few dozen at
+   moments with the smoke effect.
+2. The frame art's view column is mirror-tiled across the width, the whole map is drawn
+   over it, and the extras are pasted at the original position.
+
+**Sprite centring.** The original character art isn't centred in its 16×16 box: Robin's feet
+are at column 4.5, so he's drawn 3 px left of his position, and the mirrored facings 3 px
+right, a 6 px sideways jump on every turn between them. The widescreen renderer shifts each
+character so the feet of its current facing's standing frame (`base + facing offset`) sit on
+the box centre; mirrored frames get the opposite shift, and riders use their mount's.
+`tests/sprite_centring_test.cpp` checks it (`ctest`): original ±3.0 px, centred 0.0 px in all
+four facings. The exact 8×8 comparison still uses uncentred sprites.
+`--no-sprite-centring` restores the original placement.
+
+**Smooth scrolling.** The game recentres by stepping its camera (`DS:2200/2202`) a cell at a
+time inside one update (`0080:5BF0`), redrawing after each step but without pausing, and scene
+changes set it outright (`791B`); both read as a jump. The renderer keeps a visual camera that
+follows the game's with a critically damped spring (ω = 13/s): a recentre eases in and out
+over about half a second, a multi-step pan glides at a steady speed, and jumps over 8 cells
+snap. The world is drawn at an origin offset by the difference (`-(dx-dy)·16, -(dx+dy)·8`
+for a camera difference of dx, dy cells), and rebuilt every frame while the offset is
+non-zero. Game overlays (pointer, speech) stay in screen space; the controller's target
+bracket follows the world. `--no-smooth-scroll` restores the jump; `RH_WATCH_SCROLL=1` logs the
+offset per frame.
+
+Per frame: the left panel comes from the screen, and pixels in the view column that differ
+from the snapshot buffer (or from the frame art outside it) are overlays drawn after the copy
+(pointer, speech), pasted at the same offset. The live view is detected by the screen
+matching the last snapshot buffer; other screens (title, pictures, aerial map) are shown 4:3
+centred. The original view sits in the middle of the world area. Mouse coordinates are mapped
+back to the original screen, so clicks work where the original view is.
+
+### Copy protection
+
+Two checks are skipped, so no manual is needed:
+1. `0080:43CB` asks for a word from the manual: not called.
+2. `0080:445B` (during setup) hangs forever unless the stored hash `[43C7]` is `0x2BB`, the
+   value it accepts unconditionally. The port sets it before setup.
+
+### Debugging
+
+* `RH_TRACE=1` logs DOS calls, opened files, mouse events, and once a second the vram fill
+  and the last loop address (`Cpu::lastLoop`), which finds hangs quickly.
+* `--headless --frames N --shot out.bmp --script "120:click 160 100;400:shot a.bmp"` drives
+  the game without a window.
+
+## Replacing routines
+
+Any generated routine can be swapped for hand-written C++ with the same contract (registers +
+memory in, registers + memory out). The native renderer in `src/iso.cpp` is the first
+candidate. That's the path to enhancements such as widescreen, smooth scrolling and
+higher-resolution UI.

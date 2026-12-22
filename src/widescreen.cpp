@@ -1,0 +1,332 @@
+#include "widescreen.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace rh {
+
+using recomp::ViewSnapshot;
+
+namespace {
+constexpr int VW = ViewSnapshot::VW, VH = ViewSnapshot::VH;
+constexpr int VIEW_SCREEN_X = 64, VIEW_SCREEN_Y = 16;
+constexpr int H = 200;
+
+void blit(uint8_t* dst, int dw, int dh, const uint8_t* src, int sw, int sh, int x0, int y0, bool mirror) {
+    for (int y = 0; y < sh; ++y) {
+        const int py = y0 + y;
+        if (py < 0 || py >= dh) continue;
+        uint8_t* row = dst + py * dw;
+        const uint8_t* s = src + y * sw;
+        for (int x = 0; x < sw; ++x) {
+            const int px = x0 + x;
+            if (px < 0 || px >= dw) continue;
+            const uint8_t c = s[mirror ? sw - 1 - x : x];
+            if (c) row[px] = c;
+        }
+    }
+}
+}  // namespace
+
+namespace {
+// Horizontal centre of the feet (lowest three rows) of a 16x16 frame, or -1.
+float feetCentre(const uint8_t* px) {
+    int bottom = -1;
+    for (int y = 15; y >= 0 && bottom < 0; --y)
+        for (int x = 0; x < 16; ++x)
+            if (px[y * 16 + x]) { bottom = y; break; }
+    if (bottom < 0) return -1;
+    int lo = 16, hi = -1;
+    for (int y = std::max(0, bottom - 2); y <= bottom; ++y)
+        for (int x = 0; x < 16; ++x)
+            if (px[y * 16 + x]) { lo = std::min(lo, x); hi = std::max(hi, x); }
+    return (lo + hi) / 2.0f;
+}
+
+// Shift that puts the feet of the facing's standing frame at the box centre
+// (7.5); mirrored frames need the opposite shift.
+int spriteShift(const uint8_t* mem, const ViewSnapshot& s, int idx) {
+    const auto& c = s.chars[size_t(idx)];
+    if (c.parent >= 0 && c.parent != idx) return spriteShift(mem, s, c.parent) * (c.mirrored == s.chars[size_t(c.parent)].mirrored ? 1 : -1);
+    if (c.anchorFrame < 0 || c.frame < 0) return 0;
+    const int f = c.anchorFrame;
+    const uint8_t* src = f < 0xF0 ? mem + s.men + f * 256 : (f - 0xF0 < 240 ? mem + s.men2 + (f - 0xF0) * 256 : nullptr);
+    if (!src) return 0;
+    const float a = feetCentre(src);
+    if (a < 0) return 0;
+    const int shift = std::clamp(int(std::lround(7.5f - a)), -6, 6);
+    return c.mirrored ? -shift : shift;
+}
+}  // namespace
+
+void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* mem, const ViewSnapshot& s,
+                 bool onlyView, bool centreSprites) {
+    const uint8_t* cubes = mem + s.cubes;
+    auto inView = [&](int mx, int my) {
+        return mx >= s.camX && mx < s.camX + 8 && my >= s.camY && my < s.camY + 8;
+    };
+    auto cubeAt = [&](int mx, int my, int layer, uint8_t c) {
+        // 0080:49A9: x = (7+cx-cy)*16, y = (4+cx+cy-2*layer)*8 relative to the camera
+        const int cx = mx - s.camX, cy = my - s.camY;
+        const int x0 = ox + (7 + cx - cy) * 16, y0 = oy + (4 + cx + cy - 2 * layer) * 8;
+        if (x0 + 32 <= 0 || x0 >= dw || y0 + 32 <= 0 || y0 >= dh) return;
+        blit(dst, dw, dh, cubes + (c % 60) * 1024, 32, 32, x0, y0, false);
+    };
+    auto animated = [&](uint8_t c) { return (c < 60 && (s.attrs[c] & 0x80)) ? uint8_t(c + s.phase) : c; };
+
+    // Ground layer for every cell first (0080:5C59 draws it into the cache).
+    for (int my = 0; my < 64; ++my)
+        for (int mx = 0; mx < 64; ++mx) {
+            if (onlyView && !inView(mx, my)) continue;
+            const uint8_t g = s.map[size_t((my * 64 + mx) * 4)];
+            if (g != 0xFF) cubeAt(mx, my, 0, g);
+        }
+
+    // Characters: project and sort like 0080:5A17 / 5B23.
+    struct Placed { int idx, mx, my, px, py; };
+    std::vector<Placed> placed;
+    for (int i = 0; i < int(s.chars.size()); ++i) {
+        const auto& c = s.chars[size_t(i)];
+        const int mx = c.wx >> 3, my = c.wy >> 3;
+        if (mx < 0 || my < 0 || mx >= 64 || my >= 64) continue;
+        if (onlyView && !inView(mx, my)) continue;
+        const int rx = c.wx - s.camX * 8, ry = c.wy - s.camY * 8;
+        int px = (60 + rx - ry) * 2, py = 20 + rx + ry - c.height;
+        if (onlyView) { px &= 0xFF; py &= 0xFF; }  // the original keeps these in bytes
+        placed.push_back({i, mx, my, px, py});
+    }
+    std::stable_sort(placed.begin(), placed.end(), [&](const Placed& a, const Placed& b) {
+        if (a.my != b.my) return a.my < b.my;
+        if (a.mx != b.mx) return a.mx < b.mx;
+        const int ha = s.chars[size_t(a.idx)].height, hb = s.chars[size_t(b.idx)].height;
+        if (ha != hb) return ha < hb;
+        return a.py < b.py;
+    });
+
+    size_t next = 0;
+    for (int my = 0; my < 64; ++my) {
+        for (int mx = 0; mx < 64; ++mx) {
+            const bool cellOn = !onlyView || inView(mx, my);
+            const uint8_t* cell = &s.map[size_t((my * 64 + mx) * 4)];
+            const bool layer1 = cellOn && cell[1] != 0xFF;
+            if (layer1) cubeAt(mx, my, 1, animated(cell[1]));
+            const bool hidden = layer1 && cell[1] < 60 && !(s.attrs[cell[1]] & 0x10);
+            while (next < placed.size() && placed[next].my == my && placed[next].mx == mx) {
+                const Placed& p = placed[next++];
+                const auto& c = s.chars[size_t(p.idx)];
+                if (p.idx == s.marker) {
+                    // 0080:4C6F: a beam of colour 0x11 from the top of the view,
+                    // columns halving in height away from the centre.
+                    auto column = [&](int x, int len) {
+                        for (int y = 0; y <= len; ++y)
+                            if (ox + x >= 0 && ox + x < dw && oy + y >= 0 && oy + y < dh) dst[(oy + y) * dw + ox + x] = 0x11;
+                    };
+                    for (int k = 0, len = p.py; ; ++k, len >>= 1) {
+                        column(p.px + 8 - k, len);
+                        if ((len >> 1) == 0) break;
+                    }
+                    for (int k = 1, len = p.py >> 1; len; ++k, len >>= 1) column(p.px + 8 + k, len);
+                }
+                if (hidden || c.frame == 0xFFFF) continue;
+                const uint8_t* src = nullptr;
+                if (c.frame < 0) {
+                    if (-c.frame < 100) src = mem + s.ideo + (-c.frame) * 256;
+                } else if (c.frame < 0xF0) {
+                    src = mem + s.men + c.frame * 256;
+                } else if (c.frame - 0xF0 < 240) {
+                    src = mem + s.men2 + (c.frame - 0xF0) * 256;
+                }
+                const int shift = (centreSprites && c.frame >= 0) ? spriteShift(mem, s, p.idx) : 0;
+                if (src) blit(dst, dw, dh, src, 16, 16, ox + p.px + shift, oy + p.py, c.mirrored);
+            }
+            if (cellOn && cell[2] != 0xFF) cubeAt(mx, my, 2, animated(cell[2]));
+        }
+    }
+}
+
+int Widescreen::Layout::toOriginalX(int x) const {
+    if (!world) return std::clamp(x - pictureX, 0, 319);
+    if (panel && x < VIEW_SCREEN_X) return x;
+    return std::clamp(x - (viewX - VIEW_SCREEN_X), VIEW_SCREEN_X, 319);
+}
+
+void Widescreen::updateScroll(const ViewSnapshot& s, float dt, int& sx, int& sy) {
+    // The game recentres by stepping its camera a cell at a time inside one
+    // update (0080:5BF0), and scene changes set it outright (791B); both look
+    // like a jump. Ease a visual camera toward it instead; snap on big jumps.
+    const double tx = s.camX, ty = s.camY;
+    if (!smooth_ || !visValid_ || std::abs(tx - visX_) > 8 || std::abs(ty - visY_) > 8) {
+        visX_ = tx;
+        visY_ = ty;
+        velX_ = velY_ = 0;
+        visValid_ = true;
+    } else {
+        // Critically damped spring: velocity carries across the game's steps,
+        // so a pan of several steps glides instead of pulsing, and a single
+        // recentre settles in ~0.35 s without overshoot.
+        const double w = 13.0;
+        double t = std::clamp(double(dt), 0.0, 0.1);
+        while (t > 0) {
+            const double h = std::min(t, 1.0 / 240);
+            velX_ += (w * w * (tx - visX_) - 2 * w * velX_) * h;
+            velY_ += (w * w * (ty - visY_) - 2 * w * velY_) * h;
+            visX_ += velX_ * h;
+            visY_ += velY_ * h;
+            t -= h;
+        }
+    }
+    // Drawing with camera T at origin o + off looks like camera V at o when
+    // off = -(dx-dy)*16, -(dx+dy)*8 with d = V - T (0080:49A9 projection).
+    const double dx = visX_ - tx, dy = visY_ - ty;
+    sx = int(std::lround(-(dx - dy) * 16));
+    sy = int(std::lround(-(dx + dy) * 8));
+    if (sx == 0 && sy == 0 && std::abs(velX_) < 0.05 && std::abs(velY_) < 0.05) {
+        visX_ = tx;
+        visY_ = ty;
+        velX_ = velY_ = 0;
+    }
+    // Look-around: the same spring, in pixels, toward the stick's offset.
+    const double gx = std::clamp(double(lookInX_), -1.0, 1.0) * LOOK_X;
+    const double gy = std::clamp(double(lookInY_), -1.0, 1.0) * LOOK_Y;
+    {
+        const double w = 13.0;
+        double t = std::clamp(double(dt), 0.0, 0.1);
+        while (t > 0) {
+            const double h = std::min(t, 1.0 / 240);
+            lookVX_ += (w * w * (gx - lookX_) - 2 * w * lookVX_) * h;
+            lookVY_ += (w * w * (gy - lookY_) - 2 * w * lookVY_) * h;
+            lookX_ += lookVX_ * h;
+            lookY_ += lookVY_ * h;
+            t -= h;
+        }
+        if (std::abs(gx - lookX_) < 0.5 && std::abs(gy - lookY_) < 0.5 && std::abs(lookVX_) < 0.5 &&
+            std::abs(lookVY_) < 0.5) {
+            lookX_ = gx;
+            lookY_ = gy;
+            lookVX_ = lookVY_ = 0;
+        }
+    }
+    sx -= int(std::lround(lookX_));  // looking right moves the world left
+    sy -= int(std::lround(lookY_));
+}
+
+void Widescreen::rebuild(const recomp::Machine& m, int width, int viewX, int scrollX, int scrollY) {
+    const ViewSnapshot& s = m.viewSnapshot();
+    const uint8_t* mem = const_cast<recomp::Machine&>(m).memory();
+
+    // 1. Native render of just the original 8x8 view over the game's own
+    //    backdrop: wherever it differs from the game's buffer, the game drew
+    //    something extra; those pixels are kept.
+    view8_.assign(s.backdrop.begin(), s.backdrop.end());
+    renderWorld(view8_.data(), VW, VH, 0, 0, mem, s, true);
+    mismatch_ = 0;
+    for (int k = 0; k < VW * VH; ++k) mismatch_ += view8_[size_t(k)] != s.buffer[size_t(k)];
+
+    // 2. Backdrop for the whole width: the frame art's view column, mirrored
+    //    tile by tile so the original position gets the unmirrored copy.
+    base_.assign(size_t(width) * H, 0);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < width; ++x) {
+            const int u = x - viewX;
+            const int tile = u >= 0 ? u / VW : -((VW - 1 - u) / VW);
+            int off = u - tile * VW;
+            if (tile & 1) off = VW - 1 - off;
+            base_[size_t(y * width + x)] = frame_.pixels[size_t(y * 320 + VIEW_SCREEN_X + off)];
+        }
+
+    // 3. The whole world, then the extras from step 1 at the original spot.
+    renderWorld(base_.data(), width, H, viewX + scrollX, VIEW_SCREEN_Y + scrollY, mem, s, false, centre_);
+    for (int y = 0; y < VH; ++y)
+        for (int x = 0; x < VW; ++x) {
+            const size_t k = size_t(y * VW + x);
+            const int ox = viewX + scrollX + x, oy = VIEW_SCREEN_Y + scrollY + y;
+            if (view8_[k] != s.buffer[k] && ox >= 0 && ox < width && oy >= 0 && oy < H)
+                base_[size_t(oy * width + ox)] = s.buffer[k];
+        }
+    serial_ = s.serial;
+    baseWidth_ = width;
+    builtScrollX_ = scrollX;
+    builtScrollY_ = scrollY;
+    builtViewX_ = viewX;
+}
+
+bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen) {
+    const uint32_t serial = m.viewSnapshot().serial;
+    if (serial != lastSerialSeen_) { lastSerialSeen_ = serial; framesSinceSnapshot_ = 0; }
+    else ++framesSinceSnapshot_;
+    if (serial == 0 || framesSinceSnapshot_ > 45) return false;  // view not being updated
+    // The game's last view must be what's on screen (speech and the pointer
+    // cover only part of it); a full-screen picture won't match.
+    const auto& buf = m.viewSnapshot().buffer;
+    int same = 0, total = 0;
+    for (int y = 0; y < VH; y += 2)
+        for (int x = 0; x < VW; x += 2, ++total)
+            same += screen[(y + VIEW_SCREEN_Y) * 320 + x + VIEW_SCREEN_X] == buf[size_t(y * VW + x)];
+    return same * 2 >= total;
+}
+
+Widescreen::Layout Widescreen::compose(const recomp::Machine& m, const uint8_t* screen, int width, uint8_t* out,
+                                       float dt) {
+    Layout L;
+    L.width = width = std::max(320, width);
+    live_ = worldVisible(m, screen);
+    overlayWidth_ = width;
+    overlay_.assign(size_t(width) * H, -1);
+    // Pixels the game drew over the view or its frame after copying the view.
+    auto overlayAt = [&](int x, int y) -> int {
+        const ViewSnapshot& s = m.viewSnapshot();
+        const int vx = x - VIEW_SCREEN_X, vy = y - VIEW_SCREEN_Y;
+        const uint8_t expect = (vx < VW && vy >= 0 && vy < VH) ? s.buffer[size_t(vy * VW + vx)]
+                                                                : frame_.pixels[size_t(y * 320 + x)];
+        const uint8_t c = screen[y * 320 + x];
+        return c != expect ? c : -1;
+    };
+    if (width == 320 || !live_) {
+        visValid_ = false;  // entering the world view again starts without a scroll
+        lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
+        L.pictureX = (width - 320) / 2;
+        std::memset(out, 0, size_t(width) * H);
+        for (int y = 0; y < H; ++y) std::memcpy(out + y * width + L.pictureX, screen + y * 320, 320);
+        if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH)
+            for (int y = 0; y < H; ++y)
+                for (int x = VIEW_SCREEN_X; x < 320; ++x) {
+                    const int c = overlayAt(x, y);
+                    if (c >= 0) overlay_[size_t(y * width + L.pictureX + x)] = int16_t(c);
+                }
+        return L;
+    }
+    L.world = true;
+    L.viewX = hidePanel_ ? (width - VW) / 2 : VIEW_SCREEN_X + (width - VIEW_SCREEN_X - VW) / 2;
+    L.panel = !hidePanel_;
+    updateScroll(m.viewSnapshot(), dt, L.scrollX, L.scrollY);
+    if (m.viewSnapshot().serial != serial_ || baseWidth_ != width || L.scrollX != builtScrollX_ ||
+        L.scrollY != builtScrollY_ || L.viewX != builtViewX_)
+        rebuild(m, width, L.viewX, L.scrollX, L.scrollY);
+    std::memcpy(out, base_.data(), base_.size());
+
+    for (int y = 0; y < H; ++y) {
+        // Left panel straight from the game (unless the HUD replaces it).
+        if (!hidePanel_) std::memcpy(out + y * width, screen + y * 320, VIEW_SCREEN_X);
+        // Anything drawn over the view or its frame after the view was copied.
+        for (int x = VIEW_SCREEN_X; x < 320; ++x) {
+            const int c = overlayAt(x, y);
+            if (c < 0) continue;
+            const int ox = x - VIEW_SCREEN_X + L.viewX;
+            out[y * width + ox] = uint8_t(c);
+            overlay_[size_t(y * width + ox)] = int16_t(c);
+        }
+    }
+    return L;
+}
+
+void Widescreen::restoreOverlays(uint8_t* out, int x0, int y0, int w, int h) const {
+    if (overlay_.size() != size_t(overlayWidth_) * H) return;
+    for (int y = std::max(0, y0); y < std::min(H, y0 + h); ++y)
+        for (int x = std::max(0, x0); x < std::min(overlayWidth_, x0 + w); ++x) {
+            const int16_t c = overlay_[size_t(y * overlayWidth_ + x)];
+            if (c >= 0) out[y * overlayWidth_ + x] = uint8_t(c);
+        }
+}
+
+}  // namespace rh

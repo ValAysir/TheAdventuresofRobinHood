@@ -1,0 +1,184 @@
+# Controls
+
+## How the original takes input (ISOVGA 0080:28EE, 285C, 3F61)
+
+The mouse callback stores a left-button press at `DS:219B/219D` and sets `DS:219A = 1`
+(release: `2`). Once per game update (~4.5 Hz), `28EE` consumes it:
+
+* **icon hit** (16×16 boxes at `276A[i]`, `2792[i]`, count `[2768]`): `285C` raises
+  *icon pressed* (event 1, `[6707]`) and, on release, *icon released* (event 2). Icons whose
+  flag in `27BA` is set don't fire at once: they **arm** (`[27CE] = 1`, targeting pointer)
+  and the next click on a character raises event 3. Pressing an icon again cancels.
+* **character hit** (sprite boxes at `59C3/59EB`, never Robin `[0004]`): the character goes
+  to `[21A0]` (the scripts' "player" reference) and event 4 is raised (3 when armed).
+* **ground**: the clicked cell goes to `[21A1]`, event 5.
+
+Keys go through the same path: the 20-letter keymap in the rules file sends icon *n*.
+Icon state lives at `1AE9[i]`: below 2 hidden, 2 shown, 3 pressed.
+
+| Icon | Picture | Key | Kind |
+|------|---------|-----|------|
+| 0 | bow | Enter | action |
+| 1 | sword | | use on someone |
+| 2 | eye | Space | action |
+| 3 | heart | | action |
+| 4 | lips | | use on someone |
+| 5 | open hand | | use on someone |
+| 6 | fist | | use on someone |
+| 7–12 | hood, lightning, ring, horn, mushroom, feather (items, when carried) | | 8, 9, 11 use on someone |
+| 13 | crystal ball | B | action |
+| 14–17 | walk up-left / up-right / down-left / down-right (hold) | A S Z X | hold |
+| 18 | Robin's portrait | P | action |
+
+## Controller scheme (`src/controller.cpp`, `src/padmap.cpp`)
+
+Everything is sent as the clicks above, so the game behaves exactly as with a mouse.
+
+| Held | Y | X | B | A |
+|------|---|---|---|---|
+| nothing | 0 bow (held) | 1 sword | 3 run (heart) | 4 talk (lips) |
+| L2 | 8 lightning | 6 take (fist) | 13 crystal ball | 5 give (open hand) |
+| R2 | 12 feather | 10 horn | 9 ring | 7 hood |
+| L2 + R2 | | | | 11 mushroom |
+
+* A button whose icon is hidden (`1AE9[i] < 2`: Robin hasn't got it) does nothing.
+* Icons flagged in `27BA` (used on someone) take one press: the icon is pressed, and once the
+  game has armed it (`27CE`) the selected character is clicked. With nobody in the game's
+  view nothing happens; if the target leaves the view before the game arms the icon, the icon
+  is pressed again to disarm it.
+* With no icons shown at all (speech, "click to continue"), A clicks the middle of the screen.
+* **D-pad:** the nearest character within 45° of that direction from Robin (sprite centres on
+  screen); the same direction again moves to the next one that way, nearest first, wrapping.
+* **Right stick:** a push past halfway also picks a target that way, like the d-pad (any
+  direction; within 45° of the last pick it cycles). It looks around too. The view shifts up to 64×32 pixels (about two cells) toward
+  the stick and eases back (`Widescreen::setLook`, widescreen only).
+* **Crystal-ball map** (`DS:6708 = 1`): the left stick moves the game's pointer (starting in
+  the middle), A clicks, B sends Escape (the game leaves the map on any key).
+* **Start:** Robin's portrait (icon 18), the status screen.
+* There is no free pointer with the pad: the game's pointer is parked over the hidden panel.
+
+### HUD (`src/hud.cpp`)
+
+While the pad is in use the original icon panel is left out (in widescreen the world fills
+the whole width) and a diamond of the current layer's icons is drawn bottom-left, each with
+its button (Y yellow, X blue, B red, A green) and an L2 / R2 badge for the other layers.
+Icons come from the game's own sprites (`[2172]`, `40 + i`, pressed `60 + i`). Beside it:
+Robin's portrait, the energy bar turned horizontal (read from the original bar: x 29–31,
+rows 28–127, colour 23 empty) and the money corner of the panel. In 4:3 the same HUD is
+drawn compactly in the 64-pixel strip. In widescreen the portrait, bar and money sit at the
+bottom right instead. Moving the mouse brings back the original panel.
+
+### Hidden items and debug codes
+
+The right-hand icon column holds seven items, each shown once Robin has it: hood (7),
+lightning (8), ring (9), horn (10), mushroom (11), feather (12) and crystal ball (13).
+
+The game also has debug codes, typed like Alt codes: hold Alt, type three digits, release
+Alt (0080:3FD7 collects the digits, event 6, condition 48 matches them). Alt+472 shows every
+icon. About 15 others in the rules move Robin or characters and set flags (search the rules
+for `c48(`).
+
+### Eight-direction walking
+
+Directions follow the screen, in eight 45° sectors. The original can only walk along the two
+map axes, which show as the screen's isometric diagonals:
+
+| Stick / arrows | Arrow icon held | Extra axis |
+|----------------|-----------------|------------|
+| ↗ ↖ ↙ ↘ | 15 (−y), 14 (−x), 16 (+y), 17 (+x) | none: the original walk |
+| → | 17 (+x) or 15 (−y), whichever Robin faces | the other |
+| ← | 14 (−x) or 16 (+y) | the other |
+| ↑ | 14 (−x) or 15 (−y) | the other |
+| ↓ | 17 (+x) or 16 (+y) | the other |
+
+For straight directions the held arrow keeps the original walk program running (animation,
+footsteps, camera), and `Machine::extraStep` (hooked at `0080:6331`, the step routine, which
+the walk sub-steps jump into) splits each of Robin's steps into two single-axis steps through
+that same routine. The perpendicular step goes first with his facing swapped temporarily,
+then the cached current cell (`5923/594B`) is refreshed so the original step's edge checks
+start from the right cell. Walls, cell edges and terrain therefore block exactly as in the
+original, and a blocked axis simply doesn't move, so Robin slides along walls.
+
+Speed: by default each axis gets 1/√2 of the step, so walking straight covers the same ground
+as walking along an axis (measured: 26–28 units per 3 s in every direction).
+`--walk-speed screen` gives equal on-screen speed instead. There are only four facing
+animations, so walking straight shows the facing of the held axis; the port keeps the one
+Robin already had, so he doesn't turn. Only Robin is affected: NPCs, scripted walks and the
+original A/S/Z/X keys are unchanged.
+
+### Turning quickly
+
+The game reads one click per update (~4.5 per second), so releasing one arrow and pressing
+the next cost two updates and showed Robin stopping in his standing frame between them. Now:
+
+* switching arrows sends only the press; the game un-presses the old icon itself (`28B6`);
+* while he's walking, his facing (`DS:00D1`) is set at once. His walk program reads it on
+  every step, so the next step already goes the new way.
+
+Measured: from the input to the first step in the new direction went from 33 frames (~0.55 s,
+with a stop) to 4–6 frames (the next game update).
+
+The HUD and the target bracket are drawn on the presented frame only. They appear once the
+pad is used and hide when the mouse moves. Keyboard and mouse work as in the original.
+
+Test scripts can drive the pad: `--script "7310:stick 0.9 0.9;7700:stick 0 0;8270:pad a 1;8276:pad a 0;8330:state"`
+(`pad lt|rt|a|b|x|y|start|up|down|left|right 0/1`, `stick X Y`, `rstick X Y`, `keys X Y` for
+the arrow keys, `keydown`/`keyup`/`key` with a PC scancode in hex, `state` prints Robin's
+position, the armed flag, icon states, map mode, the target and the characters in view).
+
+## Saving (`src/saves.cpp`, `src/savemenu.cpp`, `src/original.cpp`)
+
+The original has one save. Robin's portrait opens the status screen (PAUSE.GFX, rules
+script 162): the floppy (F1) is rule action 12, which writes `STATUS.DTA` and quits to DOS;
+the bin (F2), action 16, deletes it and quits; the ear (F3) toggles sound. `STATUS.DTA`
+(24,855 bytes) is 0x4000 bytes from the far pointer `DS:2162` (the map) followed by
+`DS:0000..2116` (0080:3E3B); the game reads it only at startup (0080:3E6C), after the
+title and credits.
+
+The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` ..
+`slot5.sav`, each with a `.meta` file (time, season, an 80×50 thumbnail and its palette).
+
+* **Saving** copies the two blocks from memory at the main loop's safe point
+  (`Machine::setSafePoint`, between 0080:6883 and the next 0080:6842), so it is instant and
+  never half way through a rule.
+* **Loading** restarts the machine with the chosen file served as `STATUS.DTA`
+  (`MachineOptions::statusFile`), runs it in turbo (a virtual clock, no sound) and clicks
+  through the title until the live view appears: about a quarter of a second.
+* **Launch** resumes the newest save; `--new-game` doesn't. An old `STATUS.DTA` in the
+  save folder becomes Slot 1.
+* **Status screen:** recognised by comparing the floppy area with PAUSE.GFX. F1 / click /
+  pad A on the floppy opens the save window; the bin asks "Start a new game?"; the ear is
+  passed on. On the pad, left/right moves a highlight and B closes the screen (Escape).
+* **Quick save** F5 or pad Back, **quick load** F9; ignored while loading or while the
+  window, the prompt or the status screen is up.
+* **Autosave** when the season changes: the machine counts opens of `CUBES0..3.GFX` with a
+  new number (the first after a start doesn't count).
+
+Script commands for tests: `hkey F5` presses a key the port handles; `state` also prints
+`status=`, `menu=` and `prompt=`.
+
+## Calendar (`src/calendar.cpp`)
+
+The game has a timekeeper: character #1 runs a script (rules 180–200) whose attribute 13
+(`DS:0FFE`) is the season (0 Spring, 1 Summer, 2 Autumn, 3 Winter) and attribute 14
+(`DS:0FFF`) counts down one per tick (condition 41, about every 4 s of play). When it
+reaches 1 the season advances (message 80 → rules 189–192: the season picture, action 69
+loading the cubes, and a new count: Spring 95, Summer 70, Autumn 95, Winter 60). A new
+game starts in Spring at 135. Note action 69's cube numbers are not in season order:
+Spring CUBES0, Summer CUBES2, Autumn CUBES3, Winter CUBES1.
+
+The port treats a tick as a day: day = season length − count + 1 (clamped to 1..length;
+the first Spring of year 1 is 135 long). Years are counted by the port (Winter → Spring)
+and stored with each save (meta version 2, which also stores the timekeeper's season;
+version 1 metas stored the CUBES digit and are converted). The panel shows only on the
+live view, not on the map, the status screen, pictures, menus or while loading.
+
+The panel (and the "Saved" note) is drawn under the game's own overlays: `Widescreen`
+records every pixel the game drew over the view or its frame (speech bubbles, the
+pointer) and `restoreOverlays` puts them back inside the panel's box.
+
+Speech text: the font (4×8 glyphs, 32 bytes each, far pointer `DS:2196`) shades letters in
+colours 53..61, lightest at the bottom. By default the port turns the printable characters'
+shades into the darkest (61) every frame; `--gradient-text` keeps the original.
+
+Test scaffolding: the `poke <DS offset in hex> <byte>` and `fontdump` script commands.

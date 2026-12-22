@@ -1,0 +1,165 @@
+#include "saves.h"
+
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+
+namespace fs = std::filesystem;
+
+namespace rh {
+
+namespace {
+constexpr char META_MAGIC[4] = {'R', 'H', 'S', 'M'};
+// Version 1: season was the CUBESn digit. Version 2: the timekeeper's season,
+// plus year and day.
+constexpr uint8_t META_VERSION = 2;
+
+int64_t fileTime(const fs::path& p) {
+    std::error_code ec;
+    const auto ft = fs::last_write_time(p, ec);
+    if (ec) return 0;
+    // file_clock -> system_clock, portable in C++17
+    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+    return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
+template <class T> void put(std::ostream& o, T v) { o.write(reinterpret_cast<const char*>(&v), sizeof v); }
+template <class T> bool get(std::istream& i, T& v) { return bool(i.read(reinterpret_cast<char*>(&v), sizeof v)); }
+
+bool writeFile(const fs::path& p, const void* data, size_t n) {
+    const fs::path tmp = p.string() + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(static_cast<const char*>(data), std::streamsize(n));
+        if (!f) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, p, ec);  // replaces in one step, so a crash never leaves half a save
+    return !ec;
+}
+}  // namespace
+
+SaveStore::SaveStore(std::string dir) : dir_(std::move(dir)) {}
+
+std::string SaveStore::path(int slot) const {
+    std::string name = slot == QUICK ? "quick" : slot == AUTO ? "auto" : "slot" + std::to_string(slot - SLOT1 + 1);
+    return (fs::path(dir_) / (name + ".sav")).string();
+}
+
+const char* SaveStore::label(int slot) {
+    static const char* names[SLOT_COUNT] = {"Quicksave", "Autosave", "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5"};
+    return slot >= 0 && slot < SLOT_COUNT ? names[slot] : "";
+}
+
+SlotMeta SaveStore::meta(int slot) const {
+    SlotMeta m;
+    const fs::path p = path(slot);
+    std::error_code ec;
+    if (!fs::exists(p, ec)) return m;
+    m.used = true;
+    m.damaged = fs::file_size(p, ec) != STATUS_SIZE || ec;
+    m.savedAt = fileTime(p);
+    std::ifstream f(p.string() + ".meta", std::ios::binary);
+    char magic[4];
+    uint8_t version = 0;
+    if (!f.read(magic, 4) || std::memcmp(magic, META_MAGIC, 4) != 0 || !get(f, version) || version < 1 ||
+        version > META_VERSION)
+        return m;
+    int64_t at = 0;
+    int32_t season = -1, year = 1, day = 0;
+    uint16_t w = 0, h = 0;
+    if (!get(f, at) || !get(f, season)) return m;
+    if (version >= 2 && (!get(f, year) || !get(f, day))) return m;
+    if (!get(f, w) || !get(f, h)) return m;
+    if (version == 1 && season >= 0 && season < 4) {
+        static const int kFromCubes[4] = {0, 3, 1, 2};  // CUBES0 Spring, 1 Winter, 2 Summer, 3 Autumn
+        season = kFromCubes[season];
+    }
+    std::vector<uint8_t> thumb(size_t(w) * h);
+    std::array<uint8_t, 768> pal{};
+    if (!f.read(reinterpret_cast<char*>(thumb.data()), std::streamsize(thumb.size())) ||
+        !f.read(reinterpret_cast<char*>(pal.data()), 768))
+        return m;
+    m.savedAt = at;
+    m.season = season;
+    m.year = year;
+    m.day = day;
+    m.thumbW = w;
+    m.thumbH = h;
+    m.thumb = std::move(thumb);
+    m.pal = pal;
+    return m;
+}
+
+bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m) {
+    if (slot < 0 || slot >= SLOT_COUNT || status.size() != STATUS_SIZE) return false;
+    std::error_code ec;
+    fs::create_directories(dir_, ec);
+    if (!writeFile(path(slot), status.data(), status.size())) return false;
+    std::ostringstream o;
+    o.write(META_MAGIC, 4);
+    put(o, META_VERSION);
+    put(o, int64_t(m.savedAt));
+    put(o, int32_t(m.season));
+    put(o, int32_t(m.year));
+    put(o, int32_t(m.day));
+    const bool hasThumb = m.thumb.size() == size_t(m.thumbW) * size_t(m.thumbH);
+    put(o, uint16_t(hasThumb ? m.thumbW : 0));
+    put(o, uint16_t(hasThumb ? m.thumbH : 0));
+    if (hasThumb) o.write(reinterpret_cast<const char*>(m.thumb.data()), std::streamsize(m.thumb.size()));
+    o.write(reinterpret_cast<const char*>(m.pal.data()), 768);
+    const std::string bytes = o.str();
+    return writeFile(path(slot) + ".meta", bytes.data(), bytes.size());
+}
+
+bool SaveStore::read(int slot, std::vector<uint8_t>& status) const {
+    const SlotMeta m = meta(slot);
+    if (!m.used || m.damaged) return false;
+    std::ifstream f(path(slot), std::ios::binary);
+    status.assign(STATUS_SIZE, 0);
+    return bool(f.read(reinterpret_cast<char*>(status.data()), std::streamsize(STATUS_SIZE)));
+}
+
+int SaveStore::newest() const {
+    int best = -1;
+    int64_t bestAt = 0;
+    for (int s = 0; s < SLOT_COUNT; ++s) {
+        const SlotMeta m = meta(s);
+        if (m.used && !m.damaged && (best < 0 || m.savedAt > bestAt)) {
+            best = s;
+            bestAt = m.savedAt;
+        }
+    }
+    return best;
+}
+
+void SaveStore::migrateLegacy() {
+    const fs::path legacy = fs::path(dir_) / "STATUS.DTA";
+    std::error_code ec;
+    if (!fs::exists(legacy, ec) || meta(SLOT1).used) return;
+    if (fs::file_size(legacy, ec) != STATUS_SIZE) return;
+    std::vector<uint8_t> v(STATUS_SIZE);
+    std::ifstream f(legacy, std::ios::binary);
+    if (!f.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size()))) return;
+    f.close();
+    SlotMeta m;
+    m.savedAt = fileTime(legacy);
+    if (write(SLOT1, v, m)) fs::remove(legacy, ec);
+}
+
+bool seasonFromFile(const std::string& name, int& season) {
+    std::string up;
+    for (char ch : name) up += char(std::toupper(static_cast<unsigned char>(ch)));
+    if (up.size() != 10 || up.compare(0, 5, "CUBES") != 0 || up.compare(6, 4, ".GFX") != 0) return false;
+    if (up[5] < '0' || up[5] > '3') return false;
+    season = up[5] - '0';
+    return true;
+}
+
+}  // namespace rh

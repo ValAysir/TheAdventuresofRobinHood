@@ -1,0 +1,152 @@
+cond  0 @6bdf: L
+cond  1 @6bf0: CL
+cond  2 @6c0a: w
+cond  3 @6c34: Cwww
+cond  4 @6c68: ww
+cond  5 @6c77: w
+cond  6 @6c8c: ww
+cond  7 @6caa: w
+cond  8 @6cbb: 
+cond  9 @6cc8: ww
+cond 10 @6cd8: C | CC
+cond 11 @6d0e: CwwCw
+cond 12 @6d22: w
+cond 13 @6d4a: Cw
+cond 14 @6d7c: Lww
+cond 15 @6d9e: Cwww
+cond 16 @6db9: C
+cond 17 @6dc8: wC | ww
+cond 18 @6e40: wC | ww
+cond 19 @6ec4: wC | ww
+cond 20 @6f48: C
+cond 21 @6f66: w
+cond 22 @6f82: w
+cond 23 @6f9e: L | Lwww
+cond 24 @6fc6: C
+cond 25 @6fdc: w
+cond 26 @6ff5: ww
+cond 27 @7012: w
+cond 28 @7025: w
+cond 29 @7044: w
+cond 30 @705c: w | www
+cond 31 @7086: L
+cond 32 @70a8: CC
+cond 33 @70ba: w
+cond 34 @70c2: 
+cond 35 @70d2: Cw
+cond 36 @70e8: Cww
+cond 37 @70fc: w
+cond 38 @710f: C
+cond 39 @712a: w
+cond 40 @713e: 
+cond 41 @715e: 
+cond 42 @716e: Cw
+cond 43 @7184: ww
+cond 44 @719a: 
+cond 45 @71ae: 
+cond 46 @71c2: L
+cond 47 @71e5: w
+cond 48 @7207: www
+cond 49 @6f57: C
+act  0 @765d: C
+act  1 @723e: Lww
+act  2 @7557: w
+act  3 @757f: Cwww
+act  4 @75b9: ww
+act  5 @75f9:  | w
+act  6 @7607:  | Cwww
+act  7 @7615:  | ww
+act  8 @7303: Cwww
+act  9 @735c: Cww
+act 10 @7266: CL
+act 11 @728d: C
+act 12 @72ac: 
+act 13 @7393: w
+act 14 @7637: 
+act 15 @739a: 
+act 16 @72bc: 
+act 17 @73a0: 
+act 18 @73a5: CwwCw
+act 19 @7664: Cw
+act 20 @73b7: wC
+act 21 @73f2: wC
+act 22 @72cc: L
+act 23 @73fa: 
+act 24 @72e1: w
+act 25 @72ee: w
+act 26 @7400: C
+act 27 @740e: 
+act 28 @7455: CCww
+act 29 @7476: C
+act 30 @72fc: C
+act 31 @748b: ww
+act 32 @74a2: ww
+act 33 @74b9: wCw
+act 34 @74d1: ww
+act 35 @74e8: 
+act 36 @74ef: w
+act 37 @751b: 
+act 38 @7523: wL
+act 39 @766d: w
+act 40 @767e: ww
+act 41 @7699: wwww
+act 42 @76c5: wwww
+act 43 @76f4: L
+act 44 @7708: C
+act 45 @774f: C
+act 46 @7768: 
+act 47 @77cc: w
+act 48 @77d2: C
+act 49 @77dd: w
+act 50 @77fc: C
+act 51 @7807: w
+act 52 @7814: 
+act 53 @781d: Cwwww
+act 54 @785d: Cw
+act 55 @7874: ww
+act 56 @788b: w
+act 57 @7899: ww
+act 58 @78c3: w
+act 59 @790a: L
+act 60 @792d: w
+act 61 @797f: ww
+act 62 @79bb: wwww
+act 63 @7a13: w
+act 64 @7a52: C
+act 65 @7a60: CL
+act 66 @7aec: Cwww
+act 67 @7b05: 
+act 68 @7b13: 
+act 69 @7b21: w
+act 70 @7b4c: w
+act 71 @7b59: w
+act 72 @7b67: 
+act 73 @7504: Cw
+act 74 @7b87: Cw
+act 75 @7b96: 
+act 76 @7b9c: 
+act 77 @7ba2: 
+act 78 @7bc6: ww
+act 79 @7bfc: w
+act 80 @7622:  | w
+act 81 @7c4a: Cw
+act 82 @7c7f: Cwwww
+act 83 @7caa: w
+act 84 @7cd7: w
+act 85 @7cf5: w
+act 86 @7d3b: 
+act 87 @7e4d: Cwwwww
+act 88 @7e08: wwww
+act 89 @7e78: Cwww
+act 90 @7e90: CL
+act 91 @7407: C
+act 92 @7ea1: Cww
+act 93 @7ee5: Cw
+act 94 @7f0a: Lw
+act 95 @7f25: C
+act 96 @7f33: L
+act 97 @7f3f: 
+act 98 @7f46: w
+act 99 @7f5d: 
+act100 @7f64: Cw
+act101 @7f73: 
