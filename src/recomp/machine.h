@@ -15,6 +15,7 @@
 #include "assets.h"
 #include "audio/opl.h"
 #include "recomp/cpu.h"
+#include "recomp/pacing.h"
 
 namespace rh::recomp {
 
@@ -53,8 +54,9 @@ struct MachineOptions {
 
 class Machine : public Host {
 public:
-    // `frontend` is called ~60 times a second from inside the game's own
-    // loops: poll SDL, feed input, present mem[A0000] using palette().
+    // `frontend` is called ~60 times a second, or as setDisplayPaced says, from
+    // inside the game's own loops: poll SDL, feed input, present mem[A0000]
+    // using palette().
     using Frontend = std::function<void(Machine&)>;
 
     Machine(DataDir data, std::string saveDir, char language, Frontend frontend, MachineOptions opt = {});
@@ -75,6 +77,11 @@ public:
     // Run the timer and frames as fast as possible (no real-time pacing, no sound).
     void setTurbo(bool on);
     bool turbo() const { return wantTurbo_; }
+    // Call the frontend once per refresh of a display that presenting waits
+    // for (its rate as the system reports it; at most 144 a second). 0 or an
+    // impossible rate: 60 a second by the timer. Turbo ignores it.
+    void setDisplayPaced(double refreshHz) { paceHz_ = displayPace(refreshHz); }
+    double paceHz() const { return paceHz_; }  // 0: by the timer
 
     // Video
     const uint8_t* vram() const { return mem_.data() + 0xA0000; }
@@ -185,6 +192,7 @@ private:
     void applyTurbo();
     uint64_t virtualNow_ = 0;
     uint64_t nextTick_ = 0, nextFrame_ = 0, perfFreq_ = 1;
+    double paceHz_ = 0;
     uint32_t biosTicks_ = 0;
 };
 

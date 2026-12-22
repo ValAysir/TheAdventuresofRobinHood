@@ -265,11 +265,11 @@ void Widescreen::rebuild(const recomp::Machine& m, int width, int viewX, int scr
     builtViewX_ = viewX;
 }
 
-bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen) {
+bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen, float dt) {
     const uint32_t serial = m.viewSnapshot().serial;
-    if (serial != lastSerialSeen_) { lastSerialSeen_ = serial; framesSinceSnapshot_ = 0; }
-    else ++framesSinceSnapshot_;
-    if (serial == 0 || framesSinceSnapshot_ > 45) return false;  // view not being updated
+    if (serial != lastSerialSeen_) { lastSerialSeen_ = serial; viewAge_ = 0; }
+    else viewAge_ += std::clamp(double(dt), 0.0, 0.1);  // a stall (window dragged) stops the game too
+    if (serial == 0 || viewAge_ > VIEW_TIMEOUT + 1e-4) return false;  // view not being updated (1e-4: rounding)
     // The game's last view must be what's on screen (speech and the pointer
     // cover only part of it); a full-screen picture won't match.
     const auto& buf = m.viewSnapshot().buffer;
@@ -291,7 +291,7 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
     Layout& L = layout_;
     L = Layout();
     L.width = width = std::max(320, width);
-    live_ = worldVisible(m, screen);
+    live_ = worldVisible(m, screen, dt);
     overlayWidth_ = width;
     overlay_.assign(size_t(width) * H, -1);
     // Pixels the game drew over the view or its frame after copying the view.

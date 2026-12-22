@@ -165,6 +165,10 @@ endif()
 add_test(NAME glide COMMAND glide_test)
 set_tests_properties(glide PROPERTIES TIMEOUT 60)
 
+add_executable(pacing_test tests/pacing_test.cpp)
+target_include_directories(pacing_test PRIVATE src)
+add_test(NAME pacing COMMAND pacing_test)
+
 add_executable(padmap_test tests/padmap_test.cpp src/padmap.cpp)
 target_include_directories(padmap_test PRIVATE src)
 add_test(NAME padmap COMMAND padmap_test)

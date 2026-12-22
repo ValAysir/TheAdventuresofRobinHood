@@ -48,7 +48,8 @@ public:
 
     // Compose one output frame of `width` x 200 from the machine's state and
     // the 320x200 screen (with any port overlays already drawn on it).
-    // dt: seconds since the previous frame (drives smooth scrolling).
+    // dt: seconds since the previous frame (drives smooth scrolling, and tells
+    // when the game has stopped updating its view).
     Layout compose(const recomp::Machine& m, const uint8_t* screen320, int width, uint8_t* out, float dt = 0);
     // The two halves of compose. prepare: once per frame, everything but the
     // painting (what is shown, scrolling, the game's overlays and extras).
@@ -83,7 +84,7 @@ public:
         base_.clear();
         serial_ = lastSerialSeen_ = extrasSerial_ = ~0u;
         baseWidth_ = 0;
-        framesSinceSnapshot_ = 1000;
+        viewAge_ = VIEW_TIMEOUT;
         visValid_ = false;
         velX_ = velY_ = 0;
         builtViewX_ = -1;
@@ -95,7 +96,7 @@ private:
     void rebuild(const recomp::Machine& m, int width, int viewX, int scrollX, int scrollY);
     void updateScroll(const recomp::ViewSnapshot& s, float dt, Layout& L);
     void findExtras(const recomp::Machine& m);
-    bool worldVisible(const recomp::Machine& m, const uint8_t* screen320);
+    bool worldVisible(const recomp::Machine& m, const uint8_t* screen320, float dt);
 
     const Picture& frame_;
     Layout layout_;  // of the last prepare
@@ -106,7 +107,8 @@ private:
     int baseWidth_ = 0;
     int mismatch_ = 0;
     uint32_t lastSerialSeen_ = ~0u;
-    int framesSinceSnapshot_ = 1000;
+    static constexpr double VIEW_TIMEOUT = 0.75;
+    double viewAge_ = VIEW_TIMEOUT;  // seconds since the last new snapshot
     bool centre_ = true;
     // Smooth scrolling: a visual camera (in cells) easing toward the game's.
     bool smooth_ = true, visValid_ = false;

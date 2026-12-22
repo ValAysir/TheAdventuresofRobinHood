@@ -1,6 +1,9 @@
 #include "video.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
 
 namespace rh {
 
@@ -17,6 +20,7 @@ bool Video::init(const std::string& title, int scale, bool fullscreen, bool head
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     if (headless) flags |= SDL_WINDOW_HIDDEN;
+    if (const char* hz = headless ? std::getenv("RH_FAKE_HZ") : nullptr) fakeHz_ = std::max(0.0, std::atof(hz));
     window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                W * scale, 240 * scale, flags);
     if (!window_) return false;
@@ -89,6 +93,23 @@ void Video::present() {
     for (int i = 0; i < n; ++i) rgba_[i] = lut[fb_[i]];
     SDL_UpdateTexture(texture_, nullptr, rgba_.data(), width_ * 4);
     show(texture_);
+}
+
+double Video::refreshRate() const {
+    if (fakeHz_ > 0) return fakeHz_;
+    SDL_RendererInfo info;
+    if (SDL_GetRendererInfo(renderer_, &info) != 0 || !(info.flags & SDL_RENDERER_PRESENTVSYNC)) return 0;
+    if (softwareRendering()) return 0;  // it has that flag even when it wasn't asked to wait
+    SDL_DisplayMode mode;
+    const int display = SDL_GetWindowDisplayIndex(window_);
+    return display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0 ? mode.refresh_rate : 0;
+}
+
+void Video::skipPresent() const {
+    if (fakeHz_ <= 0) return;
+    using Clock = std::chrono::steady_clock;
+    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / fakeHz_));
+    std::this_thread::sleep_until(Clock::time_point((Clock::now().time_since_epoch() / period + 1) * period));
 }
 
 void Video::presentCanvas(SDL_Texture* canvas) {

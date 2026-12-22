@@ -35,6 +35,12 @@ public:
     // Convert window coordinates to framebuffer coordinates.
     void windowToFrame(int wx, int wy, int& fx, int& fy) const;
     void present();
+    // Refreshes a second of the display the window is on now, as the system
+    // reports it. 0 if presenting doesn't wait for it, or headless.
+    double refreshRate() const;
+    // Headless, in place of presenting: with RH_FAKE_HZ=N (a test aid) wait
+    // for the next refresh of a pretend N Hz display, which refreshRate reports.
+    void skipPresent() const;
     // Show a finished canvas in the same place, scaled smoothly.
     void presentCanvas(SDL_Texture* canvas);
     // The graphics device lost its textures: make new ones from here on.
@@ -57,6 +63,7 @@ private:
     std::vector<uint8_t> fb_ = std::vector<uint8_t>(size_t(MAX_W) * H, 0);
     std::vector<uint32_t> rgba_ = std::vector<uint32_t>(size_t(MAX_W) * H, 0);
     int width_ = W, texWidth_ = 0;
+    double fakeHz_ = 0;
     SDL_Rect lastDst_{0, 0, 1, 1};
     void show(SDL_Texture* frame);
     void displayRect(int ow, int oh, SDL_Rect& dst) const;

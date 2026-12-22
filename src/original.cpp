@@ -431,6 +431,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (classic) drawUi(m, video.pixels());
         if (canvas) video.presentCanvas(canvas);
         else if (!opt.headless) video.present();
+        else video.skipPresent();
     };
     auto handleMenu = [&](const MenuResult& r) {
         if (r.kind == MenuResult::Save) {
@@ -511,6 +512,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
 
     recomp::Machine* mp = nullptr;
     auto frontend = [&](recomp::Machine& m) {
+        m.setDisplayPaced(video.refreshRate());  // the window may have moved to another display
         auto& mouse = m.mouse();
         bool moved = false, ld = false, lu = false, rd = false, ru = false;
         SDL_Event e;
@@ -668,7 +670,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 scripted.ly = float(std::atof(s.b.c_str()));
                 scriptedPad = true;
             } else if (s.cmd == "shot") {
-                prepareFrame(m);
+                prepareFrame(m, true);
                 paintFrame(m);
                 drawUi(m, video.pixels());
                 video.saveBMP(s.a);
@@ -682,7 +684,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             } else if (s.cmd == "devicereset") {
                 texturesLost();
             } else if (s.cmd == "wide") {  // report native-vs-game mismatch
-                prepareFrame(m);
+                prepareFrame(m, true);
                 std::fprintf(stderr, "[wide f%d] world=%d width=%d mismatch=%d scroll=(%d,%d)\n", frameNo,
                              layout.world ? 1 : 0, layout.width, wide.lastMismatch(), layout.scrollX, layout.scrollY);
                 const auto& vs = m.viewSnapshot();
@@ -738,6 +740,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 lastLoadingPresent = t;
                 drawLoading(video, m.palette());
                 if (!opt.headless) video.present();
+                else video.skipPresent();
             }
             if (opt.frames > 0 && --framesLeft <= 0) m.requestQuit();
             return;
@@ -788,7 +791,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             if (pedge(ps.a, pq.a)) statusUse(statusSel, &m);
             if (pedge(ps.b, pq.b)) {  // close it: the game leaves on any other key
                 m.keyEvent(0x01, true);
-                pendingUps.push_back({frameNo + 4, 0x01 << 8});
+                pendingUps.push_back({frameNo + recomp::framesLasting(4, m.paceHz()), 0x01 << 8});
             }
         } else {
             statusSel = 0;

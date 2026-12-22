@@ -156,17 +156,21 @@ void Machine::poll(Cpu& c) {
         if (now > nextTick_ + tick * 10) nextTick_ = now;  // after a stall, don't fast-forward
     }
     if (now >= nextFrame_) {
-        nextFrame_ = now + perfFreq_ / 60;
         if (kTrace) {
             static int fr = 0;
             if (++fr % 60 == 0) {
                 int nz = 0;
                 for (int k = 0; k < 64000; ++k) nz += vram()[k] != 0;
-                std::fprintf(stderr, "[frame %d] vram nonzero=%d ticks=%u int8=%08X loop=%04X\n", fr, nz, biosTicks_,
-                             vectors_[8], cpu_.lastLoop);
+                std::fprintf(stderr, "[frame %d] ms=%u vram nonzero=%d ticks=%u views=%u int8=%08X loop=%04X\n", fr,
+                             unsigned(SDL_GetTicks()), nz, biosTicks_, view_.serial, vectors_[8], cpu_.lastLoop);
             }
         }
         frontend_(*this);
+        // Timed from its return, or slow drawing would leave the game no time.
+        // The virtual clock stands still meanwhile and needs no such care.
+        nextFrame_ = turbo_ ? now + perfFreq_ / 60
+                            : nextFrameDue(now, SDL_GetPerformanceCounter(), perfFreq_, paceHz_);
+        idle = false;  // `now` is old: the next poll decides whether to sleep
         if (quit_ && !inIsr_) throw QuitGame{};
     }
     if (idle && !inIsr_ && !turbo_) {
