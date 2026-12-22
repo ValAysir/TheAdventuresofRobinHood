@@ -78,7 +78,7 @@ public:
     void setTurbo(bool on);
     bool turbo() const { return wantTurbo_; }
     // Call the frontend once per refresh of a display that presenting waits
-    // for (its rate as the system reports it; at most 144 a second). 0 or an
+    // for (its rate as the system reports it; at most 240 a second). 0 or an
     // impossible rate: 60 a second by the timer. Turbo ignores it.
     void setDisplayPaced(double refreshHz) { paceHz_ = displayPace(refreshHz); }
     double paceHz() const { return paceHz_; }  // 0: by the timer

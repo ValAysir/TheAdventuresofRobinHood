@@ -7,22 +7,27 @@
 namespace rh::recomp {
 
 constexpr double TIMER_HZ = 60;          // drawing without a display to follow
-constexpr double MAX_DISPLAY_HZ = 144;   // more drawing than this only costs the game time
-constexpr double GAME_SHARE = 0.75;      // of a refresh period, between two frontend calls
-constexpr double MIN_GAME_SECONDS = 1.0 / 240;  // the same with the timer, however slow drawing is
+constexpr double MAX_DISPLAY_HZ = 240;   // more drawing than this only costs the game time
+// The game's time between two frontend calls, however long drawing takes:
+constexpr double MIN_GAME_SECONDS = 1.0 / 240;
+constexpr double GAME_SHARE = 0.75;  // but with a display never more than this part of a refresh
 
-// The rate to pace by for a display that reports `reportedHz`. 0 (use the
+// The rate to pace by for a display that reports `reportedHz`; for a very fast
+// one every 2nd, 3rd .. refresh, so that frames stay evenly spaced. 0 (use the
 // timer) without one, or for nonsense: Windows says 1 for "default".
 inline double displayPace(double reportedHz) {
-    return reportedHz >= 20 && reportedHz <= 1000 ? std::min(reportedHz, MAX_DISPLAY_HZ) : 0;
+    if (!(reportedHz >= 20 && reportedHz <= 1000)) return 0;
+    return reportedHz / std::ceil(reportedHz / MAX_DISPLAY_HZ);
 }
 
 // When the next frontend call is due, on a clock of `freq` counts a second,
 // after one that ran from `started` to `returned`. paceHz: from displayPace.
 inline uint64_t nextFrameDue(uint64_t started, uint64_t returned, uint64_t freq, double paceHz) {
-    // Presenting waited for the display; the next one will again.
-    if (paceHz > 0) return returned + uint64_t(double(freq) * GAME_SHARE / paceHz);
-    return std::max(started + uint64_t(double(freq) / TIMER_HZ), returned + uint64_t(double(freq) * MIN_GAME_SECONDS));
+    const double period = double(freq) / (paceHz > 0 ? paceHz : TIMER_HZ);
+    const uint64_t due = std::max(started + uint64_t(period), returned + uint64_t(double(freq) * MIN_GAME_SECONDS));
+    // At least a quarter of the refresh is left for drawing and for the wait in
+    // presenting, so the display sets the rhythm and not this clock.
+    return paceHz > 0 ? std::min(due, returned + uint64_t(period * GAME_SHARE)) : due;
 }
 
 // How many frames take at least as long as `frames` at 60 a second.

@@ -286,6 +286,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     // The last view picture, for save thumbnails (the status screen covers it).
     std::vector<uint8_t> liveThumb;
+    double thumbAge = 0;  // seconds of play since it was taken
     std::array<uint8_t, 768> liveThumbPal{};
     uint32_t seenSeasonChanges = 0;
     // Calendar (src/calendar.h): the game keeps season and day; the port counts years.
@@ -403,6 +404,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         for (int y = 0; y < 50; ++y)
             for (int x = 0; x < 80; ++x) liveThumb[size_t(y * 80 + x)] = video.pixels()[(y * 4 + 2) * fw + x0 + x * 4 + 2];
         liveThumbPal = m.palette().rgb;
+        thumbAge = 0;
     };
     // Draw and present one frame. The classic frame is also painted when a
     // save thumbnail (from play only) or the final --shot is made from it.
@@ -410,7 +412,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const float cdt = prepareFrame(m);
         const bool statusShown = statusScreenShown(screen320.data());
         const bool staged = onStage(statusShown);
-        const bool thumbDue = inPlay && wide.liveView() && !statusShown && (liveThumb.empty() || frameNo % 30 == 0);
+        const bool canThumb = inPlay && wide.liveView() && !statusShown;
+        if (canThumb) thumbAge += cdt;
+        const bool thumbDue = canThumb && (liveThumb.empty() || thumbAge >= 0.5);
         bool classic = !staged || thumbDue || !opt.shot.empty();
         if (classic) paintFrame(m);
         statusUp = statusShown;
