@@ -20,6 +20,8 @@ struct CharPose {
     // one before, and how far the change is, 0 to 1. Otherwise -1 and 1.
     int fromFrame = -1;
     double progress = 1;
+    // How far a move without a change of frame is, 0 to 1. Otherwise 1.
+    double step = 1;
 };
 
 // Which of `count` in-between pictures, spread evenly over a change, to show:
@@ -37,6 +39,7 @@ struct Piece {
     bool mirrored;
     int from = -1;        // a character's change of frame, as in CharPose
     double progress = 1;
+    double step = 1;      // a character's move, as in CharPose
 };
 
 struct SceneView {

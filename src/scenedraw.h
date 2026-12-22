@@ -67,7 +67,8 @@ private:
     void loadHd(const std::vector<Piece>& pieces);
     SDL_Texture* hdTexture(size_t slot) const { return pack_ ? hd_[slot].texture.get() : nullptr; }
     struct Change { int from, to, count; size_t slot; };  // of its first in-between, in hd_
-    const Change* changeOf(const Piece& p) const;
+    struct Playing { const Change* change; double progress; };  // change nullptr: nothing
+    Playing playingOf(const Piece& p) const;
     struct Shown { SDL_Texture* hd; int index; };  // hd nullptr: the game's art, with this index
     Shown pictureOf(const Piece& p) const;
     void fail();

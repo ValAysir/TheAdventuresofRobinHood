@@ -19,7 +19,7 @@ public:
     const std::vector<CharPose>& update(const recomp::ViewSnapshot& s, double dt);
 
     // The changes of frame that began with the last update(), without those
-    // that show the new frame at once.
+    // that show the new frame at once, and the moves without one (from == to).
     struct Change { size_t who; int from, to; };
     const std::vector<Change>& changed() const { return changed_; }
 
@@ -38,6 +38,8 @@ private:
         bool mirrored = false;
         int fromFrame = -1;              // the one it is changing from, -1: none
         double changeElapsed = 0;
+        bool stepping = false;           // moving on foot without a change of frame
+        double stepElapsed = 0;
     };
     std::vector<State> states_;
     std::vector<CharPose> poses_;

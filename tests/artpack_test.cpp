@@ -182,8 +182,9 @@ void inBetweens(const fs::path& dir) {
     save("479-000/1.png", 31);
     save("479-000/2.png", 32, 81);  // the wrong size: still counts, so the others keep their time
     save("479-000/3.png", 33);
+    save("003-003/1.png", 41);  // for a step without a change of frame
     // Not changes of frame.
-    for (const char* name : {"003-003", "480-001", "001-480", "1-2", "0001-002", "001_002", "001-002-003", "00a-001",
+    for (const char* name : {"480-001", "480-480", "001-480", "1-2", "0001-002", "001_002", "001-002-003", "00a-001",
                              "walk", "001-", "001--02"})
         save(std::string(name) + "/1.png", 99);
     fs::create_directories(dir / "characters/005-006");  // empty
@@ -195,11 +196,12 @@ void inBetweens(const fs::path& dir) {
     auto is = [&](size_t i, int from, int to, int count) {
         return i < all.size() && all[i].from == from && all[i].to == to && all[i].count == count;
     };
-    check(all.size() == 3 && is(0, 1, 2, 12) && is(1, 2, 1, 1) && is(2, 479, 0, 3), "the changes, in order");
+    check(all.size() == 4 && is(0, 1, 2, 12) && is(1, 2, 1, 1) && is(2, 3, 3, 1) && is(3, 479, 0, 3), "the changes, in order");
     bool right = true;
     for (int n = 1; n <= 12; ++n) right &= isSolid(pack.between(1, 2, n), 80, 96, {uint8_t(n), 2, 3, 255});
     check(right, "the pictures of a change by number");
     check(isSolid(pack.between(2, 1, 1), 80, 96, {21, 2, 3, 255}), "the way back has its own, capitals or not");
+    check(isSolid(pack.between(3, 3, 1), 80, 96, {41, 2, 3, 255}), "a step's picture");
     check(!pack.between(1, 2, 0) && !pack.between(1, 2, 13) && !pack.between(2, 1, 2) && !pack.between(1, 3, 1) &&
               !pack.between(-1, 2, 1) && !pack.between(1, 480, 1),
           "no such picture");

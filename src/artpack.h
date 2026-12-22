@@ -2,7 +2,8 @@
 // pieces (docs/superpowers/specs/2026-12-22-hd-renderer-design.md, section 5):
 //   tiles/spring|summer|autumn|winter/00.png .. 59.png   160 x 192
 //   characters/000.png .. 479.png, icons/00.png .. 99.png   80 x 96
-//   characters/AAA-BBB/1.png .. 12.png   80 x 96, shown between frames AAA and BBB
+//   characters/AAA-BBB/1.png .. 12.png   80 x 96, shown between frames AAA and BBB;
+//     AAA-AAA: while a character moves without a change of frame
 //   backdrop.png   1280 x 1200
 // Upper and lower case are the same (of two files that differ only in that, the
 // first by name). Any file may be missing. One that can't be used is skipped,
@@ -39,7 +40,7 @@ public:
     const Image* icon(int index);                 // 0..99
     const Image* backdrop();
     // The changes of character frame that have in-between pictures (numbered
-    // 1..count without a gap), by from, then to.
+    // 1..count without a gap), by from, then to. The same: a move without a change.
     struct Change { int from, to, count; };
     const std::vector<Change>& changes() const { return changes_; }
     const Image* between(int from, int to, int n);  // 1..count

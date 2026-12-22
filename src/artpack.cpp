@@ -73,14 +73,14 @@ std::string betweenName(int from, int to, int n) {
     return name;
 }
 
-// AAA-BBB: two different character frames.
+// AAA-BBB: two character frames, or the same one twice.
 bool parseChange(const std::string& name, int& from, int& to) {
     if (name.size() != 7 || name[3] != '-') return false;
     for (const size_t i : {0u, 1u, 2u, 4u, 5u, 6u})
         if (name[i] < '0' || name[i] > '9') return false;
     from = std::atoi(name.c_str());
     to = std::atoi(name.c_str() + 4);
-    return from < 480 && to < 480 && from != to;
+    return from < 480 && to < 480;
 }
 
 // "characters/AAA-BBB/N.png"

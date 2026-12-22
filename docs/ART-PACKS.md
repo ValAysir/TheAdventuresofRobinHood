@@ -89,6 +89,10 @@ pictures between two frames. For the change from frame 001 to frame 002, make th
 * Paint frames 001 and 002 as well as the pictures between them. If you paint only one, its
   pose flickers at the start of the change towards it, and the change away from it ends with
   the original art. If you paint neither, every change starts and ends with the original art.
+* A short press of a direction moves Robin one step in his standing frame, so he slides. A
+  folder with the same number twice, such as `characters/000-000` (from behind: `040-040`), holds
+  pictures for that. They play once for each step taken on foot without a change of frame, and end
+  back on the same frame. A walk that goes on starts with 000-001 instead.
 
 Any change without a folder goes straight to the new frame, as before. So do characters who
 appear or jump to another place, and everyone with `--no-smooth-motion`.
@@ -102,7 +106,7 @@ robinhood --script "7200:frames"
 
 The log (section 8) then has a line for each change, the most frequent first, such as
 `[frames] 001-002 57 Robin`: seen 57 times, and it was Robin. Lines without a name are
-everybody else, in view or not.
+everybody else, in view or not. A line such as `000-000` counts steps without a change of frame.
 
 The pictures load in the background when the game starts, after the ones in view. Each takes
 at least 60 KB of memory, so 2,000 of them take at least 123 MB: Windows may keep a second copy

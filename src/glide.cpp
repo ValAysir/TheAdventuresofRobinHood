@@ -139,6 +139,22 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
             }
         }
 
+        // A step on foot that keeps the picture. A change still running goes on
+        // beside it, for art packs that have no pictures for the step.
+        const bool walked = mount < 0 && st.mount < 0 && (c.wx != st.wx || c.wy != st.wy);
+        if (snap || c.mirrored != st.mirrored || !isMan(c.frame) || c.frame != st.frame || mount >= 0) {
+            st.stepping = false;
+        } else if (walked) {
+            st.stepping = true;
+            st.stepElapsed = 0;
+            changed_.push_back({i, c.frame, c.frame});
+        }
+        if (st.stepping) {
+            st.stepElapsed = std::min(st.stepElapsed + dt, GLIDE_TIME);
+            pose.step = st.stepElapsed / GLIDE_TIME;
+            st.stepping = st.stepElapsed < GLIDE_TIME;
+        }
+
         st.shown = pose;
         st.wx = c.wx;
         st.wy = c.wy;

@@ -510,6 +510,14 @@ private:
         }
         save("full/characters/021-020/1.png", 50);
         save("full/tiles/spring/05.png", 1);  // the wrong size
+        for (const char* p : {"steps", "steps alone", "no steps"}) {
+            const std::string chars = std::string(p) + "/characters/";
+            if (std::string(p) != "steps alone") save(chars + "021.png", TO);
+            save(chars + "020-021/1.png", 1);
+            if (std::string(p) == "no steps") continue;
+            save(chars + "021-021/1.png", 61);
+            save(chars + "021-021/2.png", 62);
+        }
 
         const Palette pal = frame_.palette;
         auto man = [](int index, bool mirrored, int from = -1, double progress = 1) {
@@ -605,6 +613,31 @@ private:
         const Pixels start = drawBare(m, pal, {man(21, false, 20, 0.1)}), middle = drawBare(m, pal, {changing});
         check(start == drawOriginal(m, pal, {man(20, false)}, &none) && shown(middle, false) == 3,
               "in-betweens of two frames with the original art");
+
+        // A step without a change of frame.
+        auto stepping = [&](double step, bool mirrored = false, int from = -1, double progress = 1) {
+            Piece p = man(21, mirrored, from, progress);
+            p.step = step;
+            return p;
+        };
+        ArtPack steps((top / "steps").u8string()), alone((top / "steps alone").u8string());
+        ArtPack without((top / "no steps").u8string());
+        stage_->setArtPack(&steps);
+        for (const bool mirrored : {false, true}) {
+            const std::pair<double, int> want[] = {{0, TO}, {0.3, TO}, {0.34, 61}, {0.6, 61}, {0.67, 62}, {0.99, 62}, {1, TO}};
+            for (const auto& [step, red] : want)
+                check(show(stepping(step, mirrored)) == red, "the right picture for the step");
+        }
+        check(show(stepping(0.4, false, 20, 0.9)) == 61, "a step takes over from a change that is nearly done");
+        check(show(stepping(1, false, 20, 0.6)) == 1, "a change without a step");
+        stage_->setArtPack(&alone);
+        const Pixels before = drawBare(m, pal, {stepping(0.1)}), during = drawBare(m, pal, {stepping(0.4)});
+        check(before == drawOriginal(m, pal, {man(21, false)}, &alone) && shown(during, false) == 61,
+              "a step's pictures without the frame's own");
+        stage_->setArtPack(&without);
+        for (const double step : {0.0, 0.4, 0.9})
+            check(show(stepping(step)) == TO && show(stepping(step, false, 20, 0.5)) == 1,
+                  "without a folder for the step all is as before");
 
         // A pack without any draws as if there were no such thing.
         stage_->setArtPack(&keys);

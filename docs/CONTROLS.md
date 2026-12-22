@@ -165,9 +165,10 @@ the scene canvas (widescreen live view only), `devicereset` acts as if the graph
 device had lost its textures, and `targetsreset` as if it had lost only the canvas, which
 Direct3D 9 does whenever the window changes size. `frames` lists every change from one
 character frame to another so far, as `AAA-BBB`, how often it happened, and `Robin` if it was
-his: the folders worth painting in-betweens for (`docs/ART-PACKS.md`). It counts everybody on
-the map, most frequent first, on the widescreen live view only and not with
-`--no-smooth-motion`; the lines go to `robinhood.log` too.
+his: the folders worth painting in-betweens for (`docs/ART-PACKS.md`). `AAA-AAA` is a step on
+foot without a change of frame. It counts everybody on the map, most frequent first, on the
+widescreen live view only and not with `--no-smooth-motion`; the lines go to `robinhood.log`
+too.
 
 ## Calendar (`src/calendar.cpp`)
 

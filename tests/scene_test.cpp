@@ -266,12 +266,14 @@ void betweenCells(const std::vector<uint8_t>& mem) {
     std::vector<CharPose> changing = poses;
     changing[0].fromFrame = 7;
     changing[0].progress = 0.25;
+    changing[1].step = 0.75;
     const auto passed = buildScene(s, changing, mem.data(), view);
     check(passed.size() == 2, "two characters, one changing");
     for (size_t i = 0; i < passed.size() && i < list.size(); ++i) {
         const Piece &p = passed[i], &before = list[i];
         check(p.index == before.index && p.x == before.x && p.y == before.y, "a change of frame moves nothing");
-        check(p.index == 1 ? p.from == 7 && p.progress == 0.25 : p.from == -1 && p.progress == 1,
+        check(p.index == 1 ? p.from == 7 && p.progress == 0.25 && p.step == 1
+                           : p.from == -1 && p.progress == 1 && p.step == 0.75,
               "each piece has its own character's change");
     }
 

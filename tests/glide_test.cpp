@@ -432,6 +432,120 @@ void straightTo() {
     check(still(g.update(showing(3), DT)[0]), "straightTo", "out of smoke");
 }
 
+bool noStep(const CharPose& p) { return p.step == 1; }
+
+// A move without a change of frame counts from 0 to 1, once per move.
+void steps() {
+    for (const int count : {1, 5, 12}) {
+        Glide g;
+        g.update(showing(1), DT);
+        const int frames = 10 * (count + 1);
+        std::vector<int> shown(size_t(count) + 2);
+        for (int f = 1; f <= frames; ++f) {
+            const CharPose p = g.update(showing(1, 18), 0.22 / frames)[0];  // the same snapshot again and again
+            ++shown[size_t(inBetween(p.step, count))];
+            check(still(p), "steps", "a step is not a change of frame");
+        }
+        check(shown.front() == 9 && shown.back() == 1, "steps", "the game's frame at the ends");
+        for (int n = 1; n <= count; ++n) check(shown[size_t(n)] == 10, "steps", "not evenly spread");
+        bool again = false;
+        for (int f = 0; f < 30; ++f) again |= !noStep(g.update(showing(1, 18), DT)[0]);
+        check(!again, "steps", "started again without a move");
+    }
+    for (const bool onX : {true, false}) {
+        Glide g;
+        ViewSnapshot s = showing(1);
+        g.update(s, DT);
+        ++(onX ? s.chars[0].wx : s.chars[0].wy);
+        check(near(g.update(s, 0.022)[0].step, 0.1), "steps", "a move on one axis");
+    }
+}
+
+// Moving on every update, 13.2 pictures of a 60 Hz display each: the pictures go round in order, evenly.
+void stepAfterStep() {
+    Glide g;
+    g.update(showing(1, 16), DT);
+    constexpr int COUNT = 5;
+    int last = 0, held = 0, longest = 0, rounds = 0;
+    bool inOrder = true;
+    for (int f = 0; f < 66 * 4; ++f) {  // 20 updates
+        const int n = inBetween(g.update(showing(1, 17 + f * 5 / 66), DT)[0].step, COUNT) % (COUNT + 1);
+        inOrder &= n == last || n == (last + 1) % (COUNT + 1);
+        rounds += n == 0 && last != 0;
+        held = n == last ? held + 1 : 1;
+        longest = std::max(longest, held);
+        last = n;
+    }
+    check(inOrder && rounds >= 19, "stepAfterStep", "a picture out of order or missing");
+    check(longest <= 3, "stepAfterStep", "a picture held too long");
+}
+
+void stepAndChange() {
+    Glide g;
+    g.update(showing(1), DT);
+    g.update(showing(1, 18), 0.11);
+    CharPose p = g.update(showing(2, 18), 0.022)[0];
+    check(noStep(p) && p.fromFrame == 1 && near(p.progress, 0.1), "stepAndChange", "the change takes over");
+    p = g.update(showing(3, 20), 0.022)[0];
+    check(noStep(p) && p.fromFrame == 2, "stepAndChange", "moving and changing at once is a change");
+    // A step during a change: the change goes on, for packs without pictures for the step.
+    p = g.update(showing(3, 22), 0.022)[0];
+    check(near(p.step, 0.1) && p.fromFrame == 2 && near(p.progress, 0.2), "stepAndChange", "both are passed on");
+}
+
+void noSteps() {
+    Glide g;
+    auto start = [&] {
+        g.reset();
+        g.setEnabled(true);
+        g.update(showing(1), DT);
+        check(!noStep(g.update(showing(1, 18), DT)[0]), "noSteps", "a step plays when nothing is in its way");
+    };
+    for (const int to : {18, 19}) {  // in the middle of a step, and along with another
+        start();
+        check(noStep(g.update(showing(1, to, true), DT)[0]), "noSteps", "turned to a mirrored facing");
+        check(noStep(g.update(showing(1, to, true), DT)[0]), "noSteps", "and took it up again");
+        start();
+        g.reset();
+        check(noStep(g.update(showing(1, to), DT)[0]), "noSteps", "reset");
+        start();
+        g.setEnabled(false);
+        check(noStep(g.update(showing(1, to), DT)[0]), "noSteps", "--no-smooth-motion");
+        start();
+        check(noStep(g.update(showing(0xFFFF, to), DT)[0]), "noSteps", "disappears");
+        check(noStep(g.update(showing(1, to + 1), DT)[0]), "noSteps", "appears");
+        start();
+        g.update(showing(-0x52, to), DT);
+        check(noStep(g.update(showing(-0x52, to + 1), DT)[0]) && g.changed().empty(), "noSteps", "smoke");
+    }
+    start();
+    check(noStep(g.update(showing(1, 27), DT)[0]), "noSteps", "teleport");
+    g.reset();
+    ViewSnapshot s = showing(1);
+    g.update(s, DT);
+    s.chars[0].height = 5;
+    check(noStep(g.update(s, DT)[0]) && g.changed().empty(), "noSteps", "height alone");
+}
+
+void riderSteps() {
+    Glide g;
+    ViewSnapshot s = snap({man(16, 16), man(16, 16, 12, 0)});
+    auto move = [&](int by) {
+        for (auto& c : s.chars) c.wx += by;
+    };
+    g.update(s, DT);
+    move(2);
+    auto p = g.update(s, DT);
+    check(!noStep(p[0]) && noStep(p[1]) && g.changed().size() == 1, "riderSteps", "only the mount walks");
+    s.chars[1].parent = -1;
+    move(2);
+    check(noStep(g.update(s, DT)[1]), "riderSteps", "getting off is no step");
+    move(2);
+    check(!noStep(g.update(s, DT)[1]), "riderSteps", "but the next one on foot is");
+    s.chars[1].parent = 0;
+    check(noStep(g.update(s, DT)[1]), "riderSteps", "getting on ends it");
+}
+
 void riderFrames() {
     Glide g;
     ViewSnapshot s = snap({man(16, 16), man(16, 16, 12, 0)});
@@ -456,6 +570,13 @@ void reported() {
     check(g.changed().empty(), "reported", "reported twice");
     g.update(showing(3, 16, true), DT);
     check(g.changed().empty(), "reported", "one that doesn't play");
+    g.update(showing(3, 18, true), DT);
+    check(g.changed().size() == 1 && g.changed()[0].from == 3 && g.changed()[0].to == 3, "reported", "a step");
+    g.update(showing(3, 18, true), DT);
+    check(g.changed().empty(), "reported", "a step reported twice");
+    g.update(showing(4, 20, true), DT);
+    check(g.changed().size() == 1 && g.changed()[0].from == 3 && g.changed()[0].to == 4, "reported",
+          "a move with a change of frame: only the change");
 }
 
 void disabled() {
@@ -495,6 +616,11 @@ int main() {
     evenSpacing();
     earlyChange();
     straightTo();
+    steps();
+    stepAfterStep();
+    stepAndChange();
+    noSteps();
+    riderSteps();
     riderFrames();
     reported();
     disabled();

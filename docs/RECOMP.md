@@ -156,8 +156,9 @@ Clicks and targeting use the game's positions.
 `Glide` also times each change of character frame over the same 0.22 s: the frame before and a
 progress from 0 to 1, passed on in `CharPose` and `Piece`. `SceneDraw` picks picture
 floor(progress × (K + 1)) of the K in-betweens. Whatever snaps, or turns to a mirrored facing,
-shows the new frame at once. A change that arrives early starts from the last game frame. All
-pictures of a change are centred like the new frame.
+shows the new frame at once. A move on foot without a change of frame is timed the same way
+(`step`) and plays the folder AAA-AAA, if there is one. A change that arrives early starts from
+the last game frame. All pictures of a change are centred like the new frame.
 
 **Pacing** (`src/recomp/pacing.h`). With a display that presenting waits for, the frontend is
 called once per refresh (above 240 Hz, every second or later one); otherwise 60 times a

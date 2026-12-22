@@ -5,7 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <string>
-#include <tuple>
+#include <utility>
 
 #include "report.h"
 #include "video.h"
@@ -144,25 +144,31 @@ void SceneDraw::dropHd(size_t from, size_t count) {
     hdFailed_ = false;
 }
 
-// The change of frame a character is in the middle of, if the pack has pictures for it.
-const SceneDraw::Change* SceneDraw::changeOf(const Piece& p) const {
-    if (!pack_ || p.art != Art::Man || p.from < 0 || p.progress >= 1) return nullptr;
-    const auto at = std::lower_bound(changes_.begin(), changes_.end(), p, [](const Change& c, const Piece& piece) {
-        return std::tie(c.from, c.to) < std::tie(piece.from, piece.index);
-    });
-    return at != changes_.end() && at->from == p.from && at->to == p.index ? &*at : nullptr;
+// The step or change of frame a character is in the middle of, if the pack has pictures for it.
+SceneDraw::Playing SceneDraw::playingOf(const Piece& p) const {
+    if (!pack_ || p.art != Art::Man) return {nullptr, 1};
+    auto find = [&](int from, double progress) -> const Change* {
+        if (from < 0 || progress >= 1) return nullptr;
+        const auto at = std::lower_bound(changes_.begin(), changes_.end(), std::pair(from, p.index),
+                                         [](const Change& c, const std::pair<int, int>& wanted) {
+                                             return std::pair(c.from, c.to) < wanted;
+                                         });
+        return at != changes_.end() && at->from == from && at->to == p.index ? &*at : nullptr;
+    };
+    if (const Change* const step = find(p.index, p.step)) return {step, p.step};
+    return {find(p.from, p.progress), p.progress};
 }
 
 SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
     SDL_Texture* const own = hdTexture(hdSlot(p.art, p.index));
-    const Change* const change = changeOf(p);
+    const auto [change, progress] = playingOf(p);
     if (!change) return {own, p.index};
-    const int n = inBetween(p.progress, change->count);
+    const int n = inBetween(progress, change->count);
     if (n >= 1 && n <= change->count)
         if (SDL_Texture* const between = hdTexture(change->slot + size_t(n - 1))) return {between, p.index};
     // One of the two frames: the nearer, unless only the other is painted.
-    SDL_Texture* const before = hdTexture(hdSlot(Art::Man, p.from));
-    if (p.progress < 0.5 ? before || !own : before && !own) return {before, p.from};
+    SDL_Texture* const before = hdTexture(hdSlot(Art::Man, change->from));
+    if (progress < 0.5 ? before || !own : before && !own) return {before, change->from};
     return {own, p.index};
 }
 
@@ -199,7 +205,8 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
                    : p.art == Art::Man ? pack_->man(p.index)
                                        : pack_->icon(p.index);
         });
-        if (changeOf(p)) load(hdSlot(Art::Man, p.from), [&] { return pack_->man(p.from); });
+        if (const Change* const c = playingOf(p).change)
+            load(hdSlot(Art::Man, c->from), [&] { return pack_->man(c->from); });
     }
     while (nextBetween_ < hd_.size()) {
         const size_t slot = nextBetween_;
