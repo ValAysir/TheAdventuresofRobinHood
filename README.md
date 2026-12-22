@@ -71,6 +71,7 @@ included in this repository.
   original hops), and drawing follows the display's refresh rate
 - Optional full-colour art, one PNG per piece, with a template to paint over, and extra
   pictures between the game's animation frames (`docs/ART-PACKS.md`)
+- A pack can also show characters side-on, from behind and from the front when they walk straight
 
 The new drawing is used by the widescreen live view only. A 4:3 window, `--no-widescreen`,
 the title and other pictures, the map and the status screen use the previous drawing, as

@@ -43,6 +43,7 @@ game and start it again.
 | `tiles/summer/`, `tiles/autumn/`, `tiles/winter/` | 160 x 192 | the same blocks in the other seasons |
 | `characters/000.png` .. `479.png` | 80 x 96 | every animation frame of everybody |
 | `characters/AAA-BBB/1.png` .. `12.png` | 80 x 96 | extra pictures between two frames (section 5); not in the template |
+| `characters/side/`, `up/`, `down/` | 80 x 96 | the same two for walking straight (section 5); not in the template |
 | `icons/00.png` .. `99.png` | 80 x 96 | small pictures; used only where the game shows one in the world |
 | `backdrop.png` | 1280 x 1200 | the leafy surround behind the world |
 
@@ -97,6 +98,23 @@ pictures between two frames. For the change from frame 001 to frame 002, make th
 Any change without a folder goes straight to the new frame, as before. So do characters who
 appear or jump to another place, and everyone with `--no-smooth-motion`.
 
+### Walking straight across, up and down
+
+The game's own frames all face a corner of the screen. With the stick or two arrow keys Robin
+also walks straight across, up and down, and you can paint him for that:
+
+* `characters/side` faces **right**; for left the game mirrors it. `characters/up` shows his back,
+  `characters/down` his front. Neither is ever mirrored.
+* Inside, everything is as in `characters`: `side/001.png`, `side/001-002/1.png` and so on.
+* Always use the numbers of the **front** view, for Robin 000 to 029. `up/001.png` is right, not
+  `up/041.png`.
+* Start with frames 000, 001 and 002 and the changes 000-001, 001-002, 002-001, 001-000 and 002-000.
+* A frame you leave out, such as the bow, shows as his ordinary picture. A change shows from these
+  folders only if both its frames are there too.
+* He keeps the picture when he stops, until he turns or walks another way. Sliding along a wall
+  he shows his ordinary one, and so does a rider.
+* Place the feet as in the front standing frame (000) of the template, for all three.
+
 To see which changes the game really makes, let it write a list after a while of playing
 (7200 drawings are about two minutes at 60 a second):
 
@@ -105,8 +123,10 @@ robinhood --script "7200:frames"
 ```
 
 The log (section 8) then has a line for each change, the most frequent first, such as
-`[frames] 001-002 57 Robin`: seen 57 times, and it was Robin. Lines without a name are
-everybody else, in view or not. A line such as `000-000` counts steps without a change of frame.
+`[frames] 001-002 57 Robin`: seen 57 times, and it was Robin. After his name comes `side`, `up` or
+`down` if he was walking straight, or standing after it; the numbers are still the game's own, so
+take 40 from those from behind (`041-042` is `up/001-002`). Lines without a name are everybody
+else, in view or not. A line such as `000-000` counts steps without a change of frame.
 
 A character's frames and in-betweens load when they come near the view, and stay. Each picture
 takes at least 30 KB of memory, so 2,000 of them take at least 61 MB: Windows may keep a second

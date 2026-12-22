@@ -15,13 +15,25 @@ file is optional.
 
 * Taken from the game's own movement in an update: x and y both change, by the same amount.
   `x+ y-` is right, `x- y+` left, `x+ y+` down, `x- y-` up.
+  Checked in the running game, both walk speeds: while the stick or keys ask for a straight way, a free
+  step is always equal on both axes (1 to 3 units, never 0). Two things are not:
+  * **The end of a walk.** Once the stick is let go his steps are no longer split, but the game takes one
+    more, sometimes two, along one axis. These keep the heading. As they look the same as a turn to a
+    diagonal, the snapshot says what the stick asked for at his last step.
+  * **A wall.** One axis is blocked, so he slides. Just before a wall a step of 2 is blocked but the next,
+    of 1, isn't: a single equal step in a slide doesn't bring the heading back, a second one does.
+  An update without a move, or unequal steps the same way on both axes, keep the heading too.
 * It holds while he stands afterwards, so he stops facing the way he walked.
+* A rider is carried, not walking, so it has no heading.
 * It ends when he moves any other way (along one axis, as when sliding along a wall), when the game
   changes his facing while he isn't walking straight, on a snap, when the view returns, and when he gets on or
   off a mount.
 * The rule is general, but only a character whose pack has such pictures is affected.
 
 ## Fallback
+
+"There" means that the pack has the file, loaded or not. While it loads, the nearest frame from the
+heading's folder shows, then the ordinary picture. One that can't be used shows the ordinary picture.
 
 A picture is looked up in the heading's folder first. If the current frame has none there, the ordinary picture
 is used, so an action that isn't drawn for that heading (bow, sword) shows in the game's own facing. A

@@ -103,7 +103,8 @@ Speed: by default each axis gets 1/√2 of the step, so walking straight covers 
 as walking along an axis (measured: 26–28 units per 3 s in every direction).
 `--walk-speed screen` gives equal on-screen speed instead. There are only four facing
 animations, so walking straight shows the facing of the held axis; the port keeps the one
-Robin already had, so he doesn't turn. Only Robin is affected: NPCs, scripted walks and the
+Robin already had, so he doesn't turn. An art pack can have pictures for walking straight
+(`docs/ART-PACKS.md`); `Glide` works out the heading. Only Robin is affected: NPCs, scripted walks and the
 original A/S/Z/X keys are unchanged.
 
 ### Turning quickly
@@ -165,7 +166,8 @@ the scene canvas (widescreen live view only), `devicereset` acts as if the graph
 device had lost its textures, and `targetsreset` as if it had lost only the canvas, which
 Direct3D 9 does whenever the window changes size. `frames` lists every change from one
 character frame to another so far, as `AAA-BBB`, how often it happened, and `Robin` if it was
-his: the folders worth painting in-betweens for (`docs/ART-PACKS.md`). `AAA-AAA` is a step on
+his, then `side`, `up` or `down` if he walked straight: the folders worth painting in-betweens
+for (`docs/ART-PACKS.md`). `AAA-AAA` is a step on
 foot without a change of frame. It counts everybody on the map, most frequent first, on the
 widescreen live view only and not with `--no-smooth-motion`; the lines go to `robinhood.log`
 too.
