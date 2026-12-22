@@ -1,6 +1,6 @@
 # Smooth movement and HD art support: design
 
-Status: awaiting approval. Nothing here is built yet.
+Status: approved 2026-12-22.
 
 ## Intent
 
