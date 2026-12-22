@@ -30,6 +30,11 @@ struct SceneView {
     bool centreSprites;
 };
 
+// Where a character's 16x16 sprite goes: its top-left in original pixels from
+// the game's view-buffer origin (0080:5A17), before any centring.
+struct SpritePos { double x, y; };
+SpritePos spritePos(const recomp::ViewSnapshot& s, const CharPose& pose);
+
 // Every character where the snapshot has it, one pose per character.
 std::vector<CharPose> restPoses(const recomp::ViewSnapshot& s);
 

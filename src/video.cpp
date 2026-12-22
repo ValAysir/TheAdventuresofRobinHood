@@ -4,17 +4,36 @@
 
 namespace rh {
 
-bool Video::init(const std::string& title, int scale, bool fullscreen) {
+std::array<uint32_t, 256> argbColours(const Palette& pal) {
+    std::array<uint32_t, 256> argb;
+    for (size_t i = 0; i < 256; ++i)
+        argb[i] = 0xFF000000u | (uint32_t(pal.rgb[i * 3]) << 16) | (uint32_t(pal.rgb[i * 3 + 1]) << 8) |
+                  pal.rgb[i * 3 + 2];
+    return argb;
+}
+
+bool Video::init(const std::string& title, int scale, bool fullscreen, bool headless) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (headless) flags |= SDL_WINDOW_HIDDEN;
     window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                W * scale, 240 * scale, flags);
     if (!window_) return false;
-    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!headless) {
+        // Render targets are for the scene canvas; the classic picture does without.
+        const Uint32 wanted = SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC;
+        renderer_ = SDL_CreateRenderer(window_, -1, wanted | SDL_RENDERER_TARGETTEXTURE);
+        if (!renderer_) renderer_ = SDL_CreateRenderer(window_, -1, wanted);
+    }
     if (!renderer_) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer_) return false;
     return renderer_ != nullptr;
+}
+
+bool Video::softwareRendering() const {
+    SDL_RendererInfo info;
+    return SDL_GetRendererInfo(renderer_, &info) == 0 && (info.flags & SDL_RENDERER_SOFTWARE) != 0;
 }
 
 void Video::shutdown() {
@@ -63,23 +82,34 @@ void Video::present() {
     if (texWidth_ != width_) {
         if (texture_) SDL_DestroyTexture(texture_);
         texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width_, H);
-        texWidth_ = width_;
+        texWidth_ = texture_ ? width_ : 0;  // no texture: try again next frame
     }
-    std::array<uint32_t, 256> lut;
-    for (int i = 0; i < 256; ++i)
-        lut[i] = 0xFF000000u | (uint32_t(pal_.rgb[i * 3]) << 16) | (uint32_t(pal_.rgb[i * 3 + 1]) << 8) |
-                 pal_.rgb[i * 3 + 2];
+    const std::array<uint32_t, 256> lut = argbColours(pal_);
     const int n = width_ * H;
     for (int i = 0; i < n; ++i) rgba_[i] = lut[fb_[i]];
     SDL_UpdateTexture(texture_, nullptr, rgba_.data(), width_ * 4);
+    show(texture_);
+}
 
+void Video::presentCanvas(SDL_Texture* canvas) {
+    SDL_SetTextureScaleMode(canvas, SDL_ScaleModeLinear);
+    show(canvas);
+}
+
+void Video::devicesReset() {
+    if (texture_) SDL_DestroyTexture(texture_);
+    texture_ = nullptr;
+    texWidth_ = 0;
+}
+
+void Video::show(SDL_Texture* frame) {
     int ow, oh;
     SDL_GetRendererOutputSize(renderer_, &ow, &oh);
     SDL_Rect dst;
     displayRect(ow, oh, dst);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
-    SDL_RenderCopy(renderer_, texture_, nullptr, &dst);
+    SDL_RenderCopy(renderer_, frame, nullptr, &dst);
     SDL_RenderPresent(renderer_);
 }
 
@@ -92,6 +122,20 @@ bool Video::saveBMP(const std::string& path) const {
     for (int y = 0; y < H; ++y)
         std::copy_n(fb_.data() + y * width_, width_, static_cast<uint8_t*>(s->pixels) + y * s->pitch);
     const bool ok = SDL_SaveBMP(s, path.c_str()) == 0;
+    SDL_FreeSurface(s);
+    return ok;
+}
+
+bool Video::saveCanvasBMP(SDL_Texture* canvas, const std::string& path) {
+    int w = 0, h = 0;
+    if (SDL_QueryTexture(canvas, nullptr, nullptr, &w, &h) != 0) return false;
+    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGB888);
+    if (!s) return false;
+    SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
+    const bool ok = SDL_SetRenderTarget(renderer_, canvas) == 0 &&
+                    SDL_RenderReadPixels(renderer_, nullptr, s->format->format, s->pixels, s->pitch) == 0 &&
+                    SDL_SaveBMP(s, path.c_str()) == 0;
+    SDL_SetRenderTarget(renderer_, before);
     SDL_FreeSurface(s);
     return ok;
 }

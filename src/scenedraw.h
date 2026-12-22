@@ -1,0 +1,63 @@
+// Paints the live view with SDL: the ordered list of pieces (src/scene.h) and
+// the UI over it, on one off-screen canvas where an original pixel is exactly
+// 5 x 6 canvas pixels. Video scales the finished canvas to the window.
+#pragma once
+#include <SDL.h>
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "assets.h"
+#include "recomp/machine.h"
+#include "scene.h"
+#include "widescreen.h"
+
+namespace rh {
+
+class SceneDraw {
+public:
+    explicit SceneDraw(SDL_Renderer* renderer);
+
+    // The canvas can be used. Turns false, with one line in the log, when the
+    // graphics driver refuses something; devicesReset() gives it another try.
+    bool ok() const { return ok_; }
+    // Drop all textures (the graphics device lost them, or the game was
+    // restarted); the next draw builds them again.
+    void devicesReset();
+
+    // Draw one frame. extras is Widescreen::viewExtras(). ui and uiMask are
+    // layout.width x 200: palette colours, and non-zero where the UI covers the
+    // world. Returns the canvas (layout.width * 5 x 1200), or nullptr if the
+    // driver failed.
+    SDL_Texture* draw(const recomp::Machine& m, const std::vector<Piece>& pieces, const Widescreen::Layout& layout,
+                      const std::vector<int16_t>& extras, const Picture& frameArt, const Palette& pal,
+                      const uint8_t* ui, const uint8_t* uiMask);
+
+    // Where the game's view-buffer origin lands on the canvas, scrolling included.
+    static SDL_Point viewOrigin(const Widescreen::Layout& layout);
+
+private:
+    struct Destroy { void operator()(SDL_Texture* t) const { SDL_DestroyTexture(t); } };
+    using Texture = std::unique_ptr<SDL_Texture, Destroy>;
+
+    bool makeTexture(Texture& t, SDL_TextureAccess access, int w, int h, SDL_BlendMode blend);
+    bool upload(Texture& t, int w, int h, SDL_BlendMode blend, const std::vector<uint32_t>& pixels);
+    bool resize(int width);
+    bool updateArt(const recomp::Machine& m, const std::vector<int16_t>& extras, const Picture& frameArt,
+                   const Palette& pal);
+    bool updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* uiMask);
+    void fail();
+
+    SDL_Renderer* renderer_;
+    bool supported_ = false, ok_ = false;
+    Texture canvas_, ui_;
+    int width_ = 0;                      // of both, original pixels
+    Texture atlas_, backdrop_, extras_;  // made from the game's art with artPal_
+    std::vector<uint8_t> art_;           // the game's bytes in atlas_
+    Palette artPal_;
+    uint32_t artSerial_ = 0;             // the snapshot they were taken for
+    bool anyExtras_ = false;
+};
+
+}  // namespace rh

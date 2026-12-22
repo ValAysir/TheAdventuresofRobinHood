@@ -10,9 +10,10 @@ endif()
 option(RH_FETCH_SDL2 "Download and build SDL2 if it is not installed" ON)
 
 # Prefer an installed SDL2 (vcpkg, distro package, SDL2_DIR), else fetch it.
-find_package(SDL2 CONFIG QUIET)
+# 2.0.12 is the first with SDL_SetTextureScaleMode.
+find_package(SDL2 2.0.12 CONFIG QUIET)
 if(NOT SDL2_FOUND AND RH_FETCH_SDL2)
-  message(STATUS "SDL2 not found - fetching release-2.30.10 from GitHub")
+  message(STATUS "SDL2 2.0.12 or newer not found - fetching release-2.30.10 from GitHub")
   include(FetchContent)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
   set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -23,7 +24,7 @@ if(NOT SDL2_FOUND AND RH_FETCH_SDL2)
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(SDL2)
 elseif(NOT SDL2_FOUND)
-  message(FATAL_ERROR "SDL2 not found. Install SDL2 or enable RH_FETCH_SDL2.")
+  message(FATAL_ERROR "SDL2 2.0.12 or newer not found. Install it or enable RH_FETCH_SDL2.")
 endif()
 
 # Recompiled original game logic. Generated from your ISOVGA.EXE by
@@ -93,6 +94,7 @@ add_executable(robinhood
   src/widescreen.cpp
   src/scene.cpp
   src/glide.cpp
+  src/scenedraw.cpp
   src/report.cpp
   src/recomp/cpu.cpp
   src/recomp/machine.cpp

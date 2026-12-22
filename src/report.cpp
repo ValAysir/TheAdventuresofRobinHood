@@ -7,8 +7,8 @@
 
 namespace rh {
 
-void reportError(const char* message, SDL_Window* parent) {
-    std::fprintf(stderr, "Error: %s\n", message);
+namespace {
+void appendToLog(const char* message) {
     std::string path;
     if (char* base = SDL_GetBasePath()) {
         path = std::string(base) + "robinhood.log";
@@ -29,6 +29,17 @@ void reportError(const char* message, SDL_Window* parent) {
         std::fprintf(f, "[%s] %s\n", when, message);
         std::fclose(f);
     }
+}
+}  // namespace
+
+void logLine(const char* message) {
+    std::fprintf(stderr, "%s\n", message);
+    appendToLog(message);
+}
+
+void reportError(const char* message, SDL_Window* parent) {
+    std::fprintf(stderr, "Error: %s\n", message);
+    appendToLog(message);
     if (!std::getenv("SDL_VIDEODRIVER") || std::string(std::getenv("SDL_VIDEODRIVER")) != "dummy")
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The Adventures of Robin Hood", message, parent);
 }

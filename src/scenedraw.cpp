@@ -1,0 +1,203 @@
+#include "scenedraw.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+
+#include "report.h"
+#include "video.h"
+
+namespace rh {
+
+using recomp::ViewSnapshot;
+
+namespace {
+constexpr int SX = 5, SY = 6;  // canvas pixels per original pixel
+constexpr int H = 200;
+constexpr int VW = ViewSnapshot::VW, VH = ViewSnapshot::VH;
+constexpr int VIEW_X = 64, VIEW_Y = 16;  // of the view on the original screen
+
+// All sprites share one texture, so SDL can draw the whole scene in one go:
+// two rows of cubes, then every 16x16 frame beside its mirror image. (Mirrored
+// copies rather than SDL's flip: that isn't pixel-exact in the software renderer.)
+constexpr int CUBES = 60, MEN = 480, ICONS = 100;
+constexpr int ATLAS_W = 1024, CUBE_ROW = ATLAS_W / 32, FRAME_ROW = ATLAS_W / 16;
+constexpr int FRAMES_Y = (CUBES + CUBE_ROW - 1) / CUBE_ROW * 32;
+constexpr int ATLAS_H = FRAMES_Y + ((MEN + ICONS) * 2 + FRAME_ROW - 1) / FRAME_ROW * 16;
+
+SDL_Rect atlasRect(Art art, int index, bool mirrored) {
+    if (art == Art::Cube) return {index % CUBE_ROW * 32, index / CUBE_ROW * 32, 32, 32};
+    const int cell = ((art == Art::Icon ? MEN : 0) + index) * 2 + (mirrored ? 1 : 0);
+    return {cell % FRAME_ROW * 16, FRAMES_Y + cell / FRAME_ROW * 16, 16, 16};
+}
+
+// The game's sheets one after another: cubes, MEN, MEN2, icons.
+std::vector<uint8_t> gatherArt(const uint8_t* mem, const ViewSnapshot& s) {
+    std::vector<uint8_t> art;
+    art.reserve(CUBES * 1024 + (MEN + ICONS) * 256);
+    auto add = [&](uint32_t at, int size) { art.insert(art.end(), mem + at, mem + at + size); };
+    add(s.cubes, CUBES * 1024);
+    add(s.men, MEN / 2 * 256);
+    add(s.men2, MEN / 2 * 256);
+    add(s.ideo, ICONS * 256);
+    return art;
+}
+
+std::vector<uint32_t> paintAtlas(const std::vector<uint8_t>& art, const std::array<uint32_t, 256>& argb) {
+    std::vector<uint32_t> px(size_t(ATLAS_W) * ATLAS_H, 0);
+    const uint8_t* src = art.data();
+    auto add = [&](Art kind, int index, bool mirrored) {
+        const SDL_Rect r = atlasRect(kind, index, mirrored);
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x)
+                if (const uint8_t c = src[y * r.w + (mirrored ? r.w - 1 - x : x)])
+                    px[size_t((r.y + y) * ATLAS_W + r.x + x)] = argb[c];
+    };
+    for (int i = 0; i < CUBES; ++i, src += 1024) add(Art::Cube, i, false);
+    for (int i = 0; i < MEN + ICONS; ++i, src += 256)
+        for (const bool mirrored : {false, true}) add(i < MEN ? Art::Man : Art::Icon, i < MEN ? i : i - MEN, mirrored);
+    return px;
+}
+}  // namespace
+
+SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer) {
+    ok_ = supported_ = renderer_ && SDL_RenderTargetSupported(renderer_);
+    if (!ok_) logLine("Graphics: the driver has no render targets, using the classic renderer");
+}
+
+void SceneDraw::devicesReset() {
+    canvas_.reset();
+    ui_.reset();
+    atlas_.reset();
+    backdrop_.reset();
+    extras_.reset();
+    ok_ = supported_;
+}
+
+void SceneDraw::fail() {
+    logLine((std::string("Graphics: ") + SDL_GetError() + ", using the classic renderer").c_str());
+    devicesReset();
+    ok_ = false;
+}
+
+SDL_Point SceneDraw::viewOrigin(const Widescreen::Layout& layout) {
+    return {layout.viewX * SX + int(std::lround(SX * layout.scrollFx)),
+            VIEW_Y * SY + int(std::lround(SY * layout.scrollFy))};
+}
+
+bool SceneDraw::makeTexture(Texture& t, SDL_TextureAccess access, int w, int h, SDL_BlendMode blend) {
+    t.reset();  // before making the new one: a canvas is 9 MB
+    SDL_RendererInfo info;
+    if (SDL_GetRendererInfo(renderer_, &info) != 0) return false;
+    // 0 = no limit given
+    if ((info.max_texture_width > 0 && w > info.max_texture_width) ||
+        (info.max_texture_height > 0 && h > info.max_texture_height)) {
+        SDL_SetError("a %dx%d canvas is too large for the driver", w, h);
+        return false;
+    }
+    t.reset(SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, access, w, h));
+    return t && SDL_SetTextureBlendMode(t.get(), blend) == 0 &&
+           SDL_SetTextureScaleMode(t.get(), SDL_ScaleModeNearest) == 0;
+}
+
+bool SceneDraw::upload(Texture& t, int w, int h, SDL_BlendMode blend, const std::vector<uint32_t>& pixels) {
+    if (!t && !makeTexture(t, SDL_TEXTUREACCESS_STATIC, w, h, blend)) return false;
+    return SDL_UpdateTexture(t.get(), nullptr, pixels.data(), w * 4) == 0;
+}
+
+bool SceneDraw::resize(int width) {
+    if (canvas_ && ui_ && width == width_) return true;
+    width_ = width;
+    return makeTexture(canvas_, SDL_TEXTUREACCESS_TARGET, width * SX, H * SY, SDL_BLENDMODE_NONE) &&
+           makeTexture(ui_, SDL_TEXTUREACCESS_STREAMING, width, H, SDL_BLENDMODE_BLEND);
+}
+
+bool SceneDraw::updateArt(const recomp::Machine& m, const std::vector<int16_t>& extras, const Picture& frameArt,
+                          const Palette& pal) {
+    const ViewSnapshot& s = m.viewSnapshot();
+    const bool newPalette = pal.rgb != artPal_.rgb;
+    // The game loads a season's cubes over the old ones: look at its art only
+    // along with the view it was drawn for, never half way through a load.
+    const bool newView = !atlas_ || s.serial != artSerial_;
+    bool newArt = false;
+    if (newView) {
+        std::vector<uint8_t> art = gatherArt(const_cast<recomp::Machine&>(m).memory(), s);
+        newArt = art != art_;
+        if (newArt) art_ = std::move(art);
+    }
+    const std::array<uint32_t, 256> argb = argbColours(pal);
+    if ((!atlas_ || newArt || newPalette) &&
+        !upload(atlas_, ATLAS_W, ATLAS_H, SDL_BLENDMODE_BLEND, paintAtlas(art_, argb)))
+        return false;
+    if (!backdrop_ || newPalette) {  // the frame art's view column and its mirror image
+        std::vector<uint32_t> px(size_t(VW) * 2 * H);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < VW; ++x)
+                px[size_t(y * VW * 2 + x)] = px[size_t(y * VW * 2 + VW * 2 - 1 - x)] =
+                    argb[frameArt.pixels[size_t(y * 320 + VIEW_X + x)]];
+        if (!upload(backdrop_, VW * 2, H, SDL_BLENDMODE_NONE, px)) return false;
+    }
+    if (!extras_ || newView || newPalette) {
+        std::vector<uint32_t> px(extras.size(), 0);
+        for (size_t k = 0; k < extras.size(); ++k)
+            if (extras[k] >= 0) px[k] = argb[size_t(extras[k])];
+        anyExtras_ = std::any_of(extras.begin(), extras.end(), [](int16_t c) { return c >= 0; });
+        if (!upload(extras_, VW, VH, SDL_BLENDMODE_BLEND, px)) return false;
+    }
+    artPal_ = pal;
+    artSerial_ = s.serial;
+    return true;
+}
+
+bool SceneDraw::updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* uiMask) {
+    const std::array<uint32_t, 256> argb = argbColours(pal);
+    std::vector<uint32_t> px(size_t(width_) * H, 0);
+    for (size_t k = 0; k < px.size(); ++k)
+        if (uiMask[k]) px[k] = argb[ui[k]];
+    return SDL_UpdateTexture(ui_.get(), nullptr, px.data(), width_ * 4) == 0;
+}
+
+SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>& pieces,
+                             const Widescreen::Layout& layout, const std::vector<int16_t>& extras,
+                             const Picture& frameArt, const Palette& pal, const uint8_t* ui, const uint8_t* uiMask) {
+    if (!ok_) return nullptr;
+    SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
+    if (!resize(layout.width) || !updateArt(m, extras, frameArt, pal) || !updateUi(pal, ui, uiMask) ||
+        SDL_SetRenderTarget(renderer_, canvas_.get()) != 0) {
+        fail();
+        return nullptr;
+    }
+
+    // Backdrop: the original view column at its place, mirrored tile by tile
+    // to both sides. It covers the whole canvas, so there's nothing to clear.
+    for (int tile = -((layout.viewX + VW - 1) / VW); layout.viewX + tile * VW < layout.width; ++tile) {
+        const SDL_Rect src{tile & 1 ? VW : 0, 0, VW, H};
+        const SDL_Rect dst{(layout.viewX + tile * VW) * SX, 0, VW * SX, H * SY};
+        SDL_RenderCopy(renderer_, backdrop_.get(), &src, &dst);
+    }
+
+    const SDL_Color beam{pal.rgb[0x11 * 3], pal.rgb[0x11 * 3 + 1], pal.rgb[0x11 * 3 + 2], 255};
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(renderer_, beam.r, beam.g, beam.b, beam.a);
+    for (const Piece& p : pieces) {
+        const SDL_Rect dst{p.x, p.y, p.w, p.h};
+        if (p.kind == Piece::Beam) {
+            SDL_RenderFillRect(renderer_, &dst);
+            continue;
+        }
+        const SDL_Rect src = atlasRect(p.art, p.index, p.mirrored);
+        SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst);
+    }
+
+    if (anyExtras_) {
+        const SDL_Point at = viewOrigin(layout);
+        const SDL_Rect dst{at.x, at.y, VW * SX, VH * SY};
+        SDL_RenderCopy(renderer_, extras_.get(), nullptr, &dst);
+    }
+    SDL_RenderCopy(renderer_, ui_.get(), nullptr, nullptr);
+    SDL_SetRenderTarget(renderer_, before);
+    return canvas_.get();
+}
+
+}  // namespace rh

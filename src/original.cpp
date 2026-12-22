@@ -15,7 +15,10 @@
 #include <vector>
 
 #include "controller.h"
+#include "glide.h"
 #include "hud.h"
+#include "scene.h"
+#include "scenedraw.h"
 #include "widescreen.h"
 #include "recomp/machine.h"
 #include "report.h"
@@ -128,14 +131,14 @@ void drawLoading(Video& video, const Palette& pal) {
 
 // A short note in the top-right corner of the frame.
 // Returns the box drawn (x, y, w, h).
-std::array<int, 4> drawToast(Video& video, const Palette& pal, const char* text, int y0 = 6) {
+std::array<int, 4> drawToast(uint8_t* frame, int width, const Palette& pal, const char* text, int y0 = 6) {
     const uint8_t bg = nearestColour(pal, 40, 26, 14), edge = nearestColour(pal, 210, 170, 70);
     const uint8_t ink = nearestColour(pal, 245, 230, 190);
-    const int w = textWidth(text) + 12, h = 14, x0 = video.width() - w - 6;
+    const int w = textWidth(text) + 12, h = 14, x0 = width - w - 6;
     for (int y = y0; y < y0 + h; ++y)
         for (int x = x0; x < x0 + w; ++x)
-            video.pixels()[y * video.width() + x] = (y == y0 || y == y0 + h - 1 || x == x0 || x == x0 + w - 1) ? edge : bg;
-    drawText(video.pixels(), video.width(), x0 + 6, y0 + 3, text, ink);
+            frame[y * width + x] = (y == y0 || y == y0 + h - 1 || x == x0 || x == x0 + w - 1) ? edge : bg;
+    drawText(frame, width, x0 + 6, y0 + 3, text, ink);
     return {x0, y0, w, h};
 }
 
@@ -183,37 +186,60 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     wide.setCentreSprites(opt.centreSprites);
     wide.setSmoothScroll(opt.smoothScroll);
     Widescreen::Layout layout;
+    // The layered renderer for the live view; without it, or whenever it can't
+    // draw, everything goes through the classic frame in video.pixels().
+    std::unique_ptr<SceneDraw> stage;
+    if (opt.widescreen && !opt.classicGraphics) {
+        if (opt.headless || !video.softwareRendering()) stage = std::make_unique<SceneDraw>(video.renderer());
+        else logLine("Graphics: no graphics acceleration, using the classic renderer");  // the canvas takes ~70 ms
+    }
+    Glide glide;
+    glide.setEnabled(opt.smoothMotion);
+    std::vector<uint8_t> uiOnBlack, uiOnWhite;  // the UI layer, see drawStage
     bool statusUp = false;  // the status screen (Robin's portrait) is showing
     std::vector<uint8_t> screen320(Video::W * Video::H);
-    // Compose the presented frame: the game's screen + port overlays, widened.
+    // With the pad in use, the button HUD replaces the icon panel.
+    auto hudShown = [&](const recomp::Machine& m) { return scheme.active() && !ControllerScheme::mapMode(m); };
+    // Work out the next frame: what it shows, its width and scrolling. With
+    // `still` no time passes (a second look at the same moment). Returns the
+    // seconds since the last one.
     Uint64 lastCompose = SDL_GetPerformanceCounter();
-    auto composeFrame = [&](recomp::Machine& m) {
+    auto prepareFrame = [&](recomp::Machine& m, bool still = false) {
         const Uint64 nowC = SDL_GetPerformanceCounter();
         float cdt = float(nowC - lastCompose) / float(SDL_GetPerformanceFrequency());
         if (opt.headless) cdt = 1.0f / 60.0f;  // deterministic in tests
-        lastCompose = nowC;
+        if (still) cdt = 0;
+        else lastCompose = nowC;
         std::copy_n(m.vram(), screen320.size(), screen320.begin());
-        const Palette pal = m.palette();
         int w = Video::W;
         if (opt.widescreen) w = opt.width > 0 ? opt.width : (opt.headless ? 426 : video.widthForWindow());
         video.setWidth(w);
-        // With the pad in use, the button HUD replaces the icon panel.
-        const bool hud = scheme.active() && !ControllerScheme::mapMode(m);
-        wide.setHidePanel(hud);
-        layout = wide.compose(m, screen320.data(), video.width(), video.pixels(), cdt);
+        wide.setHidePanel(hudShown(m));
+        layout = wide.prepare(m, screen320.data(), video.width(), cdt);
+        video.setPalette(m.palette());
+        return cdt;
+    };
+    auto hudInput = [&](const recomp::Machine& m) {
+        HudInput in = hudInputFrom(m, screen320.data(), screenArt.pixels.data());
+        in.layer = scheme.layer();
+        return in;
+    };
+    // Paint the prepared frame the classic way, into video.pixels(): the
+    // game's screen, widened, + HUD and target bracket.
+    auto paintFrame = [&](recomp::Machine& m) {
+        const Palette pal = m.palette();
+        wide.paint(m, screen320.data(), video.pixels());
         // Port overlays go on the composed frame: panel items at their place,
         // view items following the (possibly scrolling) world.
-        if (hud && wide.liveView()) {
-            HudInput in = hudInputFrom(m, screen320.data(), screenArt.pixels.data());
-            in.layer = scheme.layer();
+        if (hudShown(m) && wide.liveView()) {
             if (layout.world) {
-                drawHud(video.pixels(), video.width(), pal, in);
+                drawHud(video.pixels(), video.width(), pal, hudInput(m));
             } else {  // 4:3: repaint the panel strip with plain foliage from the art
                 for (int y = 0; y < Video::H; ++y)
                     for (int x = 0; x < 64; ++x)
                         video.pixels()[y * video.width() + layout.pictureX + x] =
                             screenArt.pixels[size_t(y * 320 + 38 + x % 20)];
-                drawHud(video.pixels(), video.width(), pal, in, layout.pictureX, true);
+                drawHud(video.pixels(), video.width(), pal, hudInput(m), layout.pictureX, true);
             }
         }
         if (ControllerScheme::mapMode(m) || statusUp) {
@@ -223,7 +249,6 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                                16 + layout.scrollY);
         else
             scheme.drawOverlay(m, video.pixels(), video.width(), pal, layout.pictureX, layout.pictureX + 64, 16);
-        video.setPalette(pal);
     };
     PadState scripted;      // test script input, merged with the real pad
     bool scriptedPad = false;
@@ -266,7 +291,6 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     // Calendar (src/calendar.h): the game keeps season and day; the port counts years.
     int year = 1;
     int lastSeasonByte = -1;
-    bool calendarShown = false;  // the panel is on screen this frame
     auto statusScreenShown = [&](const uint8_t* screen) {
         if (pauseArt.pixels.size() != 64000) return false;
         const Box& b = kStatusBox[0];
@@ -314,34 +338,99 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
 
     // Yellow box over the status screen icon the pad would use.
-    auto drawStatusHighlight = [&](recomp::Machine& m) {
+    auto drawStatusHighlight = [&](recomp::Machine& m, uint8_t* px) {
         const Box& b = kStatusBox[statusSel];
         const uint8_t yellow = nearestColour(m.palette(), 255, 230, 40);
         const int ox = layout.world ? 0 : layout.pictureX, W = video.width();
-        uint8_t* px = video.pixels();
         const int x0 = ox + b.x0 - 2, x1 = ox + b.x1 + 1, y0 = std::max(0, b.y0 - 2), y1 = b.y1 + 1;
         for (int x = x0; x <= x1; ++x) { px[y0 * W + x] = yellow; px[y1 * W + x] = yellow; }
         for (int y = y0; y <= y1; ++y) { px[y * W + x0] = yellow; px[y * W + x1] = yellow; }
     };
-    // Port UI over the composed frame: status highlight, save window, prompt, note.
-    auto drawUi = [&](recomp::Machine& m) {
-        if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m);
-        if (menu.isOpen()) menu.draw(video.pixels(), video.width(), m.palette(), slots);
-        if (newGamePrompt) drawPrompt(video.pixels(), video.width(), m.palette(), "Start a new game?", "A Yes   B No");
-        calendarShown = false;
+    // Port UI over the frame `out`: status highlight, save window, prompt, note.
+    // Only writes to `out`, and changes nothing else: drawStage runs it twice.
+    auto drawUi = [&](recomp::Machine& m, uint8_t* out) {
+        if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m, out);
+        if (menu.isOpen()) menu.draw(out, video.width(), m.palette(), slots);
+        if (newGamePrompt) drawPrompt(out, video.width(), m.palette(), "Start a new game?", "A Yes   B No");
+        bool calendarShown = false;
         if (opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
             !ControllerScheme::mapMode(m)) {
             const GameDate date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
             if (date.valid()) {
-                const auto r = drawToast(video, m.palette(), formatDate(date).c_str());
-                wide.restoreOverlays(video.pixels(), r[0], r[1], r[2], r[3]);  // speech bubbles on top
+                const auto r = drawToast(out, video.width(), m.palette(), formatDate(date).c_str());
+                wide.restoreOverlays(out, r[0], r[1], r[2], r[3]);  // speech bubbles on top
                 calendarShown = true;
             }
         }
         if (toastLeft > 0) {
-            const auto r = drawToast(video, m.palette(), "Saved", calendarShown ? 24 : 6);
-            wide.restoreOverlays(video.pixels(), r[0], r[1], r[2], r[3]);
+            const auto r = drawToast(out, video.width(), m.palette(), "Saved", calendarShown ? 24 : 6);
+            wide.restoreOverlays(out, r[0], r[1], r[2], r[3]);
         }
+    };
+    // The layered renderer shows the prepared frame.
+    auto onStage = [&](bool statusShown) { return stage && stage->ok() && layout.world && !statusShown; };
+    // Paint the prepared frame on the scene canvas, characters at `poses`.
+    // nullptr if the driver can't.
+    auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses) {
+        const recomp::ViewSnapshot& s = m.viewSnapshot();
+        const Palette pal = m.palette();
+        const int w = video.width(), target = scheme.target();
+        // The UI routines only write pixels, so what they cover is what comes
+        // out the same on two different backgrounds.
+        auto paintUi = [&](std::vector<uint8_t>& out, uint8_t background) {
+            out.assign(size_t(w) * Video::H, background);
+            wide.paintOverlays(out.data(), screen320.data());
+            if (hudShown(m)) drawHud(out.data(), w, pal, hudInput(m));
+            if (target >= 0 && target < int(poses.size()) && !ControllerScheme::mapMode(m)) {
+                // On this layer it moves in whole original pixels.
+                const SpritePos at = spritePos(s, poses[size_t(target)]);
+                scheme.drawBracket(m, out.data(), w, pal, layout.viewX + int(std::lround(layout.scrollFx + at.x)),
+                                   16 + int(std::lround(layout.scrollFy + at.y)));
+            }
+            drawUi(m, out.data());
+        };
+        paintUi(uiOnBlack, 0);
+        paintUi(uiOnWhite, 255);
+        std::vector<uint8_t> mask(uiOnBlack.size());
+        for (size_t k = 0; k < mask.size(); ++k) mask[k] = uiOnBlack[k] == uiOnWhite[k];
+        const SDL_Point origin = SceneDraw::viewOrigin(layout);
+        const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), {w, origin.x, origin.y, opt.centreSprites});
+        return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, uiOnBlack.data(), mask.data());
+    };
+    auto takeThumb = [&](recomp::Machine& m) {
+        const int fw = video.width(), x0 = std::max(0, (fw - 320) / 2);
+        liveThumb.resize(80 * 50);
+        for (int y = 0; y < 50; ++y)
+            for (int x = 0; x < 80; ++x) liveThumb[size_t(y * 80 + x)] = video.pixels()[(y * 4 + 2) * fw + x0 + x * 4 + 2];
+        liveThumbPal = m.palette().rgb;
+    };
+    // Draw and present one frame. The classic frame is also painted when a
+    // save thumbnail (from play only) or the final --shot is made from it.
+    auto showFrame = [&](recomp::Machine& m, bool inPlay) {
+        const float cdt = prepareFrame(m);
+        const bool statusShown = statusScreenShown(screen320.data());
+        const bool staged = onStage(statusShown);
+        const bool thumbDue = inPlay && wide.liveView() && !statusShown && (liveThumb.empty() || frameNo % 30 == 0);
+        bool classic = !staged || thumbDue || !opt.shot.empty();
+        if (classic) paintFrame(m);
+        statusUp = statusShown;
+        if (thumbDue) takeThumb(m);
+        SDL_Texture* canvas = nullptr;
+        if (staged) {
+            const std::vector<CharPose>& poses = glide.update(m.viewSnapshot(), cdt);
+            if (!opt.headless) {
+                canvas = drawStage(m, poses);
+                if (!canvas && !classic) {
+                    classic = true;
+                    paintFrame(m);
+                }
+            }
+        } else {
+            glide.reset();  // nobody glides in from before a picture, the map or a menu
+        }
+        if (classic) drawUi(m, video.pixels());
+        if (canvas) video.presentCanvas(canvas);
+        else if (!opt.headless) video.present();
     };
     auto handleMenu = [&](const MenuResult& r) {
         if (r.kind == MenuResult::Save) {
@@ -415,6 +504,11 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         return false;
     };
 
+    auto texturesLost = [&]() {
+        video.devicesReset();
+        if (stage) stage->devicesReset();
+    };
+
     recomp::Machine* mp = nullptr;
     auto frontend = [&](recomp::Machine& m) {
         auto& mouse = m.mouse();
@@ -423,6 +517,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
                 case SDL_QUIT: m.requestQuit(); break;
+                case SDL_RENDER_TARGETS_RESET:
+                case SDL_RENDER_DEVICE_RESET: texturesLost(); break;
                 case SDL_KEYDOWN:
                 case SDL_KEYUP: {
                     if (e.type == SDL_KEYDOWN && (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
@@ -572,11 +668,21 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 scripted.ly = float(std::atof(s.b.c_str()));
                 scriptedPad = true;
             } else if (s.cmd == "shot") {
-                composeFrame(m);
-                drawUi(m);
+                prepareFrame(m);
+                paintFrame(m);
+                drawUi(m, video.pixels());
                 video.saveBMP(s.a);
+            } else if (s.cmd == "shotscene") {  // the canvas as last drawn; no time passes
+                prepareFrame(m, true);
+                SDL_Texture* canvas = nullptr;
+                if (onStage(statusScreenShown(screen320.data())))
+                    canvas = drawStage(m, glide.update(m.viewSnapshot(), 0));
+                if (!canvas || !video.saveCanvasBMP(canvas, s.a))
+                    std::fprintf(stderr, "[shotscene f%d] no scene canvas: %s not written\n", frameNo, s.a.c_str());
+            } else if (s.cmd == "devicereset") {
+                texturesLost();
             } else if (s.cmd == "wide") {  // report native-vs-game mismatch
-                composeFrame(m);
+                prepareFrame(m);
                 std::fprintf(stderr, "[wide f%d] world=%d width=%d mismatch=%d scroll=(%d,%d)\n", frameNo,
                              layout.world ? 1 : 0, layout.width, wide.lastMismatch(), layout.scrollX, layout.scrollY);
                 const auto& vs = m.viewSnapshot();
@@ -610,7 +716,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             }
             const int phase = loadingFrames % 30;
             if (loadingFrames % 4 == 0 || phase == 10) {
-                composeFrame(m);
+                prepareFrame(m);
                 if (wide.liveView()) {
                     static const bool watchLoad = std::getenv("RH_WATCH_LOAD") != nullptr;
                     if (watchLoad)
@@ -693,11 +799,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             backPrev = ps.back;
             if (moved || ld || lu || rd || ru) m.mouseChanged(moved, ld, lu, rd, ru);
             if (m.seasonChanges() != seenSeasonChanges) seenSeasonChanges = m.seasonChanges();
-            composeFrame(m);
-            statusUp = statusScreenShown(screen320.data());
-            drawUi(m);
+            showFrame(m, false);
             if (toastLeft > 0) toastLeft -= dt;
-            if (!opt.headless) video.present();
             if (opt.frames > 0 && --framesLeft <= 0) {
                 if (!opt.shot.empty()) video.saveBMP(opt.shot);
                 m.requestQuit();
@@ -778,22 +881,12 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         scheme.update(m, ps, dt);
         if (moved || ld || lu || rd || ru) m.mouseChanged(moved, ld, lu, rd, ru);
 
-        composeFrame(m);
-        statusUp = statusScreenShown(screen320.data());
-        if (wide.liveView() && !statusUp && (liveThumb.empty() || frameNo % 30 == 0)) {
-            const int fw = video.width(), x0 = std::max(0, (fw - 320) / 2);
-            liveThumb.resize(80 * 50);
-            for (int y = 0; y < 50; ++y)
-                for (int x = 0; x < 80; ++x) liveThumb[size_t(y * 80 + x)] = video.pixels()[(y * 4 + 2) * fw + x0 + x * 4 + 2];
-            liveThumbPal = m.palette().rgb;
-        }
-        drawUi(m);
+        showFrame(m, true);
         if (toastLeft > 0) toastLeft -= dt;
         static const bool watchScroll = std::getenv("RH_WATCH_SCROLL") != nullptr;
         if (watchScroll && (layout.scrollX || layout.scrollY))
             std::fprintf(stderr, "[scroll f%d] cam=(%d,%d) offset=(%d,%d)\n", frameNo, m.viewSnapshot().camX,
                          m.viewSnapshot().camY, layout.scrollX, layout.scrollY);
-        if (!opt.headless) video.present();
         if (opt.frames > 0 && --framesLeft <= 0) {
             if (!opt.shot.empty()) video.saveBMP(opt.shot);
             m.requestQuit();
@@ -831,6 +924,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             mp = nullptr;
             machine.reset();
             wide.reset();
+            glide.reset();
+            if (stage) stage->devicesReset();  // its art belongs to the old machine
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;

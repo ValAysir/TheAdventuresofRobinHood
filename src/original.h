@@ -15,7 +15,8 @@ struct OriginalOptions {
     std::string shot;       // BMP written when quitting after `frames`
     // Test script: "frame:cmd args;..." with cmd = click X Y | rclick X Y |
     // move X Y | key SCANCODE(hex) | shot FILE.bmp | pad BUTTON 0|1 |
-    // stick X Y (left stick, -1..1)
+    // stick X Y (left stick, -1..1) | shotscene FILE.bmp (the scene canvas) |
+    // devicereset (as if the graphics device had lost its textures)
     std::string script;
     bool sound = true;
     bool widescreen = true;  // widen the world view to the window's shape
@@ -23,6 +24,8 @@ struct OriginalOptions {
     bool screenSpeed = false; // 8-way walking: equal screen speed instead of ground speed
     bool centreSprites = true; // anchor sprites on their feet (widescreen renderer)
     bool smoothScroll = true;  // glide the camera between the game's positions
+    bool smoothMotion = true;  // glide the characters between the game's positions
+    bool classicGraphics = false;  // the original-resolution renderer in the live view too
     std::string wav;        // capture audio to a WAV file (testing)
 };
 

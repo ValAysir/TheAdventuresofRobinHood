@@ -22,6 +22,11 @@ std::vector<CharPose> restPoses(const ViewSnapshot& s) {
     return poses;
 }
 
+SpritePos spritePos(const ViewSnapshot& s, const CharPose& pose) {
+    const double rx = pose.x - s.camX * 8, ry = pose.y - s.camY * 8;
+    return {(60 + rx - ry) * 2, 20 + rx + ry - pose.height};
+}
+
 std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>& poses, const uint8_t* mem,
                               const SceneView& view) {
     std::vector<Piece> out;
@@ -51,8 +56,8 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
     for (int i = 0; i < n; ++i) {
         const CharPose& p = poses[size_t(i)];
         if (p.cellX < 0 || p.cellY < 0 || p.cellX >= 64 || p.cellY >= 64) continue;
-        const double rx = p.x - s.camX * 8, ry = p.y - s.camY * 8;
-        placed.push_back({i, (60 + rx - ry) * 2, 20 + rx + ry - p.height});
+        const SpritePos at = spritePos(s, p);
+        placed.push_back({i, at.x, at.y});
     }
     std::stable_sort(placed.begin(), placed.end(), [&](const Placed& a, const Placed& b) {
         const CharPose &pa = poses[size_t(a.idx)], &pb = poses[size_t(b.idx)];

@@ -43,6 +43,8 @@ struct Options {
     bool screenSpeed = false;
     bool centreSprites = true;
     bool smoothScroll = true;
+    bool smoothMotion = true;
+    bool classicGraphics = false;
     bool newGame = false;
     bool calendar = true;
     bool solidText = true;
@@ -67,6 +69,8 @@ const char* kUsage =
         "  --walk-speed M    ground (default) or screen: speed of straight up/down/left/right walking\n"
         "  --no-sprite-centring  draw sprites at their original (off-centre) positions\n"
         "  --no-smooth-scroll    let the camera jump as in the original\n"
+        "  --no-smooth-motion    let the characters hop as in the original\n"
+        "  --classic-graphics    draw the game's view at the original resolution\n"
         "  --new-game        start a new game instead of resuming the newest save\n"
         "  --no-calendar     hide the Year / Season / Day panel\n"
         "  --gradient-text   keep the original shaded speech text\n"
@@ -123,6 +127,8 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--walk-speed") o.screenSpeed = std::string(next()) == "screen";
         else if (a == "--no-sprite-centring") o.centreSprites = false;
         else if (a == "--no-smooth-scroll") o.smoothScroll = false;
+        else if (a == "--no-smooth-motion") o.smoothMotion = false;
+        else if (a == "--classic-graphics") o.classicGraphics = true;
         else if (a == "--new-game") o.newGame = true;
         else if (a == "--no-calendar") o.calendar = false;
         else if (a == "--gradient-text") o.solidText = false;
@@ -189,7 +195,7 @@ int main(int argc, char** argv) {
     if (!o.viewer) try {
         auto videoPtr = std::make_unique<Video>();
         Video& video = *videoPtr;
-        if (!video.init("The Adventures of Robin Hood", o.scale, o.fullscreen)) {
+        if (!video.init("The Adventures of Robin Hood", o.scale, o.fullscreen, o.headless)) {
             reportError((std::string("Could not open a window: ") + SDL_GetError()).c_str(), nullptr);
             SDL_Quit();
             return 1;
@@ -210,6 +216,8 @@ int main(int argc, char** argv) {
         oo.screenSpeed = o.screenSpeed;
         oo.centreSprites = o.centreSprites;
         oo.smoothScroll = o.smoothScroll;
+        oo.smoothMotion = o.smoothMotion;
+        oo.classicGraphics = o.classicGraphics;
         oo.newGame = o.newGame;
         oo.calendar = o.calendar;
         oo.solidText = o.solidText;

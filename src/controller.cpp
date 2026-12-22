@@ -308,18 +308,20 @@ void ControllerScheme::update(recomp::Machine& m, const PadState& p, float dt) {
 
 void ControllerScheme::drawOverlay(const recomp::Machine& m, uint8_t* f, int fw, const Palette& pal, int panelX,
                                    int viewX, int viewY) const {
-    if (!active_) return;
     (void)panelX;
+    if (target_ < 0) return;
+    drawBracket(m, f, fw, pal, m.ds8(uint16_t(CHAR_SX + target_)) + viewX, m.ds8(uint16_t(CHAR_SY + target_)) + viewY);
+}
+
+void ControllerScheme::drawBracket(const recomp::Machine& m, uint8_t* f, int fw, const Palette& pal, int x,
+                                   int y) const {
+    if (!active_) return;
     const uint8_t yellow = nearestColour(pal, 255, 230, 40);
     const uint8_t white = nearestColour(pal, 255, 255, 255);
     // Target bracket (blinks while an action waits for a target).
     if (target_ >= 0 && m.ds8(uint16_t(CHAR_VIEWX + target_)) != 0xFF) {
         const bool armed = targeting(m) || pendingIcon_ >= 0;
-        if (!armed || std::fmod(blink_, 0.5f) < 0.3f) {
-            const int x = m.ds8(uint16_t(CHAR_SX + target_)) + viewX;
-            const int y = m.ds8(uint16_t(CHAR_SY + target_)) + viewY;
-            box(f, fw, x - 2, y - 2, 20, 20, armed ? yellow : white, true);
-        }
+        if (!armed || std::fmod(blink_, 0.5f) < 0.3f) box(f, fw, x - 2, y - 2, 20, 20, armed ? yellow : white, true);
     }
 }
 

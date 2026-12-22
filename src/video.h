@@ -13,11 +13,15 @@
 
 namespace rh {
 
+// The palette as opaque SDL_PIXELFORMAT_ARGB8888 values.
+std::array<uint32_t, 256> argbColours(const Palette& pal);
+
 class Video {
 public:
     static constexpr int W = 320, H = 200, MAX_W = 640;
 
-    bool init(const std::string& title, int scale, bool fullscreen);
+    // headless: a hidden window and SDL's software renderer.
+    bool init(const std::string& title, int scale, bool fullscreen, bool headless = false);
     void shutdown();
 
     uint8_t* pixels() { return fb_.data(); }  // stride = width()
@@ -31,12 +35,19 @@ public:
     // Convert window coordinates to framebuffer coordinates.
     void windowToFrame(int wx, int wy, int& fx, int& fy) const;
     void present();
+    // Show a finished canvas in the same place, scaled smoothly.
+    void presentCanvas(SDL_Texture* canvas);
+    // The graphics device lost its textures: make new ones from here on.
+    void devicesReset();
 
     bool saveBMP(const std::string& path) const;  // works without a window
+    bool saveCanvasBMP(SDL_Texture* canvas, const std::string& path);
     void toggleFullscreen();
     void setAspectCorrect(bool on) { aspect_ = on; }
     bool aspectCorrect() const { return aspect_; }
     SDL_Window* window() const { return window_; }
+    SDL_Renderer* renderer() const { return renderer_; }
+    bool softwareRendering() const;  // SDL draws without the graphics chip
 
 private:
     SDL_Window* window_ = nullptr;
@@ -47,6 +58,7 @@ private:
     std::vector<uint32_t> rgba_ = std::vector<uint32_t>(size_t(MAX_W) * H, 0);
     int width_ = W, texWidth_ = 0;
     SDL_Rect lastDst_{0, 0, 1, 1};
+    void show(SDL_Texture* frame);
     void displayRect(int ow, int oh, SDL_Rect& dst) const;
     Palette pal_;
     bool aspect_ = true;  // VGA mode 13h pixels are 5:6 (display 320x240)
