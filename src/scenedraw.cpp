@@ -200,35 +200,42 @@ SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
     const View view = viewOfKey(key);
     const size_t slot = p.art == Art::Man ? slotOf(key) : hdSlot(p.art, p.index);
     SDL_Texture* const own = hdTexture(slot);
-    auto frame = [&](View of, int number, int index) {
-        const size_t at = slotOf(keyId(of, number));
+    auto frame = [&](Heading of, int number, int index) {
+        const size_t at = slotOf(keyId(viewOf(of), number));
         return Shown{hdTexture(at), index, at, of};
     };
+    auto headingOf = [&](View of) { return of == View::Own ? Heading::None : p.heading; };
     const auto [change, progress] = playingOf(p);
     if (change) {
         const int n = inBetween(progress, change->count);
         if (n >= 1 && n <= change->count) {
             const size_t between = change->slot + size_t(n - 1);
-            if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between, change->view};
+            if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between, headingOf(change->view)};
         }
         // One of the two frames: the nearer, unless only the other is painted.
-        const Shown from = frame(change->view, change->from, change->view == View::Own ? change->from : p.index);
+        const Shown from = frame(headingOf(change->view), change->from, change->view == View::Own ? change->from : p.index);
         if (from.hd && (progress < 0.5 || !own)) return from;
     }
     // Not in yet: better the picture before it than the game's art.
-    if (!own && p.art == Art::Man && awaited(key)) {
-        if (view != View::Own && p.frontBefore >= 0)
-            if (const Shown before = frame(view, p.frontBefore, p.before); before.hd) return before;
+    // The same for the ordinary frame in place of a heading's bad one.
+    if (!own && p.art == Art::Man && (awaited(key) || (view != View::Own && awaited(p.index)))) {
+        if (view != View::Own && p.frontBefore >= 0 && awaited(key))
+            if (const Shown before = frame(p.heading, p.frontBefore, p.before); before.hd) return before;
         if (view != View::Own)
-            if (const Shown ordinary = frame(View::Own, p.index, p.index); ordinary.hd) return ordinary;
+            if (const Shown ordinary = frame(Heading::None, p.index, p.index); ordinary.hd) return ordinary;
         if (p.before >= 0)
-            if (const Shown before = frame(View::Own, p.before, p.before); before.hd) return before;
+            if (const Shown before = frame(Heading::None, p.before, p.before); before.hd) return before;
+        // After a turn, what showed the way he went until now.
+        if (p.headingBefore != Heading::None)
+            for (const int number : {p.frontFrom, p.front, p.frontBefore})
+                if (number >= 0)
+                    if (const Shown before = frame(p.headingBefore, number, p.index); before.hd) return before;
     }
     // The game's art has no pictures for headings.
     if (!own && change && change->view == View::Own && progress < 0.5)
         return {nullptr, change->from, hdSlot(Art::Man, change->from)};
-    if (!own && view != View::Own) return frame(View::Own, p.index, p.index);
-    return {own, p.index, slot, view};
+    if (!own && view != View::Own) return frame(Heading::None, p.index, p.index);
+    return {own, p.index, slot, headingOf(view)};
 }
 
 void SceneDraw::markDrawn(const Shown& shown) {
@@ -479,9 +486,9 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
         }
         const Shown shown = pictureOf(p);
         if (shown.hd) {
-            const bool ordinary = shown.view == View::Own;
-            if (!ordinary) dst.x = p.headingX;
-            drawn &= copyHd(shown.hd, {0, 0, p.w, p.h}, dst, ordinary ? p.mirrored : p.heading == Heading::Left);
+            const bool ordinary = shown.heading == Heading::None;
+            if (!ordinary) dst.x = shown.heading == p.heading ? p.headingX : p.beforeX;
+            drawn &= copyHd(shown.hd, {0, 0, p.w, p.h}, dst, ordinary ? p.mirrored : shown.heading == Heading::Left);
             if (p.art == Art::Man) markDrawn(shown);
             continue;
         }

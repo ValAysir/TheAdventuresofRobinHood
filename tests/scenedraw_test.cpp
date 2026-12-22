@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "artpack.h"
+#include "glide.h"
 #include "assets.h"
 #include "png_writer.h"
 #include "recomp/machine.h"
@@ -117,6 +118,7 @@ public:
             artPacks(m);
             inBetweens(m);
             headings(m);
+            asking(m);
             m.requestQuit();
         }
     }
@@ -894,6 +896,43 @@ private:
         is(man(Heading::Left, 2), 22, true, "the next one is good");
         check(bad.problems() == 1, "tried once");
 
+        // A turn between headings, the pack has no ordinary frames: what was shown stays, in its place.
+        for (int k = 0; k < 3; ++k)
+            for (const char* folder : {"side/", "up/"})
+                save(std::string("straight/characters/") + folder + "00" + std::to_string(k) + ".png",
+                     (*folder == 's' ? 20 : 30) + k);
+        save("straight/tiles/spring/05.png", 1);
+        ArtPack turn1((top / "straight").u8string()), turn2((top / "straight").u8string());
+        for (const bool stands : {true, false}) {
+            ArtPack& straight = stands ? turn1 : turn2;
+            stage_->setArtBudget(0);
+            stage_->setArtPack(&straight);
+            is(man(Heading::Left, 1), 21, true, "a frame of side");
+            Piece turn = stands ? man(Heading::Up, 1) : man(Heading::Up, 2, 1, 0.4);
+            turn.headingBefore = Heading::Left;
+            turn.beforeX = X;  // told apart from headingX
+            const Seen got = look({tile, turn});
+            check(got.red == 21 && got.x == X && got.mirrored && stage_->waiting() == 0,
+                  "it stays until the new heading's is in");
+            is(turn, stands ? 31 : 32, true, "then the new one");
+            stage_->setArtPack(nullptr);
+        }
+        // A bad heading file, and the ordinary frame isn't in either: the ordinary one before.
+        save("bad/tiles/spring/05.png", 1);
+        ArtPack again((top / "bad").u8string());
+        {
+            stage_->setArtPack(&again);
+            is(man(Heading::None, 0), 100, false, "an ordinary frame");
+            Piece p = man(Heading::Left, 1);
+            p.before = p.frontBefore = 0;
+            check(look({tile, p}).red == 100, "it stays while the next is looked for");
+            check(look({p}).red == 100 && again.problems() == 2 && stage_->waiting() == 0,
+                  "also once the heading's is known to be bad");
+            is(p, 101, false, "then the ordinary one");
+            stage_->setArtPack(nullptr);
+        }
+        stage_->setArtBudget(1e9);
+
         // They count towards the limit like the others.
         constexpr size_t LIMIT = 4 * 80 * 96 * 4;
         stage_->setArtLimit(LIMIT);
@@ -908,6 +947,50 @@ private:
         stage_->setArtLimit(size_t(256) << 20);
         stage_->setArtPack(nullptr);
         std::filesystem::remove_all(top);
+    }
+
+    // What the stick asks for, as the machine tells it and Glide takes it.
+    void asking(Machine& m) {
+        const int robin = m.ds16(0x0004);
+        auto word = [&](int at, int v) {
+            m.setByte(uint16_t(at), uint8_t(v));
+            m.setByte(uint16_t(at + 1), uint8_t(v >> 8));
+        };
+        Glide g;
+        int x = 200, y = 200, dir = 1;
+        auto update = [&](int dx, int dy, int pose) {
+            if (dx || dy) {
+                // Only told of the step, not moved by it: it isn't the way he faces.
+                m.setByte(uint16_t(0x00D1 + robin), 0xFF);
+                recomp::Cpu c = m.cpu();
+                c.si = uint16_t(robin);
+                m.hook(c, 0x6331);
+            }
+            word(0x0009 + 2 * robin, x += dx);
+            word(0x0059 + 2 * robin, y += dy);
+            m.setByte(uint16_t(0x00D1 + robin), uint8_t(dir));
+            m.setByte(uint16_t(0x02B1 + robin), uint8_t(pose));
+            newView(m);
+            return g.update(m.viewSnapshot(), 0.22)[size_t(robin)].heading;
+        };
+        auto now = [&]() -> const auto& { return m.viewSnapshot().chars[size_t(robin)]; };
+        m.setByte(uint16_t(0x00F9 + robin), 0xFF);  // on foot
+        m.setExtraStep(-1, -1);
+        update(0, 0, 0);
+        check(now().askX == 0 && now().askY == 0 && now().wantX == 0 && now().wantY == 0, "nothing asked for");
+        m.setExtraStep(1, 0);
+        update(0, 0, 0);
+        check(now().askX == 0 && now().wantX == 1 && now().wantY == -1, "asked for, but no step yet");
+        check(update(1, -1, 1) == Heading::Right && now().askX == 1 && now().askY == -1, "a step that way");
+        m.setExtraStep(-1, -1);
+        update(0, 0, 2);
+        check(now().askX == 1 && now().wantX == 0 && now().wantY == 0, "let go in the middle of the walk");
+        for (int k = 0; k < 3; ++k) check(update(0, 0, 0) == Heading::Right, "standing after it");
+        check(now().askX == 0 && now().askY == 0, "the request is over when he stands");
+        for (int k = 0; k < 3; ++k) check(update(2, 0, 1 + k % 2) == Heading::None, "a walk of the game's own");
+        m.setExtraStep(3, 1);
+        dir = 3;
+        check(update(0, 0, 0) == Heading::Up && now().wantX == -1 && now().wantY == -1, "turned to set off up");
     }
 
     std::vector<uint32_t> draw(Machine& m, const Palette& pal, const std::vector<Piece>& pieces) {

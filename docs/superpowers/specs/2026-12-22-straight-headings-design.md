@@ -26,8 +26,11 @@ file is optional.
 * It holds while he stands afterwards, so he stops facing the way he walked.
 * A rider is carried, not walking, so it has no heading.
 * It ends when he moves any other way (along one axis, as when sliding along a wall), when the game
-  changes his facing while he isn't walking straight, on a snap, when the view returns, and when he gets on or
+  changes his facing while he isn't walking straight (but see below), on a snap, when the view returns, and when he gets on or
   off a mount.
+* Setting off from standing in a way that needs another facing, the game turns him first and moves him an
+  update later. If the stick asks for a straight way at that moment and he now faces one of its two axes, in
+  his standing frame, the turn already shows that heading. Any other turn ends the heading.
 * The rule is general, but only a character whose pack has such pictures is affected.
 
 ## Fallback

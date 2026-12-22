@@ -43,14 +43,14 @@ private:
         double stepElapsed = 0;
     };
     void noteFrames(const recomp::ViewSnapshot& s);
-    void noteHeadings(const recomp::ViewSnapshot& s);
+    void noteHeadings(const recomp::ViewSnapshot& s, const std::vector<int>& depths);
 
     std::vector<State> states_;
     struct Seen { int frame = -1, before = -1, base = -1; };
     std::vector<Seen> seen_;  // the last two character frames of each, gliding or not
-    // Which way each walks, gliding or not. As of the last update():
+    // Which way each walks, gliding or not. As of the last snapshot:
     struct Walk {
-        Heading heading = Heading::None;
+        Heading heading = Heading::None, before = Heading::None;
         int wx = 0, wy = 0, facing = -1, base = -1, mount = -1;  // the game's
         bool visible = false;
         int askX = 0, askY = 0;
@@ -59,6 +59,7 @@ private:
     };
     static void walkOn(Walk& w, const recomp::ViewSnapshot::Ch& c, int facing);
     std::vector<Walk> walks_;
+    uint32_t walksSerial_ = 0;  // of that snapshot
     std::vector<CharPose> poses_;
     std::vector<Change> changed_;
     bool enabled_ = true;

@@ -82,8 +82,8 @@ private:
     struct Playing { const Change* change; double progress; };  // change nullptr: nothing
     Playing playingOf(const Piece& p) const;
     int keyOf(const Piece& p) const;
-    // hd nullptr: the game's art, with this index. view: whose picture it is, so how it is placed.
-    struct Shown { SDL_Texture* hd; int index; size_t slot; View view = View::Own; };
+    // hd nullptr: the game's art, with this index. heading: whose picture it is, so how it is placed.
+    struct Shown { SDL_Texture* hd; int index; size_t slot; Heading heading = Heading::None; };
     Shown pictureOf(const Piece& p) const;
     // The pack has this character frame (as cache_ numbers them), and it is still to be loaded.
     bool awaited(int key) const { return pack_ && !hdFailed_ && cache_.pending(key); }

@@ -25,6 +25,7 @@ struct CharPose {
     // How far a move without a change of frame is, 0 to 1. Otherwise 1.
     double step = 1;
     Heading heading = Heading::None;  // walks straight, or stands after it
+    Heading headingBefore = Heading::None;  // the one before that
 };
 
 // Which of `count` in-between pictures, spread evenly over a change, to show:
@@ -48,6 +49,8 @@ struct Piece {
     // numbered by the frames facing us and stand at headingX instead of x.
     Heading heading = Heading::None;
     int headingX = 0;
+    Heading headingBefore = Heading::None;  // as in CharPose, and where its pictures stand
+    int beforeX = 0;
     int front = -1, frontFrom = -1, frontBefore = -1;  // index, from and before as numbered there
 };
 

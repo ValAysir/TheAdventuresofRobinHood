@@ -41,11 +41,11 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
                               const SceneView& view) {
     std::vector<Piece> out;
     const int canvasW = view.width * SX;
+    auto across = [&](int x, int w) { return x + w > 0 && x < canvasW; };
     auto add = [&](Piece::Kind kind, Art art, int index, int x, int y, int w, int h, bool mirrored,
                    int from = -1, double progress = 1, double step = 1, int before = -1) {
-        if (x + w <= 0 || x >= canvasW || y + h <= 0 || y >= CANVAS_H) return false;
+        if (!across(x, w) || y + h <= 0 || y >= CANVAS_H) return;
         out.push_back({kind, art, index, x, y, w, h, mirrored, from, progress, step, before});
-        return true;
     };
     auto cubeAt = [&](int mx, int my, int layer, uint8_t c) {
         // 0080:49A9, as in renderWorld
@@ -125,18 +125,28 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
                 }
                 const int shift = (view.centreSprites && c.frame >= 0) ? spriteShift(mem, s, p.idx) : 0;
                 const int x = view.originX + int(std::lround(SX * p.px));
-                const bool shown =
-                    add(Piece::Sprite, art, index, x + shift * SX, view.originY + int(std::lround(SY * p.py)), 16 * SX,
-                        16 * SY, c.mirrored, pose.fromFrame, pose.progress, pose.step, pose.before);
-                if (!shown || art != Art::Man || pose.heading == Heading::None) continue;
-                Piece& piece = out.back();
+                const int y = view.originY + int(std::lround(SY * p.py));
+                if (art != Art::Man || (pose.heading == Heading::None && pose.headingBefore == Heading::None)) {
+                    add(Piece::Sprite, art, index, x + shift * SX, y, 16 * SX, 16 * SY, c.mirrored, pose.fromFrame,
+                        pose.progress, pose.step, pose.before);
+                    continue;
+                }
+                Piece piece{Piece::Sprite, art, index, x + shift * SX, y, 16 * SX, 16 * SY, c.mirrored,
+                            pose.fromFrame, pose.progress, pose.step, pose.before};
                 const int ahead = view.centreSprites ? standingShift(mem, s, c.baseFrame) : 0;
-                piece.heading = pose.heading;
                 // Side is mirrored for left; up and down never are.
-                piece.headingX = x + (pose.heading == Heading::Left ? -ahead : ahead) * SX;
+                auto placed = [&](Heading h) { return x + (h == Heading::Left ? -ahead : ahead) * SX; };
+                piece.heading = pose.heading;
+                piece.headingX = placed(pose.heading);
+                piece.headingBefore = pose.headingBefore;
+                piece.beforeX = placed(pose.headingBefore);
                 piece.front = frontFrame(c, index);
                 piece.frontFrom = frontFrame(c, pose.fromFrame);
                 piece.frontBefore = frontFrame(c, pose.before);
+                // Which of his pictures shows is up to the pack: either may be in view.
+                if ((across(piece.x, piece.w) || (piece.heading != Heading::None && across(piece.headingX, piece.w))) &&
+                    y + piece.h > 0 && y < CANVAS_H)
+                    out.push_back(piece);
             }
             if (cell[2] != 0xFF) cubeAt(mx, my, 2, animated(cell[2]));
         }

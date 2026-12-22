@@ -49,8 +49,9 @@ struct ViewSnapshot {
         int order = UNLISTED;
         // Robin: where the stick or the arrow keys sent him at his last step,
         // -1 to 1 on each map axis; both for straight across, up or down
-        // (setExtraStep). 0 0: nowhere, and for everybody else.
+        // (setExtraStep). 0 0: nowhere, since he stands, and for everybody else.
         int askX = 0, askY = 0;
+        int wantX = 0, wantY = 0;  // the same at this moment, whether he steps or not
     };
     std::vector<Ch> chars;
     uint32_t cubes = 0, men = 0, men2 = 0, ideo = 0;  // linear addresses of the graphics
@@ -175,6 +176,10 @@ private:
     bool inStepHook_ = false;
     double stepAccPrimary_ = 0, stepAccExtra_ = 0;
     int askX_ = 0, askY_ = 0;  // what they asked for at his last step
+    bool stepped_ = false;     // since the last snapshot, blocked or not
+    // The way the stick asks for, -1 to 1 on each map axis.
+    int wantX() const { return (stepPrimary_ == 0 || stepExtra_ == 0) - (stepPrimary_ == 3 || stepExtra_ == 3); }
+    int wantY() const { return (stepPrimary_ == 2 || stepExtra_ == 2) - (stepPrimary_ == 1 || stepExtra_ == 1); }
     void extraStep(Cpu& c);
     uint32_t farPtr(uint16_t at) const { return (uint32_t(ds16(uint16_t(at + 2))) << 4) + ds16(at); }
     audio::Opl opl_;

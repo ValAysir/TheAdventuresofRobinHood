@@ -33,6 +33,11 @@ Heading headingOf(int dx, int dy) {
     return dx > 0 ? (dy > 0 ? Heading::Down : Heading::Right) : (dy > 0 ? Heading::Left : Heading::Up);
 }
 
+// Is the way he faces (as Walk::facing) one of the two asked for?
+bool facesAsked(int facing, int x, int y) {
+    return facing == 0 ? x > 0 : facing == 1 ? y < 0 : facing == 2 ? y > 0 : x < 0;
+}
+
 // How many mounts are under each character: 0 on foot. A chain that never ends
 // (bad data) counts as on foot, so everyone can be placed after their mount.
 std::vector<int> rideDepths(const ViewSnapshot& s) {
@@ -68,10 +73,10 @@ void Glide::noteFrames(const ViewSnapshot& s) {
 // From the last update's place to this one's, on foot. The stick splits each of
 // Robin's steps in two equal ones (Machine::extraStep), so walking straight he
 // always moves by the same amount on both axes. What it asked for matters only
-// where a move on one axis can mean several things.
+// where a move on one axis can mean several things, and before the first step.
 void Glide::walkOn(Walk& w, const ViewSnapshot::Ch& c, int facing) {
     const int dx = c.wx - w.wx, dy = c.wy - w.wy;
-    const bool sentStraight = c.askX && c.askY;
+    const bool standing = c.frame == c.anchorFrame;
     if (c.askX != w.askX || c.askY != w.askY) {
         // Let go in the middle of a walk, he still takes a step or two, no longer split.
         w.lastSteps = w.askX && w.askY && !c.askX && !c.askY ? 2 : 0;
@@ -89,21 +94,24 @@ void Glide::walkOn(Walk& w, const ViewSnapshot::Ch& c, int facing) {
         const bool sameWay = (!dx || (dx > 0) == downX) && (!dy || (dy > 0) == downY);
         if (facing != w.facing || !sameWay || (oneAxis && w.lastSteps == 0)) w.heading = Heading::None;
         if (oneAxis && w.lastSteps > 0) --w.lastSteps;
-        w.alongWall = oneAxis && sentStraight;
+        // Facing neither way asked for, it is a late step of the walk before a turn.
+        w.alongWall = oneAxis && c.askX && c.askY && facesAsked(facing, c.askX, c.askY);
+    } else if (standing && facing != w.facing && facesAsked(facing, c.wantX, c.wantY)) {
+        // Setting off, the game turns him first and moves him an update later.
+        w.heading = headingOf(c.wantX, c.wantY);
     } else if (facing != w.facing || ((c.askX || c.askY) && w.heading != headingOf(c.askX, c.askY))) {
         w.heading = Heading::None;  // turned, or sent another way and blocked there
     }
-    if (c.frame == c.anchorFrame) {  // the walk is over
-        w.lastSteps = 0;
-        w.alongWall = false;
-    }
+    if (standing) w.lastSteps = 0;  // the last one shows the standing frame
+    if (standing && !dx && !dy) w.alongWall = false;
 }
 
-void Glide::noteHeadings(const ViewSnapshot& s) {
+void Glide::noteHeadings(const ViewSnapshot& s, const std::vector<int>& depths) {
     const bool all = walks_.size() != s.chars.size();
+    const bool sameUpdate = !all && s.serial == walksSerial_;  // drawn again
+    walksSerial_ = s.serial;
     walks_.resize(s.chars.size());
-    const std::vector<int> depths = rideDepths(s);
-    for (size_t i = 0; i < walks_.size(); ++i) {
+    for (size_t i = 0; !sameUpdate && i < walks_.size(); ++i) {
         const ViewSnapshot::Ch& c = s.chars[i];
         Walk& w = walks_[i];
         const int facing = (c.mirrored ? 2 : 0) + (c.anchorFrame != c.baseFrame ? 1 : 0);
@@ -114,7 +122,9 @@ void Glide::noteHeadings(const ViewSnapshot& s) {
             std::abs(c.wx - w.wx) > CELL || std::abs(c.wy - w.wy) > CELL) {
             w = Walk();
         } else {
+            const Heading was = w.heading;
             walkOn(w, c, facing);
+            if (w.heading != was) w.before = was;
         }
         w.wx = c.wx;
         w.wy = c.wy;
@@ -124,14 +134,18 @@ void Glide::noteHeadings(const ViewSnapshot& s) {
         w.visible = visible;
         w.askX = c.askX;
         w.askY = c.askY;
-        poses_[i].heading = w.heading;
+    }
+    for (size_t i = 0; i < walks_.size(); ++i) {
+        poses_[i].heading = walks_[i].heading;
+        poses_[i].headingBefore = walks_[i].before;
     }
 }
 
 const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
     poses_ = restPoses(s);
     noteFrames(s);
-    noteHeadings(s);
+    const std::vector<int> depths = rideDepths(s);
+    noteHeadings(s, depths);
     changed_.clear();
     if (!enabled_) {
         states_.clear();
@@ -142,7 +156,6 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
     states_.resize(s.chars.size());
 
     // Mounts before their riders.
-    const std::vector<int> depths = rideDepths(s);
     std::vector<size_t> order(s.chars.size());
     std::iota(order.begin(), order.end(), size_t(0));
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return depths[a] < depths[b]; });

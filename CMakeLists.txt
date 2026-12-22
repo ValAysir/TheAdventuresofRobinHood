@@ -156,7 +156,7 @@ target_link_libraries(scene_test PRIVATE ${RH_SDL2})
 add_test(NAME scene COMMAND scene_test "${RH_TEST_DATA}")
 set_tests_properties(scene PROPERTIES TIMEOUT 60)
 
-add_executable(scenedraw_test tests/scenedraw_test.cpp src/scenedraw.cpp src/scene.cpp src/widescreen.cpp
+add_executable(scenedraw_test tests/scenedraw_test.cpp src/scenedraw.cpp src/glide.cpp src/scene.cpp src/widescreen.cpp
   src/artpack.cpp src/artcache.cpp src/video.cpp src/report.cpp)
 target_link_libraries(scenedraw_test PRIVATE rh_machine)
 if(NOT MSVC)

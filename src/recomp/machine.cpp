@@ -472,9 +472,9 @@ void Machine::extraStep(Cpu& c) {
     if (inStepHook_) return;
     const uint16_t ch = c.si;
     if (ch != ds16(0x0004) || ch >= 40) return;
-    auto along = [&](int dir) { return stepPrimary_ == dir || stepExtra_ == dir ? 1 : 0; };
-    askX_ = along(0) - along(3);
-    askY_ = along(2) - along(1);
+    askX_ = wantX();
+    askY_ = wantY();
+    stepped_ = true;
     if (stepExtra_ < 0) return;
     const uint16_t dirAt = uint16_t(0x00D1 + ch);
     const uint8_t dir = ds8(dirAt);
@@ -543,8 +543,7 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         const uint16_t base = ds16(uint16_t(0x0261 + 2 * i));
         const uint8_t parent = ds8(uint16_t(0x00F9 + i));
         ch.parent = parent < n ? parent : -1;
-        ch.askX = i == ds16(0x0004) ? askX_ : 0;
-        ch.askY = i == ds16(0x0004) ? askY_ : 0;
+        ch.askX = ch.askY = ch.wantX = ch.wantY = 0;
         ch.anchorFrame = ch.baseFrame = -1;
         ch.facingOffset = ds8(uint16_t(0x02D9 + i));
         if (base == 0xFFFF) { ch.frame = 0xFFFF; continue; }
@@ -558,6 +557,15 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         if (fall != 0xFF) f = -(int(fall) + (ch.inView ? 1 : 0) + 0x52);
         ch.frame = int16_t(f);
     }
+    if (const size_t robin = ds16(0x0004); robin < v.chars.size()) {
+        ViewSnapshot::Ch& ch = v.chars[robin];
+        if (!stepped_ && ch.frame == ch.anchorFrame) askX_ = askY_ = 0;  // his walk is over
+        ch.askX = askX_;
+        ch.askY = askY_;
+        ch.wantX = wantX();
+        ch.wantY = wantY();
+    }
+    stepped_ = false;
     // The draw list as 0080:5B23 left it: a byte per character in view, back to front.
     const int listed = std::min<int>(ds8(0x58FA), n);
     for (int k = 0; k < listed; ++k)

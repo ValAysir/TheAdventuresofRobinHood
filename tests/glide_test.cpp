@@ -628,6 +628,7 @@ struct Walker {
     ViewSnapshot::Ch& c() { return s.chars[0]; }
     // One game update, seen on 13 frames. The heading must be the same on all of them.
     Heading see() {
+        ++s.serial;
         const Heading h = g.update(s, DT)[0].heading;
         for (int f = 0; f < 12; ++f) check(g.update(s, DT)[0].heading == h, "Walker", "changed between updates");
         return h;
@@ -638,13 +639,18 @@ struct Walker {
         c().frame = c().anchorFrame + (c().frame - c().anchorFrame == 1 ? 2 : 1);
         return see();
     }
-    void ask(int x, int y) { c().askX = x; c().askY = y; }
+    void ask(int x, int y) { c().askX = x; c().askY = y; want(x, y); }
+    void want(int x, int y) { c().wantX = x; c().wantY = y; }
     void face(int dir) {  // as the game numbers them
         c().mirrored = (dir & 2) != 0;
         c().anchorFrame = dir & 1 ? 40 : 0;
         c().frame = c().anchorFrame;
     }
-    Heading stand() { c().frame = c().anchorFrame; return see(); }
+    Heading stand() {
+        c().frame = c().anchorFrame;
+        c().askX = c().askY = 0;  // as the machine does
+        return see();
+    }
 };
 
 const char* const HEAD = "headings";
@@ -734,6 +740,80 @@ void alongWalls() {
     w.face(3);
     w.ask(-1, 1);
     check(w.go(-2, 0) == Heading::None && w.go(-1, 1) == Heading::None, HEAD, "a turn into a slide");
+
+    w = Walker();
+    w.ask(1, -1);
+    w.c().wx += 2;  // the first step of a walk may show the standing frame
+    check(w.see() == Heading::None && w.go(1, -1) == Heading::None && w.go(1, 0) == Heading::None, HEAD,
+          "a slide from the first step on");
+
+    // A last step of the old walk, facing the old way, after the stick asks for a new one.
+    w = Walker();
+    w.ask(1, 0);
+    w.go(2, 0);
+    w.ask(-1, 1);
+    check(w.go(2, 0) == Heading::None, HEAD, "still the old walk");
+    w.face(3);
+    check(w.go(-1, 1) == Heading::Left, HEAD, "which is no slide: the turn shows at once");
+}
+
+// The game first turns him, one update without a move, then he walks.
+void settingOff() {
+    struct Way { int x, y; int facing; Heading h; };
+    const Way ways[] = {{1, -1, 0, Heading::Right}, {1, -1, 1, Heading::Right}, {-1, 1, 3, Heading::Left},
+                        {-1, 1, 2, Heading::Left},  {1, 1, 0, Heading::Down},   {1, 1, 2, Heading::Down},
+                        {-1, -1, 3, Heading::Up},   {-1, -1, 1, Heading::Up}};
+    for (const Way& from : ways)
+        for (const Way& to : ways) {
+            Walker w;
+            w.face(from.facing);
+            w.see();
+            w.ask(from.x, from.y);
+            w.go(from.x, from.y);
+            w.want(0, 0);
+            check(w.stand() == from.h, HEAD, "standing");
+            w.want(to.x, to.y);
+            w.face(to.facing);
+            const Heading turned = w.see();
+            check(turned == (from.facing == to.facing ? from.h : to.h), HEAD, "the turn shows the new way already");
+            check(w.see() == turned, HEAD, "and goes on doing so");
+            w.ask(to.x, to.y);
+            check(w.go(to.x, to.y) == to.h, HEAD, "as does the walk");
+        }
+    auto turned = [](int x, int y, int facing, int frame) {
+        Walker w;
+        w.go(1, -1);
+        w.stand();
+        w.want(x, y);
+        w.face(facing);
+        w.c().frame += frame;
+        return w.see();
+    };
+    check(turned(1, 1, 2, 0) == Heading::Down, HEAD, "a turn asked for");
+    check(turned(0, 0, 2, 0) == Heading::None, HEAD, "one the stick didn't ask for");
+    check(turned(0, 1, 2, 0) == Heading::None, HEAD, "to a diagonal");
+    check(turned(1, 1, 3, 0) == Heading::None, HEAD, "to another way than it asks for");
+    check(turned(1, 1, 2, 13) == Heading::None, HEAD, "along with an action");
+    Walker w;
+    w.want(1, 1);
+    w.face(2);
+    check(w.see() == Heading::Down, HEAD, "from no heading");
+    w.want(0, 0);
+    check(w.stand() == Heading::Down, HEAD, "let go before the first step");
+    check(w.go(0, 2) == Heading::None, HEAD, "and then the game walks him");
+}
+
+void headingBefore() {
+    Walker w;
+    auto before = [&] { return w.g.update(w.s, DT)[0].headingBefore; };
+    w.go(1, -1);
+    check(before() == Heading::None, HEAD, "none before the first");
+    w.go(1, 1);
+    check(before() == Heading::Right, HEAD, "the one before");
+    w.go(1, 1);
+    check(before() == Heading::Right, HEAD, "however long ago");
+    w.go(2, 0);
+    check(before() == Heading::Down, HEAD, "also of none");
 }
 
 void headingEnds() {
@@ -786,13 +866,13 @@ void headingEnds() {
 
 void headingReported() {
     Walker w;
-    w.c().wx += 1, w.c().wy -= 1, w.c().frame = 1;
+    w.c().wx += 1, w.c().wy -= 1, w.c().frame = 1, ++w.s.serial;
     w.g.update(w.s, DT);
     check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::Right, HEAD, "reported with the change");
-    w.c().wx -= 1, w.c().wy -= 1;
+    w.c().wx -= 1, w.c().wy -= 1, ++w.s.serial;
     w.g.update(w.s, DT);
     check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::Up, HEAD, "and with a step");
-    w.c().wx -= 2;
+    w.c().wx -= 2, ++w.s.serial;
     w.g.update(w.s, DT);
     check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::None, HEAD, "none");
 }
@@ -845,6 +925,8 @@ int main() {
     headings();
     lettingGo();
     alongWalls();
+    settingOff();
+    headingBefore();
     headingEnds();
     headingReported();
     disabled();

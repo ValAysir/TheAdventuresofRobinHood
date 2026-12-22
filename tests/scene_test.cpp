@@ -333,6 +333,36 @@ void headings(ViewSnapshot s, const std::vector<uint8_t>& mem) {
                 }
             }
     check(shifted, "which isn't always where the ordinary one is");
+
+    // At the edges of the canvas: there if either of his pictures would be seen.
+    int only = 0;
+    for (const bool mirrored : {false, true})
+        for (const int width : {320, 321, 322, 323, 324, 325, 326, 327, 328})
+            for (const Heading h : {Heading::Right, Heading::Left}) {
+                c.mirrored = mirrored;
+                c.anchorFrame = 0;
+                c.frame = 2;
+                std::vector<CharPose> poses = restPoses(s);
+                poses[0].heading = h;
+                const Piece p = buildScene(s, poses, mem.data(), {1000, 320, 96, true}).at(0);
+                for (int origin = 320 - p.x - 90; origin <= 320 - p.x - 70; ++origin) {  // past the left edge
+                    const auto list = buildScene(s, poses, mem.data(), {width, origin, 96, true});
+                    const int x = p.x - 320 + origin, headingX = p.headingX - 320 + origin;
+                    const bool seen = x + 80 > 0 || headingX + 80 > 0;
+                    check(list.size() == size_t(seen), "kept while a picture of his is in view");
+                    only += seen && x + 80 <= 0;
+                }
+            }
+    check(only > 0, "also when it is only the heading's");
+    {
+        std::vector<CharPose> poses = restPoses(s);
+        poses[0].headingBefore = Heading::Left;
+        const Piece p = buildScene(s, poses, mem.data(), {320, 320, 96, true}).at(0);
+        poses[0].heading = Heading::Left;
+        const Piece left = buildScene(s, poses, mem.data(), {320, 320, 96, true}).at(0);
+        check(p.heading == Heading::None && p.headingBefore == Heading::Left && p.beforeX == left.headingX && p.front == 2,
+              "where the heading before stood");
+    }
     c.frame = 79;
     c.anchorFrame = 40;
     std::vector<CharPose> poses = restPoses(s);
