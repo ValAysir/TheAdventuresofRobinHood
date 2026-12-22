@@ -122,6 +122,35 @@ matching the last snapshot buffer; other screens (title, pictures, aerial map) a
 centred. The original view sits in the middle of the world area. Mouse coordinates are mapped
 back to the original screen, so clicks work where the original view is.
 
+## Scene canvas, gliding and pacing
+
+The widescreen live view is drawn by `SceneDraw` (`src/scenedraw.cpp`) on an off-screen
+canvas where one original pixel is exactly 5 × 6 canvas pixels (the original's 5:6 pixel
+shape, so tiles meet without seams), then scaled once, smoothly, to the window.
+
+* `src/scene.cpp` turns the snapshot into an ordered list of pieces, with the order and
+  projection of `renderWorld`. `tests/scene_test.cpp` compares the two pixel for pixel.
+* Layers: backdrop, the pieces, the extras the renderer doesn't model, then the UI. The UI
+  routines draw as before, once on black and once on white; what comes out the same is what
+  they cover.
+* The classic renderer (`Widescreen`) is still used for the other screens, for 4:3, for save
+  thumbnails, with `--classic-graphics`, and if the graphics driver refuses the canvas.
+* **Art packs** (`src/artpack.cpp`): HD pieces each have their own texture and are loaded as
+  they come into view, a few milliseconds a frame. A restart (quick load, new game) rebuilds
+  the textures made from the game's memory and keeps the pack's, its tiles only if the
+  season is the same. A device reset drops everything.
+
+**Gliding** (`src/glide.cpp`). The game moves characters once per update (11 ticks, 0.22 s).
+The displayed position travels to the new one in a straight line over that time. It snaps
+when a character moves more than one cell on either axis, appears or disappears, or the live
+view returns. Riders follow their mount. Depth order and hiding use the displayed cell.
+Clicks and targeting use the game's positions.
+
+**Pacing** (`src/recomp/pacing.h`). With a display that presenting waits for, the frontend is
+called once per refresh (above 240 Hz, every second or later one); otherwise 60 times a
+second by the timer. The game's 50 Hz clock is separate. `RH_FAKE_HZ=N` pretends to be an
+N Hz display in headless runs.
+
 ### Copy protection
 
 Two checks are skipped, so no manual is needed:

@@ -1,7 +1,8 @@
 // Runs the real game, unseen and as fast as it goes, to its live view and
 // draws it there with SceneDraw: one pixel of every 5x6 block must be what the
-// classic renderer paints for the same moment. Then a few pieces by hand, with
-// art packs: what they replace, fades, seasons, resets and loading bit by bit.
+// classic renderer paints for the same moment. Then flat ground, which must hide
+// the backdrop completely, and a few pieces by hand, with art packs: what they
+// replace, fades, seasons, resets and loading bit by bit.
 #define SDL_MAIN_HANDLED  // an ordinary main(), on Windows too
 #include <SDL.h>
 
@@ -42,12 +43,12 @@ struct DestroyRenderer { void operator()(SDL_Renderer* r) const { SDL_DestroyRen
 struct FreeSurface { void operator()(SDL_Surface* s) const { SDL_FreeSurface(s); } };
 
 // The canvas as ARGB values; empty if there is none.
-std::vector<uint32_t> readCanvas(SDL_Renderer* renderer, SDL_Texture* canvas) {
+std::vector<uint32_t> readCanvas(SDL_Renderer* renderer, SDL_Texture* canvas, int canvasW = CANVAS_W) {
     std::vector<uint32_t> px;
     if (!canvas) return px;
-    px.resize(size_t(CANVAS_W) * CANVAS_H);
+    px.resize(size_t(canvasW) * CANVAS_H);
     const bool ok = SDL_SetRenderTarget(renderer, canvas) == 0 &&
-                    SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), CANVAS_W * 4) == 0;
+                    SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), canvasW * 4) == 0;
     SDL_SetRenderTarget(renderer, nullptr);
     if (!ok) px.clear();
     return px;
@@ -95,6 +96,7 @@ public:
             compareWithClassic(m);
         if (live_ == 450) wide_.setLook(1, -1);  // the rest of the pictures with the world shifted
         if (live_ == 900) {
+            seams(m);
             artPacks(m);
             m.requestQuit();
         }
@@ -151,6 +153,85 @@ private:
         m.cpu() = before;
     }
     static void newView(Machine& m) { m.hook(m.cpu(), 0x4CC5); }
+
+    // Flat ground in the middle of the map, over a magenta backdrop: none of it
+    // may show between the tiles. With the game's art and with HD tiles made as
+    // rhassets.py hd-template makes them.
+    void seams(Machine& m) {
+        newView(m);
+        recomp::ViewSnapshot flat = m.viewSnapshot();
+        std::array<int, 256> used{};
+        for (size_t cell = 0; cell < 64 * 64; ++cell) ++used[flat.map[cell * 4]];
+        used[0xFF] = 0;
+        const int ground = int(std::max_element(used.begin(), used.end()) - used.begin()), tile = ground % 60;
+        for (size_t cell = 0; cell < 64 * 64; ++cell) {
+            flat.map[cell * 4] = uint8_t(ground);
+            flat.map[cell * 4 + 1] = flat.map[cell * 4 + 2] = 0xFF;
+        }
+        flat.chars.clear();
+        flat.camX = flat.camY = 28;  // far from the edges of the map
+
+        constexpr uint32_t MAGENTA = 0xFFFF00FFu;
+        Picture art = frame_;
+        std::fill(art.pixels.begin(), art.pixels.end(), uint8_t(255));
+        art.palette.rgb[255 * 3] = art.palette.rgb[255 * 3 + 2] = 255;
+        art.palette.rgb[255 * 3 + 1] = 0;
+        const uint8_t* cube = m.memory() + flat.cubes + tile * 1024;
+        check(std::find(cube, cube + 1024, 255) == cube + 1024, "the ground tile doesn't use the test colour");
+
+        const std::filesystem::path top = std::filesystem::temp_directory_path() / "rh scenedraw seam";
+        std::filesystem::remove_all(top);
+        png::Bytes px;
+        for (int y = 0; y < 192; ++y)
+            for (int x = 0; x < 160; ++x) {
+                const uint8_t c = cube[y / 6 * 32 + x / 5];
+                const uint8_t* rgb = &art.palette.rgb[c * 3];
+                // A shade off, to tell it from the original.
+                for (const int v : {int(rgb[0]), rgb[1] ^ 1, int(rgb[2]), c ? 255 : 0}) px.push_back(uint8_t(v));
+            }
+        const std::string name = (tile < 10 ? "0" : "") + std::to_string(tile) + ".png";
+        png::save(top / "tiles/spring" / name, png::encode(160, 192, 8, 6, px));
+        ArtPack pack(top.u8string());
+        stage_->setArtBudget(1e9);
+
+        for (const int width : {426, 640}) {
+            const Widescreen::Layout real = wide_.prepare(m, screen_.data(), width, 0);
+            const std::vector<uint8_t> none(size_t(width) * H, 0);
+            const std::vector<int16_t> noExtras(wide_.viewExtras().size(), -1);
+            for (const float half : {0.0f, 1.0f, -1.0f}) {  // still, and half a cell step either way
+                Widescreen::Layout layout = real;
+                layout.scrollFx = half * 8.5f;
+                layout.scrollFy = half * 4.5f;
+                const SDL_Point origin = SceneDraw::viewOrigin(layout);
+                std::vector<Piece> pieces = buildScene(flat, {}, m.memory(), {width, origin.x, origin.y, true});
+                auto shot = [&](ArtPack* hd) {
+                    stage_->setArtPack(hd);
+                    return readCanvas(renderer_.get(),
+                                      stage_->draw(m, pieces, layout, noExtras, art, art.palette, none.data(),
+                                                   none.data()),
+                                      width * SX);
+                };
+                auto magenta = [&](const Pixels& got) { return std::count(got.begin(), got.end(), MAGENTA); };
+                const Pixels original = shot(nullptr), hd = shot(&pack);
+                check(!original.empty() && !magenta(original), "no backdrop between the game's ground tiles");
+                check(!hd.empty() && !magenta(hd), "no backdrop between HD ground tiles");
+                check(hd != original, "the HD tile is the one drawn");
+                // And it would be seen: without the tiles around the middle, the
+                // backdrop shows. (Tiles overlap, so one alone leaves no hole.)
+                pieces.erase(std::remove_if(pieces.begin(), pieces.end(),
+                                            [&](const Piece& p) {
+                                                return std::abs(p.x + p.w / 2 - width * SX / 2) < 2 * p.w &&
+                                                       std::abs(p.y + p.h / 2 - CANVAS_H / 2) < 2 * p.h;
+                                            }),
+                             pieces.end());
+                check(magenta(shot(nullptr)) > 0 && magenta(shot(&pack)) > 0, "a hole in the ground shows");
+            }
+        }
+        check(pack.problems() == 0, "the seam test's tile loads");
+        stage_->setArtPack(nullptr);
+        wide_.prepare(m, screen_.data(), WIDTH, 0);
+        std::filesystem::remove_all(top);
+    }
 
     void artPacks(Machine& m) {
         const std::filesystem::path top = std::filesystem::temp_directory_path() / "rh scenedraw test";

@@ -64,6 +64,19 @@ included in this repository.
 - A `Year 1  Spring  Day 14` panel on the play screen from the game's own season clock
   (`--no-calendar` hides it); saves record the date
 
+**Milestone 11 (done): smooth movement and HD art packs**
+- The live view is drawn in layers at 5 × 6 canvas pixels per original pixel and scaled once
+  to the window: even pixels and finer scrolling (`docs/RECOMP.md`, Scene canvas)
+- Characters glide between the game's 4.5 updates a second (`--no-smooth-motion` for the
+  original hops), and drawing follows the display's refresh rate
+- Optional full-colour art, one PNG per piece, with a template to paint over
+  (`docs/ART-PACKS.md`)
+
+The new drawing is used by the widescreen live view only. A 4:3 window, `--no-widescreen`,
+the title and other pictures, the map and the status screen use the previous drawing, as
+does a computer without graphics acceleration. **The window starts in the 4:3 shape:** press
+F11 on a widescreen display, or make the window wider, to see the new drawing.
+
 **Next:** rumble, button remapping.
 
 ## Building
@@ -97,6 +110,14 @@ console: problems are shown in a message box and written to `robinhood.log` next
 Or copy them into a `data` folder next to the executable. Options: `--lang E|F|G|I`, `--scale N`,
 `--fullscreen`, `--no-sound`, `--no-widescreen`, `--width N`, `--walk-speed ground|screen`, `--no-smooth-scroll`, `--no-sprite-centring`, `--viewer` (the asset/world viewer
 from milestones 1–2). Resize the window or go fullscreen and the view widens to fit.
+
+| Option | Effect |
+|--------|--------|
+| `--classic-graphics` | the previous drawing, at the original resolution |
+| `--no-smooth-motion` | characters hop as in the original |
+| `--art-pack DIR` | full-colour art from `DIR` (without it: a folder `hd` next to the program) |
+| `--no-art-pack` | original art only |
+
 `ADLIB.OVL`, `ADLIB.BIN` and `ROBIN.MUS` are needed for sound.
 
 The first CMake configure runs `tools/recomp.py` on `ISOVGA.EXE` if `src/generated/` is missing
@@ -128,6 +149,7 @@ pointer, A picks the place and B leaves.
 | Use an action | click the icon (then the character, for actions used on someone) |
 | Bow / look / portrait / crystal ball | Enter / Space / P / B |
 | Fullscreen | F11 / Alt+Enter |
+| Art pack on / off | F8 |
 
 Moving the mouse brings back the original icon panel.
 
@@ -157,5 +179,6 @@ src/recomp/     runtime for the recompiled original (CPU helpers, DOS/hardware m
 src/audio/      OPL2 emulation (ymfm) and SDL audio output
 src/generated/  recompiled ISOVGA.EXE (generated, not committed)
 tools/    Python reverse-engineering tools (EXEPACK unpacker, 16-bit disassembler, decoders)
-docs/     FORMATS.md, ENGINE.md, RECOMP.md (recompilation), CONTROLS.md (input)
+docs/     FORMATS.md, ENGINE.md, RECOMP.md (recompilation), CONTROLS.md (input),
+          ART-PACKS.md (painting new art)
 ```

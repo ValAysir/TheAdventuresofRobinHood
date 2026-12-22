@@ -1,0 +1,174 @@
+# Painting an art pack
+
+An art pack is a folder of PNG pictures that the port shows in place of the game's own art.
+Every picture is optional: whatever you haven't painted shows the original.
+
+## 1. Make a template
+
+You need your copy of the game, Python 3, and two libraries (`pip install pillow numpy`).
+From the `port` folder:
+
+```
+python3 tools/rhassets.py hd-template "../the-adventures-of-robin-hood" "../hd"
+```
+
+(On Windows, type `python` instead of `python3`.) This writes every piece of the game's art
+into the new folder `hd`, enlarged to the right size and with the right name. The folder must
+be new or empty, so it never overwrites your painting.
+
+A template is made from the original game's art, and so is anything painted over it. Keep it
+for yourself; don't share or publish it.
+
+## 2. Put it where the game looks
+
+Either put the folder, named `hd`, next to the program (`robinhood` or `robinhood.exe`), or
+say where it is:
+
+```
+robinhood --art-pack "path/to/my pack"
+```
+
+The art shows in the widescreen view only. The window starts in the 4:3 shape, which keeps
+the old drawing, so **press F11** (or Alt+Enter) on a widescreen display, or drag the window
+wider. While playing, **F8** switches between your art and the original.
+
+The game reads each picture once. After changing a file, close the game and start it again.
+
+## 3. What is in the folder
+
+| Files | Size | What they are |
+|-------|------|---------------|
+| `tiles/spring/00.png` .. `59.png` | 160 x 192 | the blocks the world is built from |
+| `tiles/summer/`, `tiles/autumn/`, `tiles/winter/` | 160 x 192 | the same blocks in the other seasons |
+| `characters/000.png` .. `479.png` | 80 x 96 | every animation frame of everybody |
+| `icons/00.png` .. `99.png` | 80 x 96 | small pictures; used only where the game shows one in the world |
+| `backdrop.png` | 1280 x 1200 | the leafy surround behind the world |
+
+Save them as 32-bit PNGs (colour with transparency), at exactly these sizes. The names must
+keep their leading zeros. Numbers with nothing in them have no file in the template.
+
+Menus, speech, the pointer, the panel and HUD buttons, the title and other full-screen
+pictures, the map and the status screen always use the original art.
+
+## 4. Painting
+
+**Tiles.** Blocks are drawn from back to front and overlap their neighbours. Where an edge
+meets a neighbouring block, keep it **solid (not soft or see-through) and exactly on the
+template's outline**, or thin lines of whatever is behind will show between blocks. Free
+edges such as leaves or flames can be soft.
+
+**Characters.** Each frame is drawn for two of the four directions; for the other two the
+game shows its **mirror image**. So a sword or a badge changes sides when someone turns, and
+lettering would read backwards. Keep the figure standing where it stands in the template: the
+game lines your frame up by the original one.
+
+**Backdrop.** One picture serves all seasons. The world covers much of it, and it repeats to
+both sides, every other copy mirrored.
+
+When the game fades the screen, your art is darkened with it.
+
+## 5. Frame numbers
+
+To find a frame, make picture sheets of the original art (give it a new folder, as it
+overwrites files of the same names):
+
+```
+python3 tools/rhassets.py extract "../the-adventures-of-robin-hood" "../art-sheets"
+```
+
+* `sprites/MEN.png` holds frames 0 to 239, 16 to a row, counting from 0 at the top left:
+  frame = row x 16 + column.
+* `sprites/MEN2.png` holds frames 240 to 479: the same sum, plus 240.
+* `sprites/IDEOGRAM.png` holds the icons, 10 to a row.
+* `cubes/CUBES0.png` to `CUBES3.png` hold the tiles, 10 to a row. CUBES0 is spring,
+  CUBES1 **winter**, CUBES2 **summer** and CUBES3 **autumn**.
+
+## 6. Tile numbers
+
+"Ground", "middle" and "top" are the map's three layers. They show where the map puts a tile
+when a new game starts; the game can change the map as the story goes on.
+
+* A tile marked **A/B** in the middle or top layer switches between those two pictures all
+  the time (flames, water, flags), so paint both.
+* Anyone standing in a square with a middle-layer tile is hidden, unless that tile is marked
+  **seen**.
+
+| Tile | Used in | Notes |
+|------|---------|-------|
+| 00 | ground, middle, top |  |
+| 01 | ground, middle, top |  |
+| 02 | ground, top |  |
+| 03 | ground |  |
+| 04 | ground, middle, top |  |
+| 05 | ground, middle, top |  |
+| 06 | ground, middle, top |  |
+| 07 | ground, middle, top |  |
+| 08 | ground, middle, top |  |
+| 09 | ground, middle, top |  |
+| 10 | ground, middle, top |  |
+| 11 | ground, middle, top |  |
+| 12 | ground, middle, top |  |
+| 13 | ground, middle |  |
+| 14 | ground |  |
+| 15 | ground, middle, top |  |
+| 16 | ground, middle |  |
+| 17 | ground |  |
+| 18 | ground, middle |  |
+| 19 | ground |  |
+| 20 | middle, top |  |
+| 21 | middle |  |
+| 22 | middle |  |
+| 23 | ground |  |
+| 24 | ground |  |
+| 25 | not at the start |  |
+| 26 | not at the start |  |
+| 27 | middle, top |  |
+| 28 | ground, middle | 28/29 |
+| 29 | not at the start | 28/29 |
+| 30 | middle |  |
+| 31 | middle |  |
+| 32 | middle, top |  |
+| 33 | top | 33/34 |
+| 34 | not at the start | 33/34 |
+| 35 | middle, top |  |
+| 36 | top |  |
+| 37 | middle |  |
+| 38 | middle | seen |
+| 39 | not at the start | seen |
+| 40 | middle |  |
+| 41 | middle, top |  |
+| 42 | middle |  |
+| 43 | top |  |
+| 44 | top |  |
+| 45 | middle | seen |
+| 46 | top | seen |
+| 47 | ground |  |
+| 48 | middle |  |
+| 49 | middle |  |
+| 50 | middle | 50/51 |
+| 51 | not at the start | 50/51 |
+| 52 | not at the start | 52/53 |
+| 53 | not at the start | 52/53 |
+| 54 | top |  |
+| 55 | ground |  |
+| 56 | middle |  |
+| 57 | middle |  |
+| 58 | ground |  |
+| 59 | middle |  |
+
+## 7. When something is wrong
+
+The game never stops because of a pack.
+
+* A file that is missing shows the original.
+* A file of the wrong size, or one that can't be read, shows the original, and the log gets
+  one line, for example `Art pack: characters/010.png: 81x96 instead of 80x96, using the
+  original`.
+* If the folder holds nothing with a name from the table in section 3, the log says
+  `nothing usable`. Check that `tiles`, `characters` and the rest are directly inside it, not
+  one folder further down.
+* Capitals don't matter in names. On Linux (and the Steam Deck), two files that differ only
+  in capital letters clash: one is used and the other ignored.
+
+The log is `robinhood.log`, next to the program (or in the save folder, if the program's own
+folder can't be written to).

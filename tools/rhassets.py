@@ -4,6 +4,7 @@
   rhassets.py extract <game_dir> <assets_dir>
   rhassets.py pack    <game_dir> <assets_dir> <out_dir>
   rhassets.py verify  <game_dir> <assets_dir>
+  rhassets.py hd-template <game_dir> <out_dir>
 
 extract  decodes pictures, cube tiles, sprite sheets and music into editable files
          (indexed PNGs that keep the game's exact palette indices, standard .mid files).
@@ -11,6 +12,9 @@ pack     copies <game_dir> to <out_dir> and re-encodes every asset that differs 
          the original; untouched assets keep their original bytes. Run the port with
          <out_dir> as its data directory.
 verify   checks that decode -> encode -> decode reproduces every original file.
+hd-template
+         writes a starting art pack to paint over: every piece enlarged 5 x 6, with the
+         names and folders the port loads (port/docs/ART-PACKS.md).
 Formats: port/docs/FORMATS.md.  Needs Pillow and numpy.
 """
 import json, os, shutil, struct, sys
@@ -217,6 +221,42 @@ def cmd_pack(game, assets, out):
         open(os.path.join(out, [e for e in os.listdir(out) if e.upper() == "ROBIN.MUS"][0]), "wb").write(build_mus(new)); changed += 1
     print(f"done: {changed} file(s) changed; data dir is {out}")
 
+# ---------------------------------------------------------------- art pack template
+SEASONS = ("spring", "winter", "summer", "autumn")  # by CUBESn.GFX
+
+def hd_png(px, pal, path, transparent0):
+    """Palette indices -> a 32-bit PNG, 5 x 6 pixels for each."""
+    px = np.repeat(np.repeat(px, 6, axis=0), 5, axis=1)
+    rgba = np.zeros(px.shape + (4,), np.uint8)
+    solid = px != 0 if transparent0 else np.ones(px.shape, bool)
+    rgba[solid, :3] = pal[px[solid]]
+    rgba[solid, 3] = 255
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    Image.fromarray(rgba, "RGBA").save(path)
+
+def cmd_hd_template(game, out):
+    if os.path.exists(out) and (not os.path.isdir(out) or os.listdir(out)): raise SystemExit(f"{out} is not empty")
+    pal = np.array(pal_to_rgb(screen_pal(game)), np.uint8).reshape(256, 3)
+
+    def frames(data, side, folder, digits):
+        written = 0
+        for i in range(len(data) // (side * side)):
+            px = np.frombuffer(data, np.uint8, side * side, i * side * side).reshape(side, side)
+            if not px.any(): continue  # nothing drawn: no file
+            hd_png(px, pal, os.path.join(out, folder, f"{i:0{digits}d}.png"), True)
+            written += 1
+        print(f"{folder}: {written} pieces")
+
+    for n, season in enumerate(SEASONS):
+        frames(rle_decode(read(game, f"CUBES{n}.GFX"), 0, 0xF000), 32, f"tiles/{season}", 2)
+    men = b"".join(rle_decode(read(game, f"{m}.VGA"), 0, SPRITES[m][0]) for m in ("MEN", "MEN2"))
+    frames(men, 16, "characters", 3)
+    frames(rle_decode(read(game, "IDEOGRAM.VGA"), 0, SPRITES["IDEOGRAM"][0]), 16, "icons", 2)
+    # The leafy surround: the part of the game's frame that lies behind the view.
+    frame = rle_decode(read(game, "SCREEN.GFX"), 768, 64000)
+    hd_png(np.frombuffer(frame, np.uint8).reshape(200, 320)[:, 64:320], pal, os.path.join(out, "backdrop.png"), False)
+    print(f"done: the template is in {out}")
+
 def cmd_verify(game, assets):
     ok = True
     for kind, name, rel in asset_list():
@@ -236,4 +276,5 @@ if __name__ == "__main__":
     if len(a) == 3 and a[0] == "extract": cmd_extract(a[1], a[2])
     elif len(a) == 4 and a[0] == "pack": cmd_pack(a[1], a[2], a[3])
     elif len(a) == 3 and a[0] == "verify": cmd_verify(a[1], a[2])
+    elif len(a) == 3 and a[0] == "hd-template": cmd_hd_template(a[1], a[2])
     else: print(__doc__); sys.exit(2)

@@ -98,4 +98,4 @@ now serve to *replace* routines with native code rather than to reimplement the 
    Naming the 152 handlers would make the scripts readable.
 4. Movement/collision, the icon bar and mouse UI (to be mapped to the controller), text/ideograms.
 5. ~~Music/SFX~~ (recompiled AdLib driver + ymfm, see RECOMP.md). PC-speaker driver not hooked up.
-6. ~~Controller controls~~ (`docs/CONTROLS.md`). Next: rumble (find the health variable), save slots.
+6. ~~Controller controls~~ (`docs/CONTROLS.md`). Next: rumble (find the health variable). Save slots are done (`docs/CONTROLS.md`, Saving).

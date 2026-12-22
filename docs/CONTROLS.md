@@ -126,6 +126,11 @@ Test scripts can drive the pad: `--script "7310:stick 0.9 0.9;7700:stick 0 0;827
 the arrow keys, `keydown`/`keyup`/`key` with a PC scancode in hex, `state` prints Robin's
 position, the armed flag, icon states, map mode, the target and the characters in view).
 
+## Art packs
+
+F8 switches between the pack's art and the original while playing (`docs/ART-PACKS.md`). It does
+nothing without a pack, and the pack shows only on the widescreen live view.
+
 ## Saving (`src/saves.cpp`, `src/savemenu.cpp`, `src/original.cpp`)
 
 The original has one save. Robin's portrait opens the status screen (PAUSE.GFX, rules
@@ -155,7 +160,9 @@ The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` 
   new number (the first after a start doesn't count).
 
 Script commands for tests: `hkey F5` presses a key the port handles; `state` also prints
-`status=`, `menu=` and `prompt=`.
+`status=`, `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE`
+the scene canvas (widescreen live view only), and `devicereset` acts as if the graphics
+device had lost its textures.
 
 ## Calendar (`src/calendar.cpp`)
 
