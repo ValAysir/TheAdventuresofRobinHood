@@ -292,6 +292,58 @@ void betweenCells(const std::vector<uint8_t>& mem) {
     check(list.size() == 2, "not hidden when the pose's cell is another");
 }
 
+// Walking straight: which picture to look for, and where it stands.
+void headings(ViewSnapshot s, const std::vector<uint8_t>& mem) {
+    std::fill(s.map.begin(), s.map.end(), uint8_t(0xFF));
+    s.marker = -1;
+    s.chars.assign(1, {});
+    auto& c = s.chars[0];
+    c.wx = (s.camX + 4) * 8;
+    c.wy = (s.camY + 4) * 8;
+    c.baseFrame = 0;
+    c.facingOffset = 40;
+    bool shifted = false;
+    for (const bool centre : {false, true})
+        for (const bool mirrored : {false, true})
+            for (const bool away : {false, true}) {
+                c.mirrored = mirrored;
+                c.anchorFrame = away ? 40 : 0;
+                c.frame = c.anchorFrame + 2;
+                std::vector<CharPose> poses = restPoses(s);
+                poses[0].fromFrame = c.anchorFrame + 1;
+                poses[0].before = 41;
+                poses[0].progress = 0.5;
+                const SceneView view{320, 320, 96, centre};
+                const Piece plain = buildScene(s, poses, mem.data(), view).at(0);
+                check(plain.heading == Heading::None, "no heading: an ordinary piece");
+                for (const Heading h : {Heading::Right, Heading::Left, Heading::Up, Heading::Down}) {
+                    poses[0].heading = h;
+                    const Piece p = buildScene(s, poses, mem.data(), view).at(0);
+                    check(p.heading == h && p.front == 2 && p.frontFrom == 1 && p.frontBefore == 1,
+                          "a heading's pictures have front numbers");
+                    check(p.x == plain.x && p.index == plain.index && p.mirrored == mirrored && p.from == plain.from,
+                          "the ordinary picture stays where it is");
+                    // As the front standing frame, which is frame 0 unmirrored; mirrored for left.
+                    ViewSnapshot front = s;
+                    front.chars[0].anchorFrame = 0;
+                    front.chars[0].mirrored = h == Heading::Left;
+                    const Piece at = buildScene(front, restPoses(front), mem.data(), view).at(0);
+                    check(p.headingX == at.x, "a heading's picture stands on his feet");
+                    shifted |= p.headingX != plain.x;
+                }
+            }
+    check(shifted, "which isn't always where the ordinary one is");
+    c.frame = 79;
+    c.anchorFrame = 40;
+    std::vector<CharPose> poses = restPoses(s);
+    poses[0].heading = Heading::Up;
+    check(buildScene(s, poses, mem.data(), {320, 320, 96, true}).at(0).front == 39, "the last pose from behind");
+    c.facingOffset = 0;
+    check(buildScene(s, poses, mem.data(), {320, 320, 96, true}).at(0).front == 79, "one facing: its own number");
+    c.frame = -0x52;
+    check(buildScene(s, poses, mem.data(), {320, 320, 96, true}).at(0).heading == Heading::None, "smoke has none");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -317,6 +369,7 @@ int main(int argc, char** argv) {
     markerAboveView(mem);
     sameSpot(mem);
     nearTheBottom(mem);
+    headings(s, mem);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

@@ -11,6 +11,12 @@ using recomp::ViewSnapshot;
 
 namespace {
 constexpr int CANVAS_H = 200 * SY;
+
+// The same pose facing us.
+int frontFrame(const ViewSnapshot::Ch& c, int frame) {
+    const int away = c.baseFrame + c.facingOffset;
+    return c.facingOffset > 0 && frame >= away && frame < away + c.facingOffset ? frame - c.facingOffset : frame;
+}
 }  // namespace
 
 int inBetween(double progress, int count) {
@@ -37,8 +43,9 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
     const int canvasW = view.width * SX;
     auto add = [&](Piece::Kind kind, Art art, int index, int x, int y, int w, int h, bool mirrored,
                    int from = -1, double progress = 1, double step = 1, int before = -1) {
-        if (x + w <= 0 || x >= canvasW || y + h <= 0 || y >= CANVAS_H) return;
+        if (x + w <= 0 || x >= canvasW || y + h <= 0 || y >= CANVAS_H) return false;
         out.push_back({kind, art, index, x, y, w, h, mirrored, from, progress, step, before});
+        return true;
     };
     auto cubeAt = [&](int mx, int my, int layer, uint8_t c) {
         // 0080:49A9, as in renderWorld
@@ -117,9 +124,19 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
                     continue;
                 }
                 const int shift = (view.centreSprites && c.frame >= 0) ? spriteShift(mem, s, p.idx) : 0;
-                add(Piece::Sprite, art, index, view.originX + int(std::lround(SX * p.px)) + shift * SX,
-                    view.originY + int(std::lround(SY * p.py)), 16 * SX, 16 * SY, c.mirrored,
-                    pose.fromFrame, pose.progress, pose.step, pose.before);
+                const int x = view.originX + int(std::lround(SX * p.px));
+                const bool shown =
+                    add(Piece::Sprite, art, index, x + shift * SX, view.originY + int(std::lround(SY * p.py)), 16 * SX,
+                        16 * SY, c.mirrored, pose.fromFrame, pose.progress, pose.step, pose.before);
+                if (!shown || art != Art::Man || pose.heading == Heading::None) continue;
+                Piece& piece = out.back();
+                const int ahead = view.centreSprites ? standingShift(mem, s, c.baseFrame) : 0;
+                piece.heading = pose.heading;
+                // Side is mirrored for left; up and down never are.
+                piece.headingX = x + (pose.heading == Heading::Left ? -ahead : ahead) * SX;
+                piece.front = frontFrame(c, index);
+                piece.frontFrom = frontFrame(c, pose.fromFrame);
+                piece.frontBefore = frontFrame(c, pose.before);
             }
             if (cell[2] != 0xFF) cubeAt(mx, my, 2, animated(cell[2]));
         }

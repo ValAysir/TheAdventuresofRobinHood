@@ -27,6 +27,9 @@ namespace rh {
 void renderWorld(uint8_t* dst, int dw, int dh, int ox, int oy, const uint8_t* mem,
                  const recomp::ViewSnapshot& s, bool onlyView, bool centreSprites = false);
 
+// The shift that centres a facing by its standing frame, seen as it is drawn.
+int standingShift(const uint8_t* mem, const recomp::ViewSnapshot& s, int frame);
+
 // The horizontal shift centreSprites gives character idx, in original pixels.
 int spriteShift(const uint8_t* mem, const recomp::ViewSnapshot& s, int idx);
 

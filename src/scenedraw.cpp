@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "report.h"
@@ -73,6 +74,11 @@ int cacheId(size_t slot) { return int(slot < HD_SLOTS ? slot - CUBES : slot - HD
 bool isMan(size_t slot) { return slot >= HD_SLOTS || (slot >= size_t(CUBES) && slot < size_t(CUBES + MEN)); }
 static_assert(MEN == ArtCache::FRAMES);
 
+// The frames of each view, before the in-betweens.
+constexpr int KEYS = MEN * VIEWS;
+int keyId(View view, int frame) { return int(view) * MEN + frame; }
+View viewOfKey(int id) { return View(id / MEN); }
+
 std::vector<uint32_t> argbPixels(const Image& img) {
     std::vector<uint32_t> px(size_t(img.w) * size_t(img.h));
     const uint8_t* src = img.rgba.data();
@@ -130,9 +136,9 @@ void SceneDraw::machineRestarted() {
 void SceneDraw::setArtPack(ArtPack* pack) {
     if (pack && pack != hdFrom_) {
         changes_.clear();
-        size_t slots = HD_SLOTS;
+        size_t slots = slotOf(KEYS);
         for (const ArtPack::Change& c : pack->changes()) {
-            changes_.push_back({c.from, c.to, c.count, slots});
+            changes_.push_back({c.from, c.to, c.count, c.view, slots});
             slots += size_t(c.count);
         }
         dropHd(0, hd_.size());
@@ -144,8 +150,8 @@ void SceneDraw::setArtPack(ArtPack* pack) {
 }
 
 void SceneDraw::startCache() {
-    std::vector<bool> frames(size_t(MEN), false);
-    for (int i = 0; i < MEN; ++i) frames[size_t(i)] = hdFrom_->hasMan(i);
+    std::vector<bool> frames(size_t(KEYS), false);
+    for (int i = 0; i < KEYS; ++i) frames[size_t(i)] = hdFrom_->hasMan(i % MEN, viewOfKey(i));
     cache_.reset(frames, hdFrom_->changes(), artLimit_ / MAN_BYTES);
     betweensFailed_ = false;
 }
@@ -160,41 +166,69 @@ void SceneDraw::dropHd(size_t from, size_t count) {
     hdFailed_ = false;
 }
 
+// The frame a character is at: the one for his heading if the pack has a file for
+// it, loaded or not, else the ordinary one. As cache_ numbers them.
+int SceneDraw::keyOf(const Piece& p) const {
+    if (pack_ && p.heading != Heading::None && p.front >= 0)
+        if (const int id = keyId(viewOf(p.heading), p.front); cache_.has(id)) return id;
+    return p.index;
+}
+
 // The step or change of frame a character is in the middle of, if the pack has pictures for it.
 SceneDraw::Playing SceneDraw::playingOf(const Piece& p) const {
     if (!pack_ || p.art != Art::Man) return {nullptr, 1};
-    auto find = [&](int from, double progress) -> const Change* {
+    auto find = [&](View view, int from, int to, double progress) -> const Change* {
         if (from < 0 || progress >= 1) return nullptr;
-        const auto at = std::lower_bound(changes_.begin(), changes_.end(), std::pair(from, p.index),
-                                         [](const Change& c, const std::pair<int, int>& wanted) {
-                                             return std::pair(c.from, c.to) < wanted;
+        const auto wanted = std::tuple(view, from, to);
+        const auto at = std::lower_bound(changes_.begin(), changes_.end(), wanted,
+                                         [](const Change& c, const std::tuple<View, int, int>& w) {
+                                             return std::tuple(c.view, c.from, c.to) < w;
                                          });
-        return at != changes_.end() && at->from == from && at->to == p.index ? &*at : nullptr;
+        return at != changes_.end() && std::tuple(at->view, at->from, at->to) == wanted ? &*at : nullptr;
     };
-    if (const Change* const step = find(p.index, p.step)) return {step, p.step};
-    return {find(p.from, p.progress), p.progress};
+    const View view = viewOfKey(keyOf(p));
+    const int now = view == View::Own ? p.index : p.front;
+    if (const Change* const step = find(view, now, now, p.step)) return {step, p.step};
+    // For a heading only if it has both frames. A turn away or back is no change there.
+    if (view != View::Own && p.from >= 0 && cache_.has(keyId(view, p.frontFrom)))
+        return {p.frontFrom == p.front ? nullptr : find(view, p.frontFrom, p.front, p.progress), p.progress};
+    return {find(View::Own, p.from, p.index, p.progress), p.progress};
 }
 
 SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
-    const size_t slot = hdSlot(p.art, p.index);
+    const int key = p.art == Art::Man ? keyOf(p) : 0;
+    const View view = viewOfKey(key);
+    const size_t slot = p.art == Art::Man ? slotOf(key) : hdSlot(p.art, p.index);
     SDL_Texture* const own = hdTexture(slot);
+    auto frame = [&](View of, int number, int index) {
+        const size_t at = slotOf(keyId(of, number));
+        return Shown{hdTexture(at), index, at, of};
+    };
     const auto [change, progress] = playingOf(p);
     if (change) {
         const int n = inBetween(progress, change->count);
         if (n >= 1 && n <= change->count) {
             const size_t between = change->slot + size_t(n - 1);
-            if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between};
+            if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between, change->view};
         }
         // One of the two frames: the nearer, unless only the other is painted.
-        SDL_Texture* const from = hdTexture(hdSlot(Art::Man, change->from));
-        if (from && (progress < 0.5 || !own)) return {from, change->from, hdSlot(Art::Man, change->from)};
+        const Shown from = frame(change->view, change->from, change->view == View::Own ? change->from : p.index);
+        if (from.hd && (progress < 0.5 || !own)) return from;
     }
     // Not in yet: better the picture before it than the game's art.
-    if (!own && p.art == Art::Man && p.before >= 0 && awaited(p.index))
-        if (SDL_Texture* const before = hdTexture(hdSlot(Art::Man, p.before)))
-            return {before, p.before, hdSlot(Art::Man, p.before)};
-    if (!own && change && progress < 0.5) return {nullptr, change->from, hdSlot(Art::Man, change->from)};
-    return {own, p.index, slot};
+    if (!own && p.art == Art::Man && awaited(key)) {
+        if (view != View::Own && p.frontBefore >= 0)
+            if (const Shown before = frame(view, p.frontBefore, p.before); before.hd) return before;
+        if (view != View::Own)
+            if (const Shown ordinary = frame(View::Own, p.index, p.index); ordinary.hd) return ordinary;
+        if (p.before >= 0)
+            if (const Shown before = frame(View::Own, p.before, p.before); before.hd) return before;
+    }
+    // The game's art has no pictures for headings.
+    if (!own && change && change->view == View::Own && progress < 0.5)
+        return {nullptr, change->from, hdSlot(Art::Man, change->from)};
+    if (!own && view != View::Own) return frame(View::Own, p.index, p.index);
+    return {own, p.index, slot, view};
 }
 
 void SceneDraw::markDrawn(const Shown& shown) {
@@ -230,7 +264,7 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     };
     // False if there is no more time or room.
     auto loadMan = [&](int id, bool inView, auto&& ask) {
-        const bool between = id >= MEN;
+        const bool between = id >= KEYS;
         if (!cache_.pending(id)) return true;
         if (hdFailed_ || timeIsUp()) return false;
         if (between && betweensFailed_) {
@@ -254,17 +288,17 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
         else cache_.failed(id);
         return true;
     };
-    auto askMan = [&](int id) { return [this, id] { return pack_->man(id); }; };
+    auto askMan = [&](int id) { return [this, id] { return pack_->man(id % MEN, viewOfKey(id)); }; };
     auto loadBetween = [&](const Change& c, int n, bool inView) {
-        return loadMan(cacheId(c.slot) + n - 1, inView, [&] { return pack_->between(c.from, c.to, n); });
+        return loadMan(cacheId(c.slot) + n - 1, inView, [&] { return pack_->between(c.from, c.to, n, c.view); });
     };
 
     // What is on screen now must not make room for something else.
     for (const Piece& p : pieces) {
         if (p.kind != Piece::Sprite || p.art != Art::Man) continue;
-        cache_.drawn(p.index);
+        cache_.drawn(keyOf(p));
         if (const Change* const c = playingOf(p).change) {
-            cache_.drawn(c->from);
+            cache_.drawn(keyId(c->view, c->from));
             cache_.playing(cacheId(c->slot), c->count);
         }
         markDrawn(pictureOf(p));
@@ -273,8 +307,13 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     for (const Piece& p : pieces) {
         if (p.kind != Piece::Sprite) continue;
         if (p.art == Art::Man) {
-            loadMan(p.index, true, askMan(p.index));
-            if (const Change* const c = playingOf(p).change) loadMan(c->from, true, askMan(c->from));
+            const int key = keyOf(p);
+            loadMan(key, true, askMan(key));
+            if (key != p.index && !hdTexture(slotOf(key))) loadMan(p.index, true, askMan(p.index));  // a bad file
+            if (const Change* const c = playingOf(p).change) {
+                const int from = keyId(c->view, c->from);
+                loadMan(from, true, askMan(from));
+            }
         } else {
             load(hdSlot(p.art, p.index),
                  [&] { return p.art == Art::Cube ? pack_->cube(season_, p.index) : pack_->icon(p.index); });
@@ -291,7 +330,7 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
                 if (!now || n == due) loadBetween(*c, n, true);
         }
     for (int id; (id = cache_.next()) >= 0;) {
-        if (id < MEN) {
+        if (id < KEYS) {
             if (!loadMan(id, false, askMan(id))) break;
             continue;
         }
@@ -433,18 +472,20 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(renderer_, beam.r, beam.g, beam.b, beam.a);
     for (const Piece& p : pieces) {
-        const SDL_Rect dst{p.x, p.y, p.w, p.h};
+        SDL_Rect dst{p.x, p.y, p.w, p.h};
         if (p.kind == Piece::Beam) {
             drawn &= SDL_RenderFillRect(renderer_, &dst) == 0;
             continue;
         }
         const Shown shown = pictureOf(p);
         if (shown.hd) {
-            drawn &= copyHd(shown.hd, {0, 0, p.w, p.h}, dst, p.mirrored);
+            const bool ordinary = shown.view == View::Own;
+            if (!ordinary) dst.x = p.headingX;
+            drawn &= copyHd(shown.hd, {0, 0, p.w, p.h}, dst, ordinary ? p.mirrored : p.heading == Heading::Left);
             if (p.art == Art::Man) markDrawn(shown);
             continue;
         }
-        if (p.art == Art::Man && (awaited(p.index) || awaited(shown.index))) ++waiting_;
+        if (p.art == Art::Man && (awaited(keyOf(p)) || awaited(p.index) || awaited(shown.index))) ++waiting_;
         const SDL_Rect src = atlasRect(p.art, shown.index, p.mirrored);
         drawn &= SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst) == 0;
     }

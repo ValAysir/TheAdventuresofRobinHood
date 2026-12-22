@@ -44,6 +44,11 @@ struct Piece {
     double progress = 1;
     double step = 1;      // a character's move, as in CharPose
     int before = -1;      // as in CharPose
+    // A character walking straight, which a pack may have pictures for. They are
+    // numbered by the frames facing us and stand at headingX instead of x.
+    Heading heading = Heading::None;
+    int headingX = 0;
+    int front = -1, frontFrom = -1, frontBefore = -1;  // index, from and before as numbered there
 };
 
 struct SceneView {

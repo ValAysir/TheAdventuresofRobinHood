@@ -116,6 +116,7 @@ public:
             seams(m);
             artPacks(m);
             inBetweens(m);
+            headings(m);
             m.requestQuit();
         }
     }
@@ -741,6 +742,170 @@ private:
         // A pack without any draws as if there were no such thing.
         stage_->setArtPack(&keys);
         for (const double progress : {0.0, 0.3, 0.9}) check(show(man(21, false, 20, progress)) == TO, "a pack without any");
+        stage_->setArtPack(nullptr);
+        std::filesystem::remove_all(top);
+    }
+
+    // One character walking straight: from which folder his picture comes, and where it stands.
+    void headings(Machine& m) {
+        const std::filesystem::path top = std::filesystem::temp_directory_path() / "rh scenedraw headings";
+        std::filesystem::remove_all(top);
+        // Red tells the picture; the left half is darker in green than the right.
+        auto save = [&](const std::string& name, int red, int w = 80) {
+            png::Bytes px;
+            for (int k = 0; k < w * 96; ++k)
+                for (const int v : {red, k % w < 40 ? 10 : 200, 0, 255}) px.push_back(uint8_t(v));
+            png::save(top / name, png::encode(w, 96, 8, 6, px));
+        };
+        // Ordinary: 0-3 are 100-103, from behind (40 on) 140-143. Side 20-, up 30-, down 50-.
+        auto ordinary = [&](const std::string& chars) {
+            for (int k = 0; k < 4; ++k) {
+                save(chars + "00" + std::to_string(k) + ".png", 100 + k);
+                save(chars + "04" + std::to_string(k) + ".png", 140 + k);
+            }
+            for (const char* name : {"001-002", "041-042", "001-003", "003-001", "001-041", "001-001"})
+                save(chars + name + "/1.png", 110 + name[2] - '0' + (name[1] - '0') * 10);
+        };
+        ordinary("full/characters/");
+        save("full/tiles/spring/05.png", 1);  // the wrong size
+        for (const auto& [folder, red] : {std::pair("side/", 20), std::pair("up/", 30), std::pair("down/", 50)}) {
+            const std::string at = std::string("full/characters/") + folder;
+            for (int k = 0; k < 3; ++k) save(at + "00" + std::to_string(k) + ".png", red + k);
+            save(at + "001-002/1.png", red + 5);
+            save(at + "001-002/2.png", red + 6);
+            save(at + "000-000/1.png", red + 7);
+            save(at + "001-003/1.png", red + 8);  // no 003: never used
+        }
+        ordinary("bad/characters/");
+        save("bad/characters/side/001.png", 21, 81);
+        save("bad/characters/side/002.png", 22);
+
+        const Palette pal = frame_.palette;
+        constexpr int X = 300, HEADING_X = 325;
+        auto man = [&](Heading h, int index, int from = -1, double progress = 1, bool mirrored = false) {
+            auto front = [](int f) { return f >= 40 ? f - 40 : f; };
+            Piece p{Piece::Sprite, Art::Man, index, X, 300, 80, 96, mirrored, from, progress};
+            p.heading = h;
+            p.headingX = HEADING_X;
+            p.front = front(index);
+            p.frontFrom = front(from);
+            return p;
+        };
+        struct Seen { int red, x; bool mirrored; };
+        const Pixels bare = drawBare(m, pal, {});
+        auto look = [&](const std::vector<Piece>& pieces) {
+            const Pixels got = drawBare(m, pal, pieces);
+            for (const int x : {X, HEADING_X}) {
+                const uint32_t first = got.empty() ? 0 : got[size_t(300 * CANVAS_W + x)];
+                const bool mirrored = (first >> 8 & 255) == 200;
+                bool whole = !got.empty();
+                for (int y = 0; y < 96; ++y)
+                    for (int k = 0; k < 80; ++k) {
+                        const uint32_t green = (k < 40) != mirrored ? 10 : 200;
+                        whole &= got[size_t((300 + y) * CANVAS_W + x + k)] == (0xFF000000u | (first & 0xFF0000) | green << 8);
+                    }
+                // Nothing on either side of it.
+                const size_t beside = size_t(300 * CANVAS_W + x);
+                whole = whole && got[beside - 1] == bare[beside - 1] && got[beside + 80] == bare[beside + 80];
+                if (whole) return Seen{int(first >> 16 & 255), x, mirrored};
+            }
+            return Seen{-1, 0, false};
+        };
+        auto is = [&](const Piece& p, int red, bool straight, const char* what) {
+            const Seen got = look({p});
+            const bool ok = got.red == red && got.x == (straight ? HEADING_X : X) &&
+                            got.mirrored == (straight ? p.heading == Heading::Left : p.mirrored);
+            if (!ok) std::printf("  picture %d at %d, mirrored %d, not %d\n", got.red, got.x, got.mirrored, red);
+            check(ok, what);
+        };
+
+        openCubes(m, 0);
+        newView(m);
+        ArtPack full((top / "full").u8string()), bad((top / "bad").u8string());
+        stage_->setArtBudget(1e9);
+        stage_->setArtPack(&full);
+        for (const bool mirrored : {false, true})
+            for (const int facing : {0, 40}) {
+                for (const auto& [h, red] : {std::pair(Heading::Right, 20), std::pair(Heading::Left, 20),
+                                             std::pair(Heading::Up, 30), std::pair(Heading::Down, 50)}) {
+                    is(man(h, facing + 1, -1, 1, mirrored), red + 1, true, "a heading's own frame, either facing");
+                    is(man(h, facing + 2, facing + 1, 0.1, mirrored), red + 1, true, "a change begins with its old frame");
+                    is(man(h, facing + 2, facing + 1, 0.4, mirrored), red + 5, true, "then its first picture");
+                    is(man(h, facing + 2, facing + 1, 0.7, mirrored), red + 6, true, "and its second");
+                    is(man(h, facing + 1, facing + 2, 0.1, mirrored), red + 1, true, "no folder: straight to the new frame");
+                    Piece step = man(h, facing, facing + 1, 0.4, mirrored);
+                    step.step = 0.6;
+                    is(step, red + 7, true, "a step without a change");
+                    is(man(h, 41 - facing, 1 + facing, 0.6, mirrored), red + 1, true, "a turn away changes nothing");
+                    // Frame 3 isn't painted for headings.
+                    is(man(h, facing + 3, -1, 1, mirrored), 103 + facing, false, "not painted: the ordinary frame");
+                    is(man(h, 3, 1, 0.6, mirrored), 111, false, "a change to it is ordinary");
+                    is(man(h, 1, 3, 0.6, mirrored), 113, false, "and the way back");
+                    is(man(h, 1, 3, 1, mirrored), red + 1, true, "which ends on the heading's frame");
+                }
+                is(man(Heading::None, facing + 1, -1, 1, mirrored), 101 + facing, false, "no heading: ordinary");
+            }
+        const Piece walking = man(Heading::Right, 2, 1, 0.4), standing = man(Heading::Up, 41);
+        check(drawBare(m, pal, {walking}) != drawOriginal(m, pal, {walking}, &full), "F8 switches it off");
+        check(drawOriginal(m, pal, {walking}, &full) == drawOriginal(m, pal, {man(Heading::None, 2)}, &full),
+              "to the game's own picture in its own place");
+        stage_->setArtBudget(0);
+        is(walking, 25, true, "and on again, still loaded");
+        stage_->targetsReset();
+        stage_->machineRestarted();
+        openCubes(m, 2);
+        newView(m);
+        is(standing, 31, true, "after a quick load and in another season");
+        openCubes(m, 0);
+        newView(m);
+
+        // One file a frame: what decides the view is what the pack has, not what is loaded.
+        const Piece tile{Piece::Sprite, Art::Cube, 5, 900, 700, 160, 192, false};
+        stage_->devicesReset();
+        check(look({tile, walking}).red == -1, "first the (bad) tile: nothing for the character yet");
+        check(look({tile, walking}).red == 22, "the heading's new frame");
+        check(look({tile, walking}).red == 21, "the nearer, old one");
+        check(look({tile, walking}).red == 25, "then the picture between them, all from the heading's folder");
+        stage_->devicesReset();
+        stage_->setArtBudget(1e9);
+        is(man(Heading::Right, 1), 21, true, "a frame of side");
+        stage_->setArtBudget(0);
+        ArtPack slow((top / "full").u8string());
+        stage_->setArtPack(&slow);
+        is(man(Heading::Right, 1), 21, true, "one is in");
+        Piece next = man(Heading::Right, 2);
+        next.before = next.frontBefore = 1;
+        drawBare(m, pal, {});
+        const Seen kept = look({tile, next});  // the bad tile takes this frame's time
+        check(kept.red == 21 && kept.x == HEADING_X && stage_->waiting() == 0, "the old frame until the new one is in");
+        is(next, 22, true, "then the new one");
+        ArtPack turned((top / "full").u8string());
+        stage_->setArtPack(&turned);
+        is(man(Heading::None, 1), 101, false, "the ordinary frame is in");
+        Piece up = man(Heading::Up, 1);
+        const Seen old = look({tile, up});
+        check(old.red == 101 && old.x == X && stage_->waiting() == 0, "it stays until the heading's is in, not the original");
+        is(up, 31, true, "which follows");
+
+        // A file that can't be used: the ordinary frame, in its place.
+        stage_->setArtBudget(1e9);
+        stage_->setArtPack(&bad);
+        is(man(Heading::Left, 1), 101, false, "a bad file: the ordinary frame");
+        is(man(Heading::Left, 2), 22, true, "the next one is good");
+        check(bad.problems() == 1, "tried once");
+
+        // They count towards the limit like the others.
+        constexpr size_t LIMIT = 4 * 80 * 96 * 4;
+        stage_->setArtLimit(LIMIT);
+        ArtPack little((top / "full").u8string());
+        stage_->setArtPack(&little);
+        for (int round = 0; round < 3; ++round)
+            for (const auto& [h, red] : {std::pair(Heading::Right, 20), std::pair(Heading::Up, 30), std::pair(Heading::None, 100)}) {
+                stage_->setCast({{0, 79, 39}}, 3);
+                is(man(h, 1), red + 1, h != Heading::None, "with little memory whoever is in view has a picture");
+                check(stage_->artBytes() <= LIMIT, "never more than the limit");
+            }
+        stage_->setArtLimit(size_t(256) << 20);
         stage_->setArtPack(nullptr);
         std::filesystem::remove_all(top);
     }

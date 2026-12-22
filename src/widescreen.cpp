@@ -47,16 +47,19 @@ float feetCentre(const uint8_t* px) {
 
 // Shift that puts the feet of the facing's standing frame at the box centre
 // (7.5); mirrored frames need the opposite shift.
-int spriteShift(const uint8_t* mem, const ViewSnapshot& s, int idx) {
-    const auto& c = s.chars[size_t(idx)];
-    if (c.parent >= 0 && c.parent != idx) return spriteShift(mem, s, c.parent) * (c.mirrored == s.chars[size_t(c.parent)].mirrored ? 1 : -1);
-    if (c.anchorFrame < 0 || c.frame < 0) return 0;
-    const int f = c.anchorFrame;
+int standingShift(const uint8_t* mem, const ViewSnapshot& s, int f) {
+    if (f < 0) return 0;
     const uint8_t* src = f < 0xF0 ? mem + s.men + f * 256 : (f - 0xF0 < 240 ? mem + s.men2 + (f - 0xF0) * 256 : nullptr);
     if (!src) return 0;
     const float a = feetCentre(src);
-    if (a < 0) return 0;
-    const int shift = std::clamp(int(std::lround(7.5f - a)), -6, 6);
+    return a < 0 ? 0 : std::clamp(int(std::lround(7.5f - a)), -6, 6);
+}
+
+int spriteShift(const uint8_t* mem, const ViewSnapshot& s, int idx) {
+    const auto& c = s.chars[size_t(idx)];
+    if (c.parent >= 0 && c.parent != idx) return spriteShift(mem, s, c.parent) * (c.mirrored == s.chars[size_t(c.parent)].mirrored ? 1 : -1);
+    if (c.frame < 0) return 0;
+    const int shift = standingShift(mem, s, c.anchorFrame);
     return c.mirrored ? -shift : shift;
 }
 

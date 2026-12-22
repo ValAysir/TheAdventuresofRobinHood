@@ -78,13 +78,15 @@ private:
     void startCache();
     void loadHd(const std::vector<Piece>& pieces);
     SDL_Texture* hdTexture(size_t slot) const { return pack_ ? hd_[slot].texture.get() : nullptr; }
-    struct Change { int from, to, count; size_t slot; };  // of its first in-between, in hd_
+    struct Change { int from, to, count; View view; size_t slot; };  // of its first in-between, in hd_
     struct Playing { const Change* change; double progress; };  // change nullptr: nothing
     Playing playingOf(const Piece& p) const;
-    struct Shown { SDL_Texture* hd; int index; size_t slot; };  // hd nullptr: the game's art, with this index
+    int keyOf(const Piece& p) const;
+    // hd nullptr: the game's art, with this index. view: whose picture it is, so how it is placed.
+    struct Shown { SDL_Texture* hd; int index; size_t slot; View view = View::Own; };
     Shown pictureOf(const Piece& p) const;
-    // The pack has this character frame, and it is still to be loaded.
-    bool awaited(int frame) const { return pack_ && !hdFailed_ && cache_.pending(frame); }
+    // The pack has this character frame (as cache_ numbers them), and it is still to be loaded.
+    bool awaited(int key) const { return pack_ && !hdFailed_ && cache_.pending(key); }
     void markDrawn(const Shown& shown);
     void fail();
 
@@ -99,13 +101,13 @@ private:
     bool anyExtras_ = false;
 
     // The pack's pieces, a texture each: tiles (of season_), characters, icons,
-    // backdrop, in-betweens. What is loaded of the characters is up to cache_.
+    // backdrop, characters walking straight, in-betweens. What is loaded of the characters is up to cache_.
     struct HdPiece {
         Texture texture;  // none: the game's art is shown
         bool tried = false;  // not for characters
     };
     std::vector<HdPiece> hd_;
-    std::vector<Change> changes_;  // the pack's, by from, then to
+    std::vector<Change> changes_;  // the pack's, by view, from, then to
     ArtCache cache_;
     size_t artLimit_ = size_t(256) << 20;
     int waiting_ = 0;

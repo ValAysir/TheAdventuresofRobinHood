@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -209,12 +210,24 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     Glide glide;
     glide.setEnabled(opt.smoothMotion);
     // Where the characters are drawn now. Counts the changes of frame on the
-    // way: how often each was seen, Robin's (true) apart from the others'.
-    std::map<std::pair<bool, std::pair<int, int>>, int> frameChanges;
+    // way: how often each was seen, Robin's apart from the others', and by the
+    // pictures for his heading ("side", "up", "down" or "").
+    struct SeenChange {
+        bool robin;
+        int from, to;
+        std::string view;
+        bool operator<(const SeenChange& o) const {
+            return std::tie(robin, from, to, view) < std::tie(o.robin, o.from, o.to, o.view);
+        }
+    };
+    std::map<SeenChange, int> frameChanges;
     auto posesNow = [&](recomp::Machine& m, double dt) -> const std::vector<CharPose>& {
         const std::vector<CharPose>& poses = glide.update(m.viewSnapshot(), dt);
         const size_t robin = m.ds16(0x0004);
-        for (const Glide::Change& c : glide.changed()) ++frameChanges[{c.who == robin, {c.from, c.to}}];
+        for (const Glide::Change& c : glide.changed()) {
+            const bool his = c.who == robin;
+            ++frameChanges[{his, c.from, c.to, his ? viewName(viewOf(c.heading)) : ""}];
+        }
         return poses;
     };
     std::vector<uint8_t> uiOnBlack, uiOnWhite, uiMask;  // the UI layer, see drawStage
@@ -723,8 +736,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 std::vector<std::pair<int, std::string>> lines;
                 for (const auto& [change, count] : frameChanges) {
                     char line[64];
-                    std::snprintf(line, sizeof line, "[frames] %03d-%03d %d%s", change.second.first,
-                                  change.second.second, count, change.first ? " Robin" : "");
+                    std::snprintf(line, sizeof line, "[frames] %03d-%03d %d%s%s%s", change.from, change.to, count,
+                                  change.robin ? " Robin" : "", change.view.empty() ? "" : " ", change.view.c_str());
                     lines.push_back({count, line});
                 }
                 std::stable_sort(lines.begin(), lines.end(),
