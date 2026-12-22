@@ -76,8 +76,9 @@ pictures between two frames. For the change from frame 001 to frame 002, make th
 `characters/001-002` with `1.png`, `2.png` and so on in it:
 
 * Folder names have three digits, a dash and three digits. File names have no leading zeros.
-* Use 1 to 12 pictures. Number them from 1 without a gap: those after a gap aren't used, and
-  the log says so.
+* Use 5 to 8 pictures; 12 is the limit. A 60 Hz screen draws about 13 frames during one change,
+  so with more than 8 most pictures show for a single frame and some may be skipped.
+* Number them from 1 without a gap: those after a gap aren't used, and the log says so.
 * They are spread evenly over the 0.22 seconds until the game's next frame. Five pictures show
   for about 0.04 seconds each: first frame 001, then 1 to 5, then frame 002.
 * 001-002 and 002-001 are different changes with a folder each. A walk that goes back and
@@ -85,7 +86,9 @@ pictures between two frames. For the change from frame 001 to frame 002, make th
 * Walking **away**, and each **other action**, uses other frame numbers, so each needs its own
   folders. So does **turning** between the front and the back view. The mirrored directions
   use the same pictures, mirrored; a turn to a mirrored direction has no in-betweens.
-* Paint frames 001 and 002 too. Without them the change starts and ends with the original art.
+* Paint frames 001 and 002 as well as the pictures between them. If you paint only one, its
+  pose flickers at the start of the change towards it, and the change away from it ends with
+  the original art. If you paint neither, every change starts and ends with the original art.
 
 Any change without a folder goes straight to the new frame, as before. So do characters who
 appear or jump to another place, and everyone with `--no-smooth-motion`.
@@ -102,7 +105,8 @@ The log (section 8) then has a line for each change, the most frequent first, su
 everybody else, in view or not.
 
 The pictures load in the background when the game starts, after the ones in view. Each takes
-60 KB of graphics memory: 2,000 of them take 123 MB.
+at least 60 KB of memory, so 2,000 of them take at least 123 MB: Windows may keep a second copy
+in ordinary memory besides the one in graphics memory.
 
 ## 6. Frame numbers
 
@@ -198,8 +202,11 @@ when a new game starts; the game can change the map as the story goes on.
 The game never stops because of a pack.
 
 A file is read, and a bad one logged, only when its piece first comes into view, so an empty
-log doesn't prove that the whole pack is good. (In-betweens are all read soon after the start.) With `--classic-graphics`, `--no-widescreen`
-or no graphics acceleration the pack isn't opened at all.
+log doesn't prove that the whole pack is good. In-betweens are the exception: they are all
+read soon after the start.
+
+With `--classic-graphics`, `--no-widescreen` or no graphics acceleration the pack isn't opened
+at all.
 
 * A file that is missing shows the original.
 * A file of the wrong size, or one that can't be read, shows the original, and the log gets
