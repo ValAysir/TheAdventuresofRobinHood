@@ -26,7 +26,8 @@ struct PadState {
 
 class ControllerScheme {
 public:
-    // Called once per frontend frame (~60 Hz). `dt` in seconds.
+    // Called once per frontend frame: 60 times a second, or once per refresh
+    // of the display (src/recomp/pacing.h). `dt` in seconds.
     void update(recomp::Machine& m, const PadState& pad, float dt);
     // Draw selection highlights onto the 320x200 frame (only while the
     // controller is the active input).

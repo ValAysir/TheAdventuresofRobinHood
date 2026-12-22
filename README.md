@@ -116,7 +116,7 @@ from milestones 1–2). Resize the window or go fullscreen and the view widens t
 |--------|--------|
 | `--classic-graphics` | the previous drawing, at the original resolution |
 | `--no-smooth-motion` | characters hop as in the original |
-| `--art-pack DIR` | full-colour art from `DIR` (without it: a folder `hd` next to the program) |
+| `--art-pack DIR` | full-colour art from `DIR` (without it: a folder `hd` next to the program); F8 switches between it and the original while playing |
 | `--no-art-pack` | original art only |
 | `--new-game` | start a new game instead of resuming the newest save |
 | `--no-calendar` | hide the Year / Season / Day panel |
@@ -154,7 +154,7 @@ pointer, A picks the place and B leaves.
 | Use an action | click the icon (then the character, for actions used on someone) |
 | Bow / look / portrait / crystal ball | Enter / Space / P / B |
 | Fullscreen | F11 / Alt+Enter |
-| Art pack on / off | F8 |
+| Art pack on / off (if there is one) | F8 |
 
 Moving the mouse brings back the original icon panel.
 
