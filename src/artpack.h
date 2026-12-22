@@ -4,6 +4,8 @@
 //   characters/000.png .. 479.png, icons/00.png .. 99.png   80 x 96
 //   characters/AAA-BBB/1.png .. 12.png   80 x 96, shown between frames AAA and BBB;
 //     AAA-AAA: while a character moves without a change of frame
+//   characters/side|up|down/...: the same two, for walking straight that way;
+//     numbered by the frames facing us, side facing right
 //   backdrop.png   1280 x 1200
 // Upper and lower case are the same (of two files that differ only in that, the
 // first by name). Any file may be missing. One that can't be used is skipped,
@@ -15,6 +17,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "heading.h"
 
 namespace rh {
 
@@ -36,15 +40,15 @@ public:
     // original. Valid until freeImages(), or until a tile of another season is
     // asked for: only one season's tiles are kept.
     const Image* cube(int cubesFile, int index);  // the n of CUBESn.GFX, 0..59
-    const Image* man(int index);                  // 0..479
-    bool hasMan(int index) const;                 // there is a file for it, good or bad
+    const Image* man(int index, View view = View::Own);  // 0..479
+    bool hasMan(int index, View view = View::Own) const;  // there is a file for it, good or bad
     const Image* icon(int index);                 // 0..99
     const Image* backdrop();
     // The changes of character frame that have in-between pictures (numbered
-    // 1..count without a gap), by from, then to. The same: a move without a change.
-    struct Change { int from, to, count; };
+    // 1..count without a gap), by view, from, then to. The same: a move without a change.
+    struct Change { int from, to, count; View view = View::Own; };
     const std::vector<Change>& changes() const { return changes_; }
-    const Image* between(int from, int to, int n);  // 1..count
+    const Image* between(int from, int to, int n, View view = View::Own);  // 1..count
     // Forget the decoded pictures. Asked for again, they are read again.
     void freeImages();
 

@@ -6,6 +6,7 @@
 #include <exception>
 #include <fstream>
 #include <iterator>
+#include <tuple>
 
 #include "report.h"
 
@@ -67,10 +68,21 @@ std::string numbered(const std::string& folder, int index, int digits) {
     return folder + "/" + name;
 }
 
-std::string betweenName(int from, int to, int n) {
+// "characters/", or "characters/side/" and so on.
+std::string viewFolder(View view) {
+    return view == View::Own ? "characters/" : std::string("characters/") + viewName(view) + "/";
+}
+
+std::string manName(int index, View view) {
+    std::string folder = viewFolder(view);
+    folder.pop_back();
+    return numbered(folder, index, 3);
+}
+
+std::string betweenName(int from, int to, int n, View view) {
     char name[40];
-    std::snprintf(name, sizeof name, "characters/%03d-%03d/%d.png", from, to, n);
-    return name;
+    std::snprintf(name, sizeof name, "%03d-%03d/%d.png", from, to, n);
+    return viewFolder(view) + name;
 }
 
 // AAA-BBB: two character frames, or the same one twice.
@@ -83,13 +95,30 @@ bool parseChange(const std::string& name, int& from, int& to) {
     return from < 480 && to < 480;
 }
 
-// "characters/AAA-BBB/N.png"
-bool isBetween(const std::string& key) {
-    int from = 0, to = 0;
-    if (key.compare(0, 11, "characters/") != 0 || !parseChange(key.substr(11, 7), from, to)) return false;
+// The folder in characters/ that has a view's pictures; Own if it isn't one.
+View folderView(const std::string& name) {
+    for (const View view : {View::Side, View::Up, View::Down})
+        if (name == viewName(view)) return view;
+    return View::Own;
+}
+
+// Whose pictures a file in characters/ is one of.
+View viewIn(const std::string& key) {
+    return key.compare(0, 11, "characters/") == 0 ? folderView(key.substr(11, key.find('/', 11) - 11)) : View::Own;
+}
+
+// "characters/AAA-BBB/N.png", or the same in a view's folder. count is left alone.
+bool isBetween(const std::string& key, ArtPack::Change& change) {
+    if (key.compare(0, 11, "characters/") != 0) return false;
+    change.view = viewIn(key);
+    if (!parseChange(key.substr(viewFolder(change.view).size(), 7), change.from, change.to)) return false;
     for (int n = 1; n <= ArtPack::MAX_BETWEENS; ++n)
-        if (key == betweenName(from, to, n)) return true;
+        if (key == betweenName(change.from, change.to, n, change.view)) return true;
     return false;
+}
+bool isBetween(const std::string& key) {
+    ArtPack::Change change{0, 0, 0};
+    return isBetween(key, change);
 }
 
 // The name of one of the pieces in artpack.h.
@@ -103,6 +132,8 @@ bool isPiece(const std::string& key) {
     };
     for (const char* season : SEASON)
         if (oneOf(std::string("tiles/") + season, 60, 2)) return true;
+    for (const View view : {View::Side, View::Up, View::Down})
+        if (oneOf(std::string("characters/") + viewName(view), 480, 3)) return true;
     return key == "backdrop.png" || oneOf("characters", 480, 3) || oneOf("icons", 100, 2) || isBetween(key);
 }
 
@@ -166,8 +197,10 @@ bool ArtPack::addFolder(const fs::path& folder, const std::string& key) {
         const bool isFolder = entry.is_directory(unreadable);
         // The only folders with pieces in them.
         int from = 0, to = 0;
+        const bool characters = key == "characters/" || (viewIn(key) != View::Own && key == viewFolder(viewIn(key)));
         if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons"
-                                     : key == "tiles/" || (key == "characters/" && parseChange(name, from, to))))
+                                     : key == "tiles/" || (characters && parseChange(name, from, to)) ||
+                                           (key == "characters/" && folderView(name) != View::Own)))
             addFolder(path, key + name + "/");
         else if (!isFolder && isPiece(key + name))
             files_.emplace(key + name, File{path, false, nullptr});
@@ -178,14 +211,13 @@ bool ArtPack::addFolder(const fs::path& folder, const std::string& key) {
 // Counts the in-betweens of each change, and forgets those after a gap.
 void ArtPack::findChanges() {
     for (auto it = files_.begin(); it != files_.end();) {
-        if (!isBetween(it->first)) {
+        Change change{0, 0, 0};
+        if (!isBetween(it->first, change)) {
             ++it;
             continue;
         }
-        const std::string folder = it->first.substr(0, 19);  // "characters/AAA-BBB/"
-        Change change{0, 0, 0};
-        parseChange(folder.substr(11, 7), change.from, change.to);
-        while (files_.count(betweenName(change.from, change.to, change.count + 1))) ++change.count;
+        const std::string folder = it->first.substr(0, it->first.rfind('/') + 1);  // "characters/AAA-BBB/"
+        while (files_.count(betweenName(change.from, change.to, change.count + 1, change.view))) ++change.count;
         bool gap = false;
         while (it != files_.end() && it->first.compare(0, folder.size(), folder) == 0) {
             const bool used = std::atoi(it->first.c_str() + folder.size()) <= change.count;
@@ -197,6 +229,9 @@ void ArtPack::findChanges() {
                      ".png, so the pictures after it aren't used").c_str());
         if (change.count > 0) changes_.push_back(change);
     }
+    std::sort(changes_.begin(), changes_.end(), [](const Change& a, const Change& b) {
+        return std::tie(a.view, a.from, a.to) < std::tie(b.view, b.from, b.to);
+    });
 }
 
 const Image* ArtPack::get(const std::string& key, int w, int h) {
@@ -225,7 +260,9 @@ const Image* ArtPack::get(const std::string& key, int w, int h) {
         file.rejected = true;
         ++problems_;
         logLine(("Art pack: " + key + ": " + why +
-                 (isBetween(key) ? ", showing the nearest frame" : ", using the original")).c_str());
+                 (isBetween(key)               ? ", showing the nearest frame"
+                  : viewIn(key) != View::Own ? ", using the ordinary frame"
+                                             : ", using the original")).c_str());
     }
     return file.image.get();
 }
@@ -240,11 +277,11 @@ const Image* ArtPack::cube(int cubesFile, int index) {
     return get(numbered(std::string("tiles/") + SEASON[cubesFile], index, 2), TILE_W, TILE_H);
 }
 
-const Image* ArtPack::man(int index) {
-    return index < 0 || index >= 480 ? nullptr : get(numbered("characters", index, 3), FRAME_W, FRAME_H);
+const Image* ArtPack::man(int index, View view) {
+    return index < 0 || index >= 480 ? nullptr : get(manName(index, view), FRAME_W, FRAME_H);
 }
 
-bool ArtPack::hasMan(int index) const { return files_.count(numbered("characters", index, 3)) > 0; }
+bool ArtPack::hasMan(int index, View view) const { return files_.count(manName(index, view)) > 0; }
 
 const Image* ArtPack::icon(int index) {
     return index < 0 || index >= 100 ? nullptr : get(numbered("icons", index, 2), FRAME_W, FRAME_H);
@@ -252,8 +289,8 @@ const Image* ArtPack::icon(int index) {
 
 const Image* ArtPack::backdrop() { return get("backdrop.png", BACKDROP_W, BACKDROP_H); }
 
-const Image* ArtPack::between(int from, int to, int n) {
-    return get(betweenName(from, to, n), FRAME_W, FRAME_H);  // any other name isn't in files_
+const Image* ArtPack::between(int from, int to, int n, View view) {
+    return get(betweenName(from, to, n, view), FRAME_W, FRAME_H);  // any other name isn't in files_
 }
 
 void ArtPack::freeImages() {

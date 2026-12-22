@@ -120,6 +120,27 @@ void order() {
     check(cache.next() == 0, "until a restart");
 }
 
+// Pictures for walking straight belong to whoever's front frames they are named after.
+void headings() {
+    constexpr int F = ArtCache::FRAMES, FIRST = F * VIEWS;
+    std::vector<bool> keys(size_t(FIRST), false);
+    for (const int id : {0, 1, 40, 41, 100, F + 0, F + 1, F + 41, 2 * F + 1, 3 * F + 100}) keys[size_t(id)] = true;
+    const std::vector<ArtPack::Change> changes = {
+        {0, 1, 1}, {40, 41, 1}, {100, 101, 1}, {0, 1, 2, View::Side}, {41, 40, 1, View::Side}, {1, 0, 1, View::Down}};
+    ArtCache cache;
+    cache.reset(keys, changes, 1000);
+    check(cache.has(F + 1) && !cache.has(2 * F) && cache.has(FIRST), "which pictures there are");
+    ViewSnapshot s;
+    s.chars = {person(0, 0, 0, 40), person(0, 0, 100, 0)};
+    cache.frame(0.02, {sheetRange(s, 0), sheetRange(s, 1)});
+    check(fill(cache) == Ids{0, 1, 40, 41, 100, F, F + 1, 2 * F + 1, 3 * F + 100,  // not F + 41, no front frame
+                             FIRST, FIRST + 1, FIRST + 3, FIRST + 4, FIRST + 6, FIRST + 2},
+          "everybody's frames, those for headings after them, then each one's in-betweens");
+    cache.reset(keys, changes, 9);
+    cache.frame(3, {sheetRange(s, 0), sheetRange(s, 1)});
+    check(fill(cache).size() == 9 && cache.next() == FIRST, "a heading's frame comes before in-betweens");
+}
+
 void limit() {
     ArtCache cache;
     cache.reset(all(), {}, 10);
@@ -348,6 +369,7 @@ int main() {
     ranges();
     cast();
     order();
+    headings();
     limit();
     twoSeconds();
     tooMany();

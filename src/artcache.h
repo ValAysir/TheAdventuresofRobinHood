@@ -11,7 +11,8 @@
 namespace rh {
 
 struct SheetRange {
-    int first, last;  // character frames, both included
+    int first, last;     // character frames, both included
+    int lastFront = -1;  // of those facing us, which a heading's pictures are named after; -1: last
     friend bool operator==(const SheetRange& a, const SheetRange& b) {
         return a.first == b.first && a.last == b.last;
     }
@@ -31,7 +32,8 @@ public:
     static constexpr double KEEP = 2;  // seconds a picture stays after it was last drawn
 
     // A new pack: pictures 0..479 are the frames (false: the pack has none), then
-    // come the in-betweens of `changes` in order. limit: pictures held at once.
+    // come those of each other View if `frames` goes on, 480 each, then the
+    // in-betweens of `changes` in order. limit: pictures held at once.
     void reset(const std::vector<bool>& frames, const std::vector<ArtPack::Change>& changes, size_t limit);
     void setLimit(size_t limit) { limit_ = limit; }
 
@@ -42,6 +44,7 @@ public:
     // count as drawn, or loading one would push out another before its turn.
     void playing(int first, int count);
 
+    bool has(int id) const { return pictures_[size_t(id)].exists; }  // in the pack, good or bad
     // In the pack, not loaded, and not known to be bad.
     bool pending(int id) const;
     // The next one to load in the background, -1 for none.
@@ -72,6 +75,7 @@ private:
 
     std::vector<Picture> pictures_;
     std::vector<ArtPack::Change> changes_;
+    int keys_ = FRAMES;              // the first in-between's id: those before it are frames
     std::vector<int> firstOf_;       // the id of each change's first in-between
     std::vector<SheetRange> cast_;
     std::vector<int> queue_;         // what the cast uses, the most important first

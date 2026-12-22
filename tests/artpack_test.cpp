@@ -226,6 +226,53 @@ void inBetweens(const fs::path& dir) {
     check(ArtPack((dir / "just").u8string()).empty(), "nothing before the gap: nothing usable");
 }
 
+void headings(const fs::path& dir) {
+    auto save = [&](const std::string& name, int n, int w = 80) {
+        png::save(dir / "characters" / name, solid(w, 96, {uint8_t(n), 2, 3, 255}));
+    };
+    save("001.png", 1);
+    save("001-002/1.png", 2);
+    save("Side/001.PNG", 11);
+    save("side/001-002/1.png", 12);
+    save("side/001-002/2.png", 13);
+    save("side/001-002/4.png", 99);  // after a gap
+    save("side/000-000/1.png", 14);
+    save("up/001.png", 21);
+    save("up/002.png", 22, 81);  // the wrong size
+    save("down/001-000/1.png", 31);
+    for (const char* name : {"left/001.png", "right/001.png", "side/480.png", "side/1.png", "side/up/001.png",
+                             "side/001-002/up/1.png", "001-002/side/1.png", "side/walk/1.png"})
+        save(name, 99);
+    const size_t lines = logged.size();
+    ArtPack pack(dir.u8string());
+    check(logged.size() == lines + 1 && logged.back().find("side/001-002/") != std::string::npos,
+          "headings: one line, for the gap");
+    const auto& all = pack.changes();
+    auto is = [&](size_t i, View view, int from, int to, int count) {
+        return i < all.size() && all[i].view == view && all[i].from == from && all[i].to == to && all[i].count == count;
+    };
+    check(all.size() == 4 && is(0, View::Own, 1, 2, 1) && is(1, View::Side, 0, 0, 1) && is(2, View::Side, 1, 2, 2) &&
+              is(3, View::Down, 1, 0, 1),
+          "headings: the changes by view");
+    auto shows = [](const Image* img, int n) { return isSolid(img, 80, 96, {uint8_t(n), 2, 3, 255}); };
+    check(shows(pack.man(1), 1) && shows(pack.man(1, View::Side), 11) && shows(pack.man(1, View::Up), 21) &&
+              !pack.man(1, View::Down),
+          "headings: each folder has its own frames");
+    check(pack.hasMan(1, View::Side) && !pack.hasMan(0, View::Side) && pack.hasMan(2, View::Up) &&
+              !pack.hasMan(2) && !pack.hasMan(1, View::Down) && !pack.hasMan(480, View::Side),
+          "headings: which there are");
+    check(shows(pack.between(1, 2, 1), 2) && shows(pack.between(1, 2, 2, View::Side), 13) &&
+              shows(pack.between(0, 0, 1, View::Side), 14) && !pack.between(1, 2, 1, View::Up) &&
+              !pack.between(1, 2, 4, View::Side) && shows(pack.between(1, 0, 1, View::Down), 31),
+          "headings: and its own in-betweens");
+    rejected(pack, [&] { return pack.man(2, View::Up); }, "headings: the wrong size");
+    check(logged.back().find("characters/up/002.png") != std::string::npos &&
+              logged.back().find("ordinary frame") != std::string::npos,
+          "headings: the log says what shows instead");
+    png::save(dir / "only/characters/up/000.png", solid(80, 96, {1, 2, 3, 255}));
+    check(!ArtPack((dir / "only").u8string()).empty(), "headings alone make a pack");
+}
+
 // A likely mistake, such as a pack one folder too deep: say so, once.
 void nothingUsable(const fs::path& dir) {
     const png::Bytes man = solid(80, 96, {1, 2, 3, 255});
@@ -280,6 +327,7 @@ int main() {
     names(top / "Names");
     clashes(top / "clashes");
     inBetweens(top / "in-betweens");
+    headings(top / "headings");
     nothingUsable(top / "too deep");
     unlistable(top / "shut");
     noFolder(top / "none");

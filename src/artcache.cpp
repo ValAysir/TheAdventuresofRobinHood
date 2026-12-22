@@ -1,6 +1,7 @@
 #include "artcache.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace rh {
 
@@ -17,7 +18,8 @@ SheetRange sheetRange(const ViewSnapshot& s, size_t who) {
     }
     int last = end - 1;
     if (c.frame >= 0 && c.frame < ArtCache::FRAMES) last = std::max(last, c.frame);
-    return {base, std::min(last, ArtCache::FRAMES - 1)};
+    last = std::min(last, ArtCache::FRAMES - 1);
+    return {base, last, c.facingOffset > 0 ? std::min(base + c.facingOffset - 1, last) : last};
 }
 
 std::vector<SheetRange> castNear(const ViewSnapshot& s, const std::vector<CharPose>& poses, const SceneView& view,
@@ -48,7 +50,8 @@ std::vector<SheetRange> castNear(const ViewSnapshot& s, const std::vector<CharPo
 }
 
 void ArtCache::reset(const std::vector<bool>& frames, const std::vector<ArtPack::Change>& changes, size_t limit) {
-    size_t count = size_t(FRAMES);
+    size_t count = frames.size();
+    keys_ = int(count);
     firstOf_.clear();
     for (const ArtPack::Change& c : changes) {
         firstOf_.push_back(int(count));
@@ -56,7 +59,7 @@ void ArtCache::reset(const std::vector<bool>& frames, const std::vector<ArtPack:
     }
     changes_ = changes;
     pictures_.assign(count, Picture());
-    for (size_t id = 0; id < count; ++id) pictures_[id].exists = id >= size_t(FRAMES) || frames[id];
+    for (size_t id = 0; id < count; ++id) pictures_[id].exists = id >= frames.size() || frames[id];
     held_ = 0;
     limit_ = limit;
     haveCandidates_ = false;
@@ -88,14 +91,20 @@ void ArtCache::queueUp() {
         queue_.push_back(id);
     };
     if (pictures_.empty()) return;
+    auto lastIn = [](const SheetRange& r, int view) { return view == 0 || r.lastFront < 0 ? r.last : r.lastFront; };
+    const int views = keys_ / FRAMES;
+    for (int view = 0; view < views; ++view)
+        for (const SheetRange& r : cast_)
+            for (int frame = r.first; frame <= lastIn(r, view); ++frame) add(view * FRAMES + frame);
     for (const SheetRange& r : cast_)
-        for (int id = r.first; id <= r.last; ++id) add(id);
-    for (const SheetRange& r : cast_) {
-        auto at = std::lower_bound(changes_.begin(), changes_.end(), r.first,
-                                   [](const ArtPack::Change& c, int from) { return c.from < from; });
-        for (; at != changes_.end() && at->from <= r.last; ++at)
-            for (int n = 0; n < at->count; ++n) add(firstOf_[size_t(at - changes_.begin())] + n);
-    }
+        for (int view = 0; view < views; ++view) {
+            auto at = std::lower_bound(changes_.begin(), changes_.end(), std::pair(View(view), r.first),
+                                       [](const ArtPack::Change& c, const std::pair<View, int>& wanted) {
+                                           return std::pair(c.view, c.from) < wanted;
+                                       });
+            for (; at != changes_.end() && at->view == View(view) && at->from <= lastIn(r, view); ++at)
+                for (int n = 0; n < at->count; ++n) add(firstOf_[size_t(at - changes_.begin())] + n);
+        }
 }
 
 void ArtCache::playing(int first, int count) {
@@ -121,7 +130,7 @@ bool ArtCache::goesBefore(int a, int b) const {
         const double ua = std::max(pa.drawn, pa.left), ub = std::max(pb.drawn, pb.left);
         return ua != ub ? ua < ub : a > b;
     }
-    if ((a < FRAMES) != (b < FRAMES)) return b < FRAMES;
+    if ((a < keys_) != (b < keys_)) return b < keys_;
     return pa.drawn != pb.drawn ? pa.drawn < pb.drawn : pa.place > pb.place;
 }
 
@@ -140,7 +149,7 @@ bool ArtCache::makeRoom(int id, bool inView, int& drop) {
         const int first = candidates_.front();
         const Picture& p = pictures_[size_t(first)];
         if (p.held && now_ - p.drawn >= KEEP) {
-            if (!inView && p.place >= 0 && (id >= FRAMES || first < FRAMES)) return false;
+            if (!inView && p.place >= 0 && (id >= keys_ || first < keys_)) return false;
             drop = first;
             return true;
         }
