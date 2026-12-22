@@ -50,3 +50,11 @@ A walk of 001 and 002 with K = 5 both ways is a 12-picture cycle.
 
 With widescreen on, the window opens at 16:10: 384 x 240 times `--scale`. With `--no-widescreen` it
 stays 320 x 240 times `--scale`. It is made smaller if it wouldn't fit the desktop.
+
+## Addition: a step without a change of frame
+
+When a character sets off, the game moves it one step while still in its standing frame, so it slides
+for 0.22 s. A folder `characters/AAA-AAA/` holds pictures for exactly that: a character that moves
+while its frame stays AAA. They play once per moving update, with the same spacing, and end back on
+AAA. Standing still, or moving by a snap, plays nothing. Without the folder it looks as it does now.
+A rider carried by its mount isn't walking, so it plays nothing.
