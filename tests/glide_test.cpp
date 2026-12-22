@@ -562,6 +562,22 @@ void frameBefore() {
         g.update(showing(0xFFFF, 60), DT);
         check(g.update(showing(6, 60), DT)[0].before == -1, "frameBefore", "appeared: maybe somebody else");
         g.update(showing(7, 60), DT);
+        // Another sheet, so somebody else's looks: at once, and in the middle of smoke.
+        ViewSnapshot other = showing(47, 60);
+        other.chars[0].baseFrame = 40;
+        check(g.update(other, DT)[0].before == -1, "frameBefore", "a new base frame");
+        other.chars[0].frame = 48;
+        check(g.update(other, DT)[0].before == 47, "frameBefore", "and on from there");
+        other.chars[0].frame = -0x52;
+        other.chars[0].baseFrame = 80;
+        g.update(other, DT);
+        other.chars[0].frame = 85;
+        check(g.update(other, DT)[0].before == -1, "frameBefore", "a new base frame in smoke");
+        other.chars[0].frame = 86;
+        other.chars[0].baseFrame = 86;
+        check(g.update(other, DT)[0].before == -1, "frameBefore", "again");
+        other.chars[0].baseFrame = 80;
+        check(g.update(other, DT)[0].before == -1, "frameBefore", "a new base frame, the same picture");
         g.reset();
         check(g.update(showing(8, 60), DT)[0].before == -1, "frameBefore", "reset");
     }

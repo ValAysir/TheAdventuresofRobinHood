@@ -179,22 +179,21 @@ SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
     const size_t slot = hdSlot(p.art, p.index);
     SDL_Texture* const own = hdTexture(slot);
     const auto [change, progress] = playingOf(p);
-    if (!change) {
-        // Not in yet: better the picture before it than the game's art.
-        if (!own && pack_ && p.art == Art::Man && p.before >= 0 && cache_.pending(p.index))
-            if (SDL_Texture* const before = hdTexture(hdSlot(Art::Man, p.before)))
-                return {before, p.before, hdSlot(Art::Man, p.before)};
-        return {own, p.index, slot};
+    if (change) {
+        const int n = inBetween(progress, change->count);
+        if (n >= 1 && n <= change->count) {
+            const size_t between = change->slot + size_t(n - 1);
+            if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between};
+        }
+        // One of the two frames: the nearer, unless only the other is painted.
+        SDL_Texture* const from = hdTexture(hdSlot(Art::Man, change->from));
+        if (from && (progress < 0.5 || !own)) return {from, change->from, hdSlot(Art::Man, change->from)};
     }
-    const int n = inBetween(progress, change->count);
-    if (n >= 1 && n <= change->count) {
-        const size_t between = change->slot + size_t(n - 1);
-        if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between};
-    }
-    // One of the two frames: the nearer, unless only the other is painted.
-    SDL_Texture* const before = hdTexture(hdSlot(Art::Man, change->from));
-    if (progress < 0.5 ? before || !own : before && !own)
-        return {before, change->from, hdSlot(Art::Man, change->from)};
+    // Not in yet: better the picture before it than the game's art.
+    if (!own && p.art == Art::Man && p.before >= 0 && awaited(p.index))
+        if (SDL_Texture* const before = hdTexture(hdSlot(Art::Man, p.before)))
+            return {before, p.before, hdSlot(Art::Man, p.before)};
+    if (!own && change && progress < 0.5) return {nullptr, change->from, hdSlot(Art::Man, change->from)};
     return {own, p.index, slot};
 }
 
@@ -264,7 +263,10 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     for (const Piece& p : pieces) {
         if (p.kind != Piece::Sprite || p.art != Art::Man) continue;
         cache_.drawn(p.index);
-        if (const Change* const c = playingOf(p).change) cache_.drawn(c->from);
+        if (const Change* const c = playingOf(p).change) {
+            cache_.drawn(c->from);
+            cache_.playing(cacheId(c->slot), c->count);
+        }
         markDrawn(pictureOf(p));
     }
     load(HD_BACKDROP, [&] { return pack_->backdrop(); });
@@ -442,7 +444,7 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
             if (p.art == Art::Man) markDrawn(shown);
             continue;
         }
-        if (pack_ && p.art == Art::Man && cache_.pending(shown.index)) ++waiting_;
+        if (p.art == Art::Man && (awaited(p.index) || awaited(shown.index))) ++waiting_;
         const SDL_Rect src = atlasRect(p.art, shown.index, p.mirrored);
         drawn &= SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst) == 0;
     }

@@ -241,6 +241,63 @@ void repeatedChange() {
     check(cache.held() == 8738, "at the limit");
 }
 
+// The same as SceneDraw does it, a change at a time: only the picture that is due
+// counts as drawn, and is loaded first, then the rest of the change. At any
+// speed, once loaded they stay.
+void repeatedChangeAsDrawn() {
+    std::vector<ArtPack::Change> changes;
+    for (int from = 0; from < 480; ++from)
+        for (int k = 0; k < 2; ++k) changes.push_back({from, from / 20 * 20 + (from + 1 + k) % 20, 12});
+    std::vector<SheetRange> cast;
+    for (int k = 0; k < 24; ++k) cast.push_back({k * 20, k * 20 + 19});
+    const int first = BETWEEN + 480 * 24 - 12;  // the last change of the last character
+    for (const int fps : {30, 40, 60})
+        for (const int files : {1, 2, 10}) {
+            ArtCache cache;
+            cache.reset(all(), changes, 8738);
+            cache.frame(1, cast);
+            fill(cache);
+            Ids reads;
+            for (int turn = 0; turn < 12; ++turn) {  // every three seconds
+                reads.push_back(0);
+                for (int f = 0; f < 3 * fps; ++f) {
+                    cache.frame(1.0 / fps, cast);
+                    const double progress = f / (0.22 * fps);
+                    int left = files;
+                    auto load = [&](int id, bool wanted) {
+                        int drop = -1;
+                        if (!cache.pending(id)) return true;
+                        if (left == 0 || !cache.makeRoom(id, wanted, drop)) return false;
+                        if (drop >= 0) cache.dropped(drop);
+                        cache.loaded(id);
+                        --left;
+                        ++reads.back();
+                        return true;
+                    };
+                    if (progress < 1) {
+                        const int due = inBetween(progress, 12);
+                        auto show = [&] {
+                            if (due >= 1 && due <= 12 && !cache.pending(first + due - 1)) cache.drawn(first + due - 1);
+                        };
+                        cache.playing(first, 12);
+                        show();
+                        if (due >= 1 && due <= 12) load(first + due - 1, true);
+                        for (int n = 0; n < 12; ++n) load(first + n, true);
+                        show();
+                    }
+                    for (int id; (id = cache.next()) >= 0;)
+                        if (!load(id, false)) break;
+                }
+            }
+            const bool settled = std::all_of(reads.begin() + 4, reads.end(), [](int n) { return n == 0; });
+            check(settled, "a change that plays again and again settles");
+            if (settled) continue;
+            std::printf("  %d fps, %d files a frame, reads per turn:", fps, files);
+            for (const int n : reads) std::printf(" %d", n);
+            std::puts("");
+        }
+}
+
 void changingOrder() {
     std::vector<ArtPack::Change> changes;
     for (int from = 0; from < 300; ++from)
@@ -280,7 +337,8 @@ void presentByUse() {
     }
     check(gone == Ids{BETWEEN + 2, BETWEEN}, "those never drawn go first");
     int drop = -1;
-    check(cache.makeRoom(BETWEEN + 2, true, drop) && drop == BETWEEN + 3, "then the one drawn longest ago, not a frame");
+    check(cache.makeRoom(BETWEEN + 2, true, drop) && drop == BETWEEN + 3,
+          "then the one drawn longest ago, not a frame");
     check(!cache.makeRoom(BETWEEN + 2, false, drop), "the background doesn't take from those present");
 }
 
@@ -294,6 +352,7 @@ int main() {
     twoSeconds();
     tooMany();
     repeatedChange();
+    repeatedChangeAsDrawn();
     changingOrder();
     presentByUse();
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);

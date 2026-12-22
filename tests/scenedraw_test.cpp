@@ -513,6 +513,11 @@ private:
         save("keys/tiles/spring/05.png", 1);
         save("old only/tiles/spring/05.png", 1);
         save("old only/characters/020.png", FROM);
+        save("step/tiles/spring/05.png", 1);
+        save("step/characters/020.png", FROM);
+        save("step/characters/021.png", TO);
+        save("step/characters/021-021/1.png", 61);
+        for (int k = 20; k < 23; ++k) save("three/characters/0" + std::to_string(k) + ".png", uint8_t(k));
         for (const char* p : {"steps", "steps alone", "no steps"}) {
             const std::string chars = std::string(p) + "/characters/";
             if (std::string(p) != "steps alone") save(chars + "021.png", TO);
@@ -670,6 +675,31 @@ private:
                 }
                 stage_->setArtPack(nullptr);
             }
+
+        // The same while a step plays that has pictures, none of them in yet.
+        opened.push_back(std::make_unique<ArtPack>((top / "step").u8string()));
+        stage_->setArtPack(opened.back().get());
+        check(show(man(20, false)) == FROM, "the old frame, before a step");
+        Piece stepped = man(21, false);
+        stepped.step = 0.6;
+        stepped.before = 20;
+        check(shown(drawBare(m, pal, {tile, stepped}), false) == FROM, "it stays while the step's pictures load");
+        check(show(stepped) == TO && show(stepped) == 61, "then the new frame, then the step's own");
+
+        // After the driver refused one, the rest won't come: the original, not the old frame for good.
+        opened.push_back(std::make_unique<ArtPack>((top / "three").u8string()));
+        stage_->setArtPack(opened.back().get());
+        check(show(man(20, false)) == 20, "one frame is in");
+        refuse = true;
+        drawBare(m, pal, {man(21, false)});
+        refuse = false;
+        Piece later = man(22, false);
+        later.before = 20;
+        check(drawBare(m, pal, {later}) == drawOriginal(m, pal, {later}, opened.back().get()) &&
+                  stage_->waiting() == 0,
+              "a frame that won't be loaded: the original");
+        stage_->machineRestarted();
+        check(show(later) == 22, "after a restart it is loaded");
 
         // Little memory: more characters than fit come and go.
         for (int k = 100; k < 120; ++k) save("many/characters/" + std::to_string(k) + ".png", uint8_t(k));

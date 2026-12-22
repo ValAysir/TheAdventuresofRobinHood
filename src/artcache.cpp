@@ -98,6 +98,10 @@ void ArtCache::queueUp() {
     }
 }
 
+void ArtCache::playing(int first, int count) {
+    for (int id = first; id < first + count; ++id) drawn(id);
+}
+
 bool ArtCache::pending(int id) const {
     const Picture& p = pictures_[size_t(id)];
     return p.exists && !p.held && !p.bad;

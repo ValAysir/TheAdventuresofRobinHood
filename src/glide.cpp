@@ -50,9 +50,12 @@ void Glide::noteFrames(const ViewSnapshot& s) {
     if (seen_.size() != s.chars.size()) seen_.assign(s.chars.size(), Seen());
     for (size_t i = 0; i < seen_.size(); ++i) {
         const int frame = s.chars[i].frame;
-        if (frame == 0xFFFF) seen_[i] = Seen();  // it may come back as somebody else
-        else if (isMan(frame) && frame != seen_[i].frame) seen_[i] = {frame, seen_[i].frame};
-        poses_[i].before = seen_[i].before;
+        const int base = s.chars[i].baseFrame;
+        Seen& seen = seen_[i];
+        // Hidden, or on another sheet: somebody else's looks from here on.
+        if (frame == 0xFFFF || base != seen.base) seen = {-1, -1, base};
+        if (isMan(frame) && frame != seen.frame) seen = {frame, seen.frame, base};
+        poses_[i].before = seen.before;
     }
 }
 

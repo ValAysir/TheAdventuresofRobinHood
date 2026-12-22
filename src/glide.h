@@ -44,7 +44,7 @@ private:
     void noteFrames(const recomp::ViewSnapshot& s);
 
     std::vector<State> states_;
-    struct Seen { int frame = -1, before = -1; };
+    struct Seen { int frame = -1, before = -1, base = -1; };
     std::vector<Seen> seen_;  // the last two character frames of each, gliding or not
     std::vector<CharPose> poses_;
     std::vector<Change> changed_;

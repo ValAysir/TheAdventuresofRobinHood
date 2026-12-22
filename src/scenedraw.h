@@ -83,6 +83,8 @@ private:
     Playing playingOf(const Piece& p) const;
     struct Shown { SDL_Texture* hd; int index; size_t slot; };  // hd nullptr: the game's art, with this index
     Shown pictureOf(const Piece& p) const;
+    // The pack has this character frame, and it is still to be loaded.
+    bool awaited(int frame) const { return pack_ && !hdFailed_ && cache_.pending(frame); }
     void markDrawn(const Shown& shown);
     void fail();
 

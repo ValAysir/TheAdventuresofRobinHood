@@ -148,11 +148,11 @@ shape, so tiles meet without seams), then scaled once, smoothly, to the window.
   (`DS:02D9` apart), and the folders `AAA-BBB` with AAA in it. At most 256 MB are held (30,720
   bytes each). Over that, one goes for each that comes: of those nobody present uses the
   longest unused, then in-betweens of those present, and only then their frames, again the
-  longest undrawn first; never one drawn in the last two seconds. In the background, an
-  in-between never replaces one of somebody present: if they need more than fits, the rest load
-  when they are to be drawn. While a frame isn't in yet, the character's frame before it stays.
-  If the driver refuses an in-between, no more of them are loaded, but the other pieces still
-  are.
+  longest undrawn first; never one drawn in the last two seconds. (All in-betweens of a change
+  on screen count as drawn.) In the background, an in-between never replaces one of somebody
+  present: if they need more than fits, the rest load when they are to be drawn. While a frame
+  isn't in yet, the character's frame before it stays, if it was on the same sheet. If the
+  driver refuses an in-between, no more of them are loaded, but the other pieces still are.
 * Mirrored characters are the same texture drawn with `SDL_FLIP_HORIZONTAL`. At its own size and
   whole-pixel positions that samples every pixel at its centre in SDL's Direct3D and OpenGL
   renderers, as unflipped, and is exact in the software renderer. (The game's own art is scaled

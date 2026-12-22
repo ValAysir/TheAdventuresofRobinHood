@@ -38,6 +38,9 @@ public:
     // Before drawing: seconds since the last time, and who is about.
     void frame(double seconds, const std::vector<SheetRange>& cast);
     void drawn(int id) { pictures_[size_t(id)].drawn = now_; }
+    // A change of frame is on screen: its in-betweens first .. first + count - 1
+    // count as drawn, or loading one would push out another before its turn.
+    void playing(int first, int count);
 
     // In the pack, not loaded, and not known to be bad.
     bool pending(int id) const;
