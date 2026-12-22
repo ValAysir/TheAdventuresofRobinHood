@@ -21,11 +21,14 @@ public:
     explicit SceneDraw(SDL_Renderer* renderer);
 
     // The canvas can be used. Turns false, with one line in the log, when the
-    // graphics driver refuses something; devicesReset() gives it another try.
+    // graphics driver refuses something; a reset gives it another try.
     bool ok() const { return ok_; }
     // Drop all textures (the graphics device lost them); the next draw builds
     // them again.
     void devicesReset();
+    // Only render targets were lost, as on Direct3D 9 whenever the window changes
+    // size: the next draw makes a new canvas, everything else stays.
+    void targetsReset();
     // The game was restarted (quick load, new game): what was made from the old
     // machine's memory is built again from the new one's. The pack's pieces
     // stay, its tiles only if the next draw shows the same season.

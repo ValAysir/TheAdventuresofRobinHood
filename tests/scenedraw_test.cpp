@@ -43,6 +43,19 @@ void check(bool ok, const char* what) {
 struct DestroyRenderer { void operator()(SDL_Renderer* r) const { SDL_DestroyRenderer(r); } };
 struct FreeSurface { void operator()(SDL_Surface* s) const { SDL_FreeSurface(s); } };
 
+// While `refuse` is on, SDL gets no memory for anything as large as an HD piece.
+bool refuse = false;
+SDL_malloc_func sdlMalloc;
+void* SDLCALL testMalloc(size_t size) { return refuse && size >= 80 * 2 * 96 * 4 ? nullptr : sdlMalloc(size); }
+
+void hookMalloc() {
+    SDL_calloc_func calloc;
+    SDL_realloc_func realloc;
+    SDL_free_func free;
+    SDL_GetMemoryFunctions(&sdlMalloc, &calloc, &realloc, &free);
+    SDL_SetMemoryFunctions(testMalloc, calloc, realloc, free);
+}
+
 // The canvas as ARGB values; empty if there is none.
 std::vector<uint32_t> readCanvas(SDL_Renderer* renderer, SDL_Texture* canvas, int canvasW = CANVAS_W) {
     std::vector<uint32_t> px;
@@ -193,6 +206,13 @@ private:
                                                         none.data()));
     }
 
+    Pixels drawOriginal(Machine& m, const Palette& pal, const std::vector<Piece>& pieces, ArtPack* thenBack) {
+        stage_->setArtPack(nullptr);
+        const Pixels got = drawBare(m, pal, pieces);
+        stage_->setArtPack(thenBack);
+        return got;
+    }
+
     // The game opens another season's cubes, as it does before loading them.
     static void openCubes(Machine& m, int n) {
         const std::string name = "CUBES" + std::to_string(n) + ".GFX";
@@ -338,8 +358,13 @@ private:
         check(drawBare(m, pal, pieces) == original, "switched off: the original picture");
         stage_->setArtPack(&pack);
         check(drawBare(m, pal, pieces) == spring, "switched on again");
-        // Everything is read again after a reset, which a changed file shows.
+        // Everything is read again after a device reset, which a changed file
+        // shows, but nothing when only the canvas is lost.
         png::save(top / "a/tiles/spring/05.png", hdPng(160, 192, 2));
+        stage_->setArtBudget(0);
+        stage_->targetsReset();
+        check(drawBare(m, pal, pieces) == spring, "HD pieces stay when only the canvas is lost");
+        stage_->setArtBudget(1e9);
         stage_->devicesReset();
         check(drawBare(m, pal, pieces) == summer, "after a device reset");
         png::save(top / "a/tiles/spring/05.png", hdPng(160, 192, 1));
@@ -418,6 +443,27 @@ private:
         check(drawBare(m, pal, pieces) == spring, "spring again");
         check(pack.problems() == 0, "nothing wrong with the pack");
 
+        // A character the driver refuses gets another try after a restart, a
+        // season change in between or not.
+        ArtPack again((top / "a").u8string()), andAgain((top / "a").u8string());
+        for (const bool seasons : {false, true}) {
+            ArtPack* const fresh = seasons ? &andAgain : &again;
+            stage_->setArtPack(fresh);
+            refuse = true;
+            check(drawBare(m, pal, {pieces[1]}) == drawOriginal(m, pal, {pieces[1]}, fresh), "refused: the original");
+            refuse = false;
+            for (const int n : {2, 0}) {
+                if (!seasons) break;
+                openCubes(m, n);
+                newView(m);
+                drawBare(m, pal, {});
+            }
+            check(drawBare(m, pal, pieces) != spring, "a refused piece isn't tried on every frame");
+            stage_->machineRestarted();
+            check(drawBare(m, pal, pieces) == spring, "a refused piece is tried again after a restart");
+            stage_->setArtPack(nullptr);
+        }
+
         // One file a frame: four files, the invisible one last.
         ArtPack slow((top / "a").u8string());
         stage_->setArtBudget(0);
@@ -469,6 +515,7 @@ private:
 
 int main(int argc, char** argv) {
     if (argc < 2) { std::puts("usage: scenedraw_test DATA_DIR"); return 2; }
+    hookMalloc();
     const DataDir dir(argv[1]);
     Test test(dir);
     recomp::MachineOptions options;

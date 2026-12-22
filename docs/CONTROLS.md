@@ -161,8 +161,9 @@ The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` 
 
 Script commands for tests: `hkey F5` presses a key the port handles; `state` also prints
 `status=`, `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE`
-the scene canvas (widescreen live view only), and `devicereset` acts as if the graphics
-device had lost its textures.
+the scene canvas (widescreen live view only), `devicereset` acts as if the graphics
+device had lost its textures, and `targetsreset` as if it had lost only the canvas, which
+Direct3D 9 does whenever the window changes size.
 
 ## Calendar (`src/calendar.cpp`)
 

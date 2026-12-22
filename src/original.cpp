@@ -530,6 +530,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         video.devicesReset();
         if (stage) stage->devicesReset();
     };
+    auto targetsLost = [&]() {
+        if (stage) stage->targetsReset();
+    };
 
     recomp::Machine* mp = nullptr;
     auto frontend = [&](recomp::Machine& m) {
@@ -540,7 +543,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
                 case SDL_QUIT: m.requestQuit(); break;
-                case SDL_RENDER_TARGETS_RESET:
+                case SDL_RENDER_TARGETS_RESET: targetsLost(); break;
                 case SDL_RENDER_DEVICE_RESET: texturesLost(); break;
                 case SDL_KEYDOWN:
                 case SDL_KEYUP: {
@@ -704,6 +707,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                     std::fprintf(stderr, "[shotscene f%d] no scene canvas: %s not written\n", frameNo, s.a.c_str());
             } else if (s.cmd == "devicereset") {
                 texturesLost();
+            } else if (s.cmd == "targetsreset") {
+                targetsLost();
             } else if (s.cmd == "wide") {  // report native-vs-game mismatch
                 prepareFrame(m, true);
                 std::fprintf(stderr, "[wide f%d] world=%d width=%d mismatch=%d scroll=(%d,%d)\n", frameNo,
