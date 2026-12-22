@@ -469,9 +469,13 @@ void Machine::extraStep(Cpu& c) {
     // Entry of 0080:6331 (AL = signed distance, SI = character, direction at
     // DS:00D1[SI]). For Robin walking along stepPrimary_, split the step into
     // two single-axis steps through the original routine.
-    if (inStepHook_ || stepExtra_ < 0) return;
+    if (inStepHook_) return;
     const uint16_t ch = c.si;
     if (ch != ds16(0x0004) || ch >= 40) return;
+    auto along = [&](int dir) { return stepPrimary_ == dir || stepExtra_ == dir ? 1 : 0; };
+    askX_ = along(0) - along(3);
+    askY_ = along(2) - along(1);
+    if (stepExtra_ < 0) return;
     const uint16_t dirAt = uint16_t(0x00D1 + ch);
     const uint8_t dir = ds8(dirAt);
     if (dir != stepPrimary_) return;
@@ -539,6 +543,8 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         const uint16_t base = ds16(uint16_t(0x0261 + 2 * i));
         const uint8_t parent = ds8(uint16_t(0x00F9 + i));
         ch.parent = parent < n ? parent : -1;
+        ch.askX = i == ds16(0x0004) ? askX_ : 0;
+        ch.askY = i == ds16(0x0004) ? askY_ : 0;
         ch.anchorFrame = ch.baseFrame = -1;
         ch.facingOffset = ds8(uint16_t(0x02D9 + i));
         if (base == 0xFFFF) { ch.frame = 0xFFFF; continue; }

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "heading.h"
 #include "recomp/machine.h"
 
 namespace rh {
@@ -23,6 +24,7 @@ struct CharPose {
     int before = -1;  // the character frame it showed before this one, however long ago
     // How far a move without a change of frame is, 0 to 1. Otherwise 1.
     double step = 1;
+    Heading heading = Heading::None;  // walks straight, or stands after it
 };
 
 // Which of `count` in-between pictures, spread evenly over a change, to show:

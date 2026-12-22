@@ -616,6 +616,187 @@ void reported() {
           "a move with a change of frame: only the change");
 }
 
+// Robin on foot, his place and what the stick asks for changed step by step.
+struct Walker {
+    Glide g;
+    ViewSnapshot s = snap({man(100, 100)});
+    Walker() {
+        s.chars[0].baseFrame = s.chars[0].anchorFrame = 0;
+        s.chars[0].facingOffset = 40;
+        g.update(s, DT);
+    }
+    ViewSnapshot::Ch& c() { return s.chars[0]; }
+    // One game update, seen on 13 frames. The heading must be the same on all of them.
+    Heading see() {
+        const Heading h = g.update(s, DT)[0].heading;
+        for (int f = 0; f < 12; ++f) check(g.update(s, DT)[0].heading == h, "Walker", "changed between updates");
+        return h;
+    }
+    Heading go(int dx, int dy) {
+        c().wx += dx;
+        c().wy += dy;
+        c().frame = c().anchorFrame + (c().frame - c().anchorFrame == 1 ? 2 : 1);
+        return see();
+    }
+    void ask(int x, int y) { c().askX = x; c().askY = y; }
+    void face(int dir) {  // as the game numbers them
+        c().mirrored = (dir & 2) != 0;
+        c().anchorFrame = dir & 1 ? 40 : 0;
+        c().frame = c().anchorFrame;
+    }
+    Heading stand() { c().frame = c().anchorFrame; return see(); }
+};
+
+const char* const HEAD = "headings";
+
+void headings() {
+    struct Way { int x, y; Heading h; };
+    const Way ways[] = {{1, -1, Heading::Right}, {-1, 1, Heading::Left}, {1, 1, Heading::Down}, {-1, -1, Heading::Up}};
+    for (const bool gliding : {true, false})
+        for (const bool asked : {true, false})  // anybody can walk straight, asked by the stick or not
+            for (const Way& way : ways) {
+                Walker w;
+                w.g.setEnabled(gliding);
+                check(w.see() == Heading::None, HEAD, "none to begin with");
+                if (asked) w.ask(way.x, way.y);
+                for (const int n : {1, 1, 2, 1, 2, 3, 8})
+                    check(w.go(way.x * n, way.y * n) == way.h, HEAD, "from the first step, whatever its size");
+                check(w.go(0, 0) == way.h, HEAD, "an update without a move");
+                check(w.go(way.x, way.y * 2) == way.h, HEAD, "a rounding difference");
+                check(w.stand() == way.h && w.stand() == way.h, HEAD, "he stops facing the way he walked");
+                w.c().frame = 13;  // the bow, facing the same way
+                check(w.see() == way.h, HEAD, "an action keeps it");
+                w.stand();
+                for (const Way& next : ways) {  // turning shows at once
+                    if (asked) w.ask(next.x, next.y);
+                    check(w.go(next.x, next.y) == next.h, HEAD, "a turn");
+                    if (asked) w.ask(way.x, way.y);
+                    check(w.go(way.x, way.y) == way.h, HEAD, "and back");
+                }
+                for (const auto& [x, y] : {std::pair(way.x, 0), std::pair(0, way.y), std::pair(-way.x, 0)}) {
+                    if (asked) w.ask(x, y);  // a turn to a diagonal, he may face that way already
+                    check(w.go(x * 2, y * 2) == Heading::None, HEAD, "along one axis: none, at once");
+                    if (asked) w.ask(way.x, way.y);
+                    check(w.go(way.x, way.y) == way.h, HEAD, "straight again, at once");
+                }
+            }
+    Walker w;
+    check(w.go(1, 2) == Heading::None, HEAD, "two axes by different amounts isn't straight");
+    w.go(1, 1);
+    check(w.go(1, -2) == Heading::None, HEAD, "nor is it the way he went");
+}
+
+// Let go, the stick no longer splits his steps: one or two more come, on one axis.
+void lettingGo() {
+    for (const int last : {1, 2})
+        for (const bool onX : {true, false}) {
+            Walker w;
+            w.ask(1, -1);
+            w.go(1, -1);
+            w.go(2, -2);
+            w.ask(0, 0);
+            for (int k = 0; k < last; ++k)
+                check(w.go(onX ? 2 : 0, onX ? 0 : -2) == Heading::Right, HEAD, "the last steps after letting go");
+            check(w.stand() == Heading::Right, HEAD, "and then he stands");
+            check(w.go(onX ? 2 : 0, onX ? 0 : -2) == Heading::None, HEAD, "a walk of the game's own later");
+        }
+    Walker w;
+    w.ask(1, -1);
+    w.go(1, -1);
+    w.ask(0, 0);
+    w.go(2, 0);
+    w.go(2, 0);
+    check(w.go(2, 0) == Heading::None, HEAD, "a third step is a walk");
+    w.ask(1, -1);
+    w.go(1, -1);
+    w.ask(0, 0);
+    check(w.go(0, 2) == Heading::None, HEAD, "a step another way");
+}
+
+void alongWalls() {
+    Walker w;
+    w.ask(1, -1);
+    check(w.go(1, -1) == Heading::Right, HEAD, "towards the wall");
+    // The last unit before the wall: a step of 2 doesn't fit, the next of 1 does.
+    check(w.go(2, 0) == Heading::None, HEAD, "sliding");
+    check(w.go(1, -1) == Heading::None, HEAD, "one straight step in a slide doesn't flicker");
+    check(w.go(1, 0) == Heading::None && w.go(2, 0) == Heading::None, HEAD, "sliding on");
+    check(w.go(1, -1) == Heading::None && w.go(2, -2) == Heading::Right, HEAD, "past the wall");
+    w.go(2, 0);
+    w.ask(-1, -1);
+    check(w.go(-1, -1) == Heading::Up, HEAD, "a turn out of a slide shows at once");
+    check(w.go(0, 0) == Heading::Up && w.go(0, 0) == Heading::Up, HEAD, "against a wall that stops him");
+    w.ask(1, -1);
+    check(w.go(0, 0) == Heading::None, HEAD, "sent another way, and stopped there too");
+    w.go(2, 0);
+    w.stand();
+    check(w.go(1, -1) == Heading::Right, HEAD, "a new walk after a slide");
+    w.face(3);
+    w.ask(-1, 1);
+    check(w.go(-2, 0) == Heading::None && w.go(-1, 1) == Heading::None, HEAD, "a turn into a slide");
+}
+
+void headingEnds() {
+    auto walked = [] {
+        Walker w;
+        w.go(1, 1);
+        return w;
+    };
+    Walker w = walked();
+    w.face(2);
+    check(w.see() == Heading::None && w.see() == Heading::None, HEAD, "turned while standing, to the mirror image");
+    w = walked();
+    w.face(1);
+    check(w.see() == Heading::None, HEAD, "turned while standing, away");
+    w = walked();
+    w.face(3);
+    check(w.go(1, 1) == Heading::Down, HEAD, "but not by a turn while he walks straight");
+    check(w.stand() == Heading::Down, HEAD, "nor afterwards");
+    w = walked();
+    check(w.go(9, 9) == Heading::None, HEAD, "a jump");
+    w = walked();
+    w.g.reset();
+    check(w.see() == Heading::None, HEAD, "the view returns, quick load");
+    w = walked();
+    w.c().frame = 0xFFFF;
+    check(w.see() == Heading::None, HEAD, "gone");
+    w.c().frame = 0;
+    ++w.c().wx, ++w.c().wy;
+    check(w.see() == Heading::None, HEAD, "appearing");
+    w = walked();
+    w.c().baseFrame = 120;
+    check(w.see() == Heading::None, HEAD, "somebody else's looks");
+    w = walked();
+    w.s.chars.push_back(man(40, 40));
+    check(w.see() == Heading::None, HEAD, "another number of characters");
+
+    w = Walker();
+    w.s.chars.push_back(man(100, 100));
+    w.see();
+    w.go(1, 1);
+    w.c().parent = 1;
+    check(w.see() == Heading::None, HEAD, "getting on a mount");
+    ++w.s.chars[1].wx, ++w.s.chars[1].wy;
+    check(w.go(1, 1) == Heading::None, HEAD, "a rider doesn't walk");
+    check(w.g.update(w.s, DT)[1].heading == Heading::Down, HEAD, "its mount does");
+    w.c().parent = -1;
+    check(w.go(1, 1) == Heading::None, HEAD, "getting off");
+    check(w.go(1, 1) == Heading::Down, HEAD, "on foot again");
+}
+
+void headingReported() {
+    Walker w;
+    w.c().wx += 1, w.c().wy -= 1, w.c().frame = 1;
+    w.g.update(w.s, DT);
+    check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::Right, HEAD, "reported with the change");
+    w.c().wx -= 1, w.c().wy -= 1;
+    w.g.update(w.s, DT);
+    check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::Up, HEAD, "and with a step");
+    w.c().wx -= 2;
+    w.g.update(w.s, DT);
+    check(w.g.changed().size() == 1 && w.g.changed()[0].heading == Heading::None, HEAD, "none");
+}
+
 void disabled() {
     Glide g;
     g.update(snap({man(16, 16)}), DT);
@@ -661,6 +842,11 @@ int main() {
     riderFrames();
     frameBefore();
     reported();
+    headings();
+    lettingGo();
+    alongWalls();
+    headingEnds();
+    headingReported();
     disabled();
     if (fails) return 1;
     std::printf("glide: all passed\n");

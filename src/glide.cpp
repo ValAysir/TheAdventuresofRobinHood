@@ -27,6 +27,12 @@ void cellOnTheWay(CharPose& pose, int fromCellX, int fromCellY) {
     pose.cellY = y;
 }
 
+// Of a move on both axes: on screen, +x is down and right, +y down and left.
+Heading headingOf(int dx, int dy) {
+    if (!dx || !dy) return Heading::None;
+    return dx > 0 ? (dy > 0 ? Heading::Down : Heading::Right) : (dy > 0 ? Heading::Left : Heading::Up);
+}
+
 // How many mounts are under each character: 0 on foot. A chain that never ends
 // (bad data) counts as on foot, so everyone can be placed after their mount.
 std::vector<int> rideDepths(const ViewSnapshot& s) {
@@ -59,9 +65,73 @@ void Glide::noteFrames(const ViewSnapshot& s) {
     }
 }
 
+// From the last update's place to this one's, on foot. The stick splits each of
+// Robin's steps in two equal ones (Machine::extraStep), so walking straight he
+// always moves by the same amount on both axes. What it asked for matters only
+// where a move on one axis can mean several things.
+void Glide::walkOn(Walk& w, const ViewSnapshot::Ch& c, int facing) {
+    const int dx = c.wx - w.wx, dy = c.wy - w.wy;
+    const bool sentStraight = c.askX && c.askY;
+    if (c.askX != w.askX || c.askY != w.askY) {
+        // Let go in the middle of a walk, he still takes a step or two, no longer split.
+        w.lastSteps = w.askX && w.askY && !c.askX && !c.askY ? 2 : 0;
+        w.alongWall = false;
+    }
+    if (dx && std::abs(dx) == std::abs(dy)) {
+        // Within a unit of a wall a step of 2 is blocked but the next, of 1, is
+        // not. One such step in a slide doesn't count.
+        if (!w.alongWall) w.heading = headingOf(dx, dy);
+        w.alongWall = false;
+    } else if (dx || dy) {
+        const bool oneAxis = !dx || !dy;
+        const bool downX = w.heading == Heading::Right || w.heading == Heading::Down;  // which way on each axis
+        const bool downY = w.heading == Heading::Left || w.heading == Heading::Down;
+        const bool sameWay = (!dx || (dx > 0) == downX) && (!dy || (dy > 0) == downY);
+        if (facing != w.facing || !sameWay || (oneAxis && w.lastSteps == 0)) w.heading = Heading::None;
+        if (oneAxis && w.lastSteps > 0) --w.lastSteps;
+        w.alongWall = oneAxis && sentStraight;
+    } else if (facing != w.facing || ((c.askX || c.askY) && w.heading != headingOf(c.askX, c.askY))) {
+        w.heading = Heading::None;  // turned, or sent another way and blocked there
+    }
+    if (c.frame == c.anchorFrame) {  // the walk is over
+        w.lastSteps = 0;
+        w.alongWall = false;
+    }
+}
+
+void Glide::noteHeadings(const ViewSnapshot& s) {
+    const bool all = walks_.size() != s.chars.size();
+    walks_.resize(s.chars.size());
+    const std::vector<int> depths = rideDepths(s);
+    for (size_t i = 0; i < walks_.size(); ++i) {
+        const ViewSnapshot::Ch& c = s.chars[i];
+        Walk& w = walks_[i];
+        const int facing = (c.mirrored ? 2 : 0) + (c.anchorFrame != c.baseFrame ? 1 : 0);
+        const int mount = depths[i] ? c.parent : -1;
+        const bool visible = c.frame != 0xFFFF;
+        // A rider is carried, it doesn't walk.
+        if (all || mount >= 0 || mount != w.mount || visible != w.visible || c.baseFrame != w.base ||
+            std::abs(c.wx - w.wx) > CELL || std::abs(c.wy - w.wy) > CELL) {
+            w = Walk();
+        } else {
+            walkOn(w, c, facing);
+        }
+        w.wx = c.wx;
+        w.wy = c.wy;
+        w.facing = facing;
+        w.base = c.baseFrame;
+        w.mount = mount;
+        w.visible = visible;
+        w.askX = c.askX;
+        w.askY = c.askY;
+        poses_[i].heading = w.heading;
+    }
+}
+
 const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
     poses_ = restPoses(s);
     noteFrames(s);
+    noteHeadings(s);
     changed_.clear();
     if (!enabled_) {
         states_.clear();
@@ -141,7 +211,7 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         } else if (c.frame != st.frame) {
             st.fromFrame = isMan(st.frame) ? st.frame : -1;
             st.changeElapsed = 0;
-            if (st.fromFrame >= 0) changed_.push_back({i, st.fromFrame, c.frame});
+            if (st.fromFrame >= 0) changed_.push_back({i, st.fromFrame, c.frame, pose.heading});
         }
         if (st.fromFrame >= 0) {
             st.changeElapsed = std::min(st.changeElapsed + dt, GLIDE_TIME);
@@ -161,7 +231,7 @@ const std::vector<CharPose>& Glide::update(const ViewSnapshot& s, double dt) {
         } else if (walked) {
             st.stepping = true;
             st.stepElapsed = 0;
-            changed_.push_back({i, c.frame, c.frame});
+            changed_.push_back({i, c.frame, c.frame, pose.heading});
         }
         if (st.stepping) {
             st.stepElapsed = std::min(st.stepElapsed + dt, GLIDE_TIME);

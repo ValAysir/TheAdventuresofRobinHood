@@ -1,7 +1,8 @@
 // Where each character is drawn on every frame. The game moves them once per
 // update (11 ticks of 50 Hz); in between, the displayed position travels there
 // in a straight line, and a change of frame is counted from 0 to 1 for the
-// in-between pictures. Only drawing uses these. No SDL here.
+// in-between pictures. Also who walks straight across, up or down the screen.
+// Only drawing uses these. No SDL here.
 #pragma once
 #include <vector>
 
@@ -12,7 +13,7 @@ namespace rh {
 class Glide {
 public:
     void setEnabled(bool on) { enabled_ = on; }
-    void reset() { states_.clear(); seen_.clear(); }  // next update snaps
+    void reset() { states_.clear(); seen_.clear(); walks_.clear(); }  // next update snaps
 
     // Once per drawn frame, dt seconds after the last. One pose per character,
     // valid until the next call.
@@ -20,7 +21,7 @@ public:
 
     // The changes of frame that began with the last update(), without those
     // that show the new frame at once, and the moves without one (from == to).
-    struct Change { size_t who; int from, to; };
+    struct Change { size_t who; int from, to; Heading heading; };
     const std::vector<Change>& changed() const { return changed_; }
 
 private:
@@ -42,10 +43,22 @@ private:
         double stepElapsed = 0;
     };
     void noteFrames(const recomp::ViewSnapshot& s);
+    void noteHeadings(const recomp::ViewSnapshot& s);
 
     std::vector<State> states_;
     struct Seen { int frame = -1, before = -1, base = -1; };
     std::vector<Seen> seen_;  // the last two character frames of each, gliding or not
+    // Which way each walks, gliding or not. As of the last update():
+    struct Walk {
+        Heading heading = Heading::None;
+        int wx = 0, wy = 0, facing = -1, base = -1, mount = -1;  // the game's
+        bool visible = false;
+        int askX = 0, askY = 0;
+        int lastSteps = 0;         // that may still come after the stick was let go
+        bool alongWall = false;    // sent straight, he moved on one axis only
+    };
+    static void walkOn(Walk& w, const recomp::ViewSnapshot::Ch& c, int facing);
+    std::vector<Walk> walks_;
     std::vector<CharPose> poses_;
     std::vector<Change> changed_;
     bool enabled_ = true;
