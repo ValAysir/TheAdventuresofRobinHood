@@ -46,7 +46,7 @@ struct FreeSurface { void operator()(SDL_Surface* s) const { SDL_FreeSurface(s);
 // While `refuse` is on, SDL gets no memory for anything as large as an HD piece.
 bool refuse = false;
 SDL_malloc_func sdlMalloc;
-void* SDLCALL testMalloc(size_t size) { return refuse && size >= 80 * 2 * 96 * 4 ? nullptr : sdlMalloc(size); }
+void* SDLCALL testMalloc(size_t size) { return refuse && size >= 80 * 96 * 4 ? nullptr : sdlMalloc(size); }
 
 void hookMalloc() {
     SDL_calloc_func calloc;
@@ -577,16 +577,23 @@ private:
         check(step(0.17) == FROM, "then the nearest one");
         check(step(0.17) == 1, "then the first in-between");
         check(step(0.34) == 2, "the second");
-        check(step(0.84) == TO, "the fifth isn't there after the third: the nearest frame");
-        check(step(0.67) == 4 && step(0.84) == 5, "the fourth and the fifth");
+        check(step(0.84) == 5, "the fifth, as it is due");
+        check(step(0) == FROM && step(0.67) == 4, "the third when none is due, the fourth");
+        check(step(0.5) == 3, "the third was there");
 
-        // Without anything in view they load too, and are kept: the files can go.
+        // For somebody near they load with nothing in view, and are kept: the files can go.
         ArtPack again((top / "full").u8string());
         stage_->setArtPack(&again);
-        for (int k = 0; k < 6; ++k) drawBare(m, pal, {});
+        drawBare(m, pal, {});
+        check(stage_->artBytes() == 0, "nobody about: nothing is loaded");
+        for (int k = 1; k <= 8; ++k) {
+            stage_->setCast({{20, 21}}, 0.02);
+            drawBare(m, pal, {});
+            check(stage_->artBytes() == size_t(k) * 80 * 96 * 4, "one picture a frame");
+        }
         std::filesystem::remove_all(top / "full/characters/020-021");
         std::filesystem::remove_all(top / "full/characters/021-020");
-        check(show(changing) == 3, "loaded with nothing in view, before the frames themselves");
+        check(show(changing) == 3, "loaded with nothing in view");
         for (int k = 0; k < 6; ++k) drawBare(m, pal, {changing});
         check(again.problems() == 0, "and not read again");
 
@@ -624,7 +631,8 @@ private:
         ArtPack without((top / "no steps").u8string());
         stage_->setArtPack(&steps);
         for (const bool mirrored : {false, true}) {
-            const std::pair<double, int> want[] = {{0, TO}, {0.3, TO}, {0.34, 61}, {0.6, 61}, {0.67, 62}, {0.99, 62}, {1, TO}};
+            const std::pair<double, int> want[] = {{0, TO},    {0.3, TO},  {0.34, 61}, {0.6, 61},
+                                                   {0.67, 62}, {0.99, 62}, {1, TO}};
             for (const auto& [step, red] : want)
                 check(show(stepping(step, mirrored)) == red, "the right picture for the step");
         }
@@ -638,6 +646,33 @@ private:
         for (const double step : {0.0, 0.4, 0.9})
             check(show(stepping(step)) == TO && show(stepping(step, false, 20, 0.5)) == 1,
                   "without a folder for the step all is as before");
+
+        // Little memory: more characters than fit come and go.
+        for (int k = 100; k < 120; ++k) save("many/characters/" + std::to_string(k) + ".png", uint8_t(k));
+        for (int k = 1; k <= 5; ++k) save("many/characters/100-101/" + std::to_string(k) + ".png", uint8_t(k));
+        ArtPack many((top / "many").u8string());
+        constexpr size_t LIMIT = 6 * 80 * 96 * 4;
+        stage_->setArtBudget(1e9);
+        stage_->setArtLimit(LIMIT);
+        stage_->setArtPack(&many);
+        for (int round = 0; round < 3; ++round)
+            for (int k = 100; k < 120; k += 2) {
+                stage_->setCast({{k, k + 1}}, 3);
+                check(show(man(k, false)) == k && show(man(k + 1, true)) == k + 1 && stage_->waiting() == 0,
+                      "whoever is in view has a picture");
+                check(stage_->artBytes() <= LIMIT, "never more than the limit");
+            }
+        check(stage_->artBytes() == LIMIT, "which is used");
+        check(show(man(101, false, 100, 0.5)) == 3, "in-betweens of a change in view take the place of others");
+        // Nothing drawn just now goes, not even for a piece in view.
+        stage_->setCast({}, 3);
+        for (int k = 110; k < 116; ++k) show(man(k, false));
+        stage_->setCast({{110, 117}}, 0.1);
+        show(man(117, false));
+        check(stage_->waiting() == 1 && show(man(110, false)) == 110, "no room: the game's art, for the moment");
+        stage_->setCast({{110, 117}}, 2);
+        check(show(man(117, false)) == 117 && stage_->waiting() == 0, "until something is two seconds old");
+        stage_->setArtLimit(size_t(256) << 20);
 
         // A pack without any draws as if there were no such thing.
         stage_->setArtPack(&keys);

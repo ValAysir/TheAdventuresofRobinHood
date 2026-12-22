@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "artcache.h"
 #include "artpack.h"
 #include "controller.h"
 #include "glide.h"
@@ -398,9 +399,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     // The layered renderer shows the prepared frame.
     auto onStage = [&](bool statusShown) { return stage && stage->ok() && layout.world && !statusShown; };
-    // Paint the prepared frame on the scene canvas, characters at `poses`.
-    // nullptr if the driver can't.
-    auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses) {
+    // Paint the prepared frame on the scene canvas, characters at `poses`, dt
+    // seconds after the last one. nullptr if the driver can't.
+    auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt) {
         const recomp::ViewSnapshot& s = m.viewSnapshot();
         const Palette pal = m.palette();
         const int w = video.width(), target = scheme.target();
@@ -423,7 +424,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         uiMask.resize(uiOnBlack.size());
         for (size_t k = 0; k < uiMask.size(); ++k) uiMask[k] = uiOnBlack[k] == uiOnWhite[k];
         const SDL_Point origin = SceneDraw::viewOrigin(layout);
-        const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), {w, origin.x, origin.y, opt.centreSprites});
+        const SceneView view{w, origin.x, origin.y, opt.centreSprites};
+        const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), view);
+        if (artPack) stage->setCast(castNear(s, poses, view, m.ds16(0x0004)), dt);
         return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, uiOnBlack.data(), uiMask.data());
     };
     auto takeThumb = [&](recomp::Machine& m) {
@@ -451,7 +454,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (staged) {
             const std::vector<CharPose>& poses = posesNow(m, cdt);
             if (!opt.headless) {
-                canvas = drawStage(m, poses);
+                canvas = drawStage(m, poses, cdt);
                 if (!canvas && !classic) {
                     classic = true;
                     paintFrame(m);
@@ -713,7 +716,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 prepareFrame(m, true);
                 SDL_Texture* canvas = nullptr;
                 if (onStage(statusScreenShown(screen320.data())))
-                    canvas = drawStage(m, posesNow(m, 0));
+                    canvas = drawStage(m, posesNow(m, 0), 0);
                 if (!canvas || !video.saveCanvasBMP(canvas, s.a))
                     std::fprintf(stderr, "[shotscene f%d] no scene canvas: %s not written\n", frameNo, s.a.c_str());
             } else if (s.cmd == "frames") {  // changes of frame so far, the most frequent first

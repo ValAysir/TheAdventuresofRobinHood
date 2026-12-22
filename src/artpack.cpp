@@ -147,20 +147,23 @@ ArtPack::ArtPack(std::string dir) {
 
 bool ArtPack::addFolder(const fs::path& folder, const std::string& key) {
     std::error_code ec;
-    std::vector<fs::path> found;
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) found.push_back(it->path());
+    std::vector<fs::directory_entry> found;  // they know what they are without asking the disk for each
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) found.push_back(*it);
     const bool listed = !ec;
     if (!listed)
         logLine(("Art pack: can't list " + (key.empty() ? folder.u8string() : key) + ": " + ec.message()).c_str());
     // Names that differ only in capitals can both be here: the first one wins,
     // whatever order the disk lists them in.
     std::sort(found.begin(), found.end(),
-              [](const fs::path& a, const fs::path& b) { return a.filename().native() < b.filename().native(); });
-    for (const fs::path& path : found) {
+              [](const fs::directory_entry& a, const fs::directory_entry& b) {
+                  return a.path().filename().native() < b.path().filename().native();
+              });
+    for (const fs::directory_entry& entry : found) {
+        const fs::path& path = entry.path();
         const std::string name = plainName(path);
         if (name.empty()) continue;
         std::error_code unreadable;
-        const bool isFolder = fs::is_directory(path, unreadable);
+        const bool isFolder = entry.is_directory(unreadable);
         // The only folders with pieces in them.
         int from = 0, to = 0;
         if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons"
@@ -216,7 +219,9 @@ const Image* ArtPack::get(const std::string& key, int w, int h) {
     } catch (const std::exception& ex) {
         why = ex.what();
     }
-    if (!file.image) {
+    if (file.image) {
+        decoded_.push_back(&file);
+    } else {
         file.rejected = true;
         ++problems_;
         logLine(("Art pack: " + key + ": " + why +
@@ -239,6 +244,8 @@ const Image* ArtPack::man(int index) {
     return index < 0 || index >= 480 ? nullptr : get(numbered("characters", index, 3), FRAME_W, FRAME_H);
 }
 
+bool ArtPack::hasMan(int index) const { return files_.count(numbered("characters", index, 3)) > 0; }
+
 const Image* ArtPack::icon(int index) {
     return index < 0 || index >= 100 ? nullptr : get(numbered("icons", index, 2), FRAME_W, FRAME_H);
 }
@@ -250,7 +257,8 @@ const Image* ArtPack::between(int from, int to, int n) {
 }
 
 void ArtPack::freeImages() {
-    for (auto& [key, file] : files_) file.image.reset();
+    for (File* file : decoded_) file->image.reset();
+    decoded_.clear();
 }
 
 }  // namespace rh

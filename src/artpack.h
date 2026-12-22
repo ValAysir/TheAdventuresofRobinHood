@@ -37,6 +37,7 @@ public:
     // asked for: only one season's tiles are kept.
     const Image* cube(int cubesFile, int index);  // the n of CUBESn.GFX, 0..59
     const Image* man(int index);                  // 0..479
+    bool hasMan(int index) const;                 // there is a file for it, good or bad
     const Image* icon(int index);                 // 0..99
     const Image* backdrop();
     // The changes of character frame that have in-between pictures (numbered
@@ -62,6 +63,7 @@ private:
 
     std::map<std::string, File> files_;  // by lower-case name in the pack, "tiles/spring/07.png"
     std::vector<Change> changes_;
+    std::vector<File*> decoded_;         // those with an image
     int cubesFile_ = -1;                 // whose tiles are decoded
     int problems_ = 0;
 };

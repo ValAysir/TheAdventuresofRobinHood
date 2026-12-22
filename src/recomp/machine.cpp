@@ -539,8 +539,10 @@ void Machine::hook(Cpu& c, uint16_t routine) {
         const uint16_t base = ds16(uint16_t(0x0261 + 2 * i));
         const uint8_t parent = ds8(uint16_t(0x00F9 + i));
         ch.parent = parent < n ? parent : -1;
-        ch.anchorFrame = -1;
+        ch.anchorFrame = ch.baseFrame = -1;
+        ch.facingOffset = ds8(uint16_t(0x02D9 + i));
         if (base == 0xFFFF) { ch.frame = 0xFFFF; continue; }
+        ch.baseFrame = base;
         ch.anchorFrame = uint16_t(base + ((dir & 1) ? ds8(uint16_t(0x02D9 + i)) : 0));
         int f = uint16_t(base + ds8(uint16_t(0x02B1 + i)) + ((dir & 1) ? ds8(uint16_t(0x02D9 + i)) : 0));
         const uint8_t fall = ds8(uint16_t(0x1A99 + i));

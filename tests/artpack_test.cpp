@@ -196,7 +196,8 @@ void inBetweens(const fs::path& dir) {
     auto is = [&](size_t i, int from, int to, int count) {
         return i < all.size() && all[i].from == from && all[i].to == to && all[i].count == count;
     };
-    check(all.size() == 4 && is(0, 1, 2, 12) && is(1, 2, 1, 1) && is(2, 3, 3, 1) && is(3, 479, 0, 3), "the changes, in order");
+    check(all.size() == 4 && is(0, 1, 2, 12) && is(1, 2, 1, 1) && is(2, 3, 3, 1) && is(3, 479, 0, 3),
+          "the changes, in order");
     bool right = true;
     for (int n = 1; n <= 12; ++n) right &= isSolid(pack.between(1, 2, n), 80, 96, {uint8_t(n), 2, 3, 255});
     check(right, "the pictures of a change by number");

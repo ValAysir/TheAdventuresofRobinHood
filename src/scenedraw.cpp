@@ -21,7 +21,7 @@ constexpr int VIEW_X = 64, VIEW_Y = 16;  // of the view on the original screen
 
 // All sprites share one texture, so SDL can draw the whole scene in one go:
 // two rows of cubes, then every 16x16 frame beside its mirror image. (Mirrored
-// copies rather than SDL's flip: that isn't pixel-exact in the software renderer.)
+// copies rather than SDL's flip: scaled up, that isn't pixel-exact in the software renderer.)
 constexpr int CUBES = 60, MEN = 480, ICONS = 100;
 constexpr int ATLAS_W = 1024, CUBE_ROW = ATLAS_W / 32, FRAME_ROW = ATLAS_W / 16;
 constexpr int FRAMES_Y = (CUBES + CUBE_ROW - 1) / CUBE_ROW * 32;
@@ -67,16 +67,19 @@ size_t hdSlot(Art art, int index) {
     return size_t(art == Art::Cube ? index : art == Art::Man ? CUBES + index : CUBES + MEN + index);
 }
 
-std::vector<uint32_t> argbPixels(const Image& img, bool addMirrored) {
-    const size_t w = size_t(img.w), stride = addMirrored ? w * 2 : w;
-    std::vector<uint32_t> px(stride * size_t(img.h));
+// Of a character picture, as cache_ numbers them.
+size_t slotOf(int id) { return id < MEN ? size_t(CUBES + id) : HD_SLOTS + size_t(id - MEN); }
+int cacheId(size_t slot) { return int(slot < HD_SLOTS ? slot - CUBES : slot - HD_SLOTS + MEN); }
+bool isMan(size_t slot) { return slot >= HD_SLOTS || (slot >= size_t(CUBES) && slot < size_t(CUBES + MEN)); }
+static_assert(MEN == ArtCache::FRAMES);
+
+std::vector<uint32_t> argbPixels(const Image& img) {
+    std::vector<uint32_t> px(size_t(img.w) * size_t(img.h));
     const uint8_t* src = img.rgba.data();
-    for (size_t row = 0; row < px.size(); row += stride)
-        for (size_t x = 0; x < w; ++x, src += 4) {
-            const uint32_t c = uint32_t(src[3]) << 24 | uint32_t(src[0]) << 16 | uint32_t(src[1]) << 8 | src[2];
-            px[row + x] = c;
-            if (addMirrored) px[row + stride - 1 - x] = c;
-        }
+    for (uint32_t& c : px) {
+        c = uint32_t(src[3]) << 24 | uint32_t(src[0]) << 16 | uint32_t(src[1]) << 8 | src[2];
+        src += 4;
+    }
     return px;
 }
 
@@ -104,6 +107,7 @@ void SceneDraw::devicesReset() {
     canvas_.reset();
     ui_.reset();
     dropHd(0, hd_.size());
+    cache_.clear();
     machineRestarted();
 }
 
@@ -118,8 +122,8 @@ void SceneDraw::machineRestarted() {
     extras_.reset();
     for (HdPiece& hd : hd_)  // give the textures the driver refused another try
         if (!hd.texture) hd.tried = false;
-    hdFailed_ = false;
-    nextBetween_ = HD_SLOTS;
+    cache_.retry();
+    hdFailed_ = betweensFailed_ = false;
     ok_ = supported_;
 }
 
@@ -133,10 +137,22 @@ void SceneDraw::setArtPack(ArtPack* pack) {
         }
         dropHd(0, hd_.size());
         hd_.resize(slots);
-        nextBetween_ = HD_SLOTS;
         hdFrom_ = pack;
+        startCache();
     }
     pack_ = pack;  // textures stay when it's switched off, ready for its return
+}
+
+void SceneDraw::startCache() {
+    std::vector<bool> frames(size_t(MEN), false);
+    for (int i = 0; i < MEN; ++i) frames[size_t(i)] = hdFrom_->hasMan(i);
+    cache_.reset(frames, hdFrom_->changes(), artLimit_ / MAN_BYTES);
+    betweensFailed_ = false;
+}
+
+void SceneDraw::setArtLimit(size_t bytes) {
+    artLimit_ = bytes;
+    cache_.setLimit(bytes / MAN_BYTES);
 }
 
 void SceneDraw::dropHd(size_t from, size_t count) {
@@ -160,16 +176,24 @@ SceneDraw::Playing SceneDraw::playingOf(const Piece& p) const {
 }
 
 SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
-    SDL_Texture* const own = hdTexture(hdSlot(p.art, p.index));
+    const size_t slot = hdSlot(p.art, p.index);
+    SDL_Texture* const own = hdTexture(slot);
     const auto [change, progress] = playingOf(p);
-    if (!change) return {own, p.index};
+    if (!change) return {own, p.index, slot};
     const int n = inBetween(progress, change->count);
-    if (n >= 1 && n <= change->count)
-        if (SDL_Texture* const between = hdTexture(change->slot + size_t(n - 1))) return {between, p.index};
+    if (n >= 1 && n <= change->count) {
+        const size_t between = change->slot + size_t(n - 1);
+        if (SDL_Texture* const hd = hdTexture(between)) return {hd, p.index, between};
+    }
     // One of the two frames: the nearer, unless only the other is painted.
     SDL_Texture* const before = hdTexture(hdSlot(Art::Man, change->from));
-    if (progress < 0.5 ? before || !own : before && !own) return {before, change->from};
-    return {own, p.index};
+    if (progress < 0.5 ? before || !own : before && !own)
+        return {before, change->from, hdSlot(Art::Man, change->from)};
+    return {own, p.index, slot};
+}
+
+void SceneDraw::markDrawn(const Shown& shown) {
+    if (shown.hd && isMan(shown.slot)) cache_.drawn(cacheId(shown.slot));
 }
 
 void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
@@ -177,45 +201,92 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     const Uint64 start = SDL_GetPerformanceCounter();
     const double limit = artBudget_ * double(SDL_GetPerformanceFrequency());
     bool worked = false;  // a file was read, not just found missing
-    auto load = [&](size_t slot, auto&& ask) {
-        HdPiece& hd = hd_[slot];
-        const bool between = slot >= HD_SLOTS;
-        if (hd.tried || hdFailed_ || (worked && double(SDL_GetPerformanceCounter() - start) >= limit)) return;
-        hd.tried = true;
+    auto timeIsUp = [&] { return worked && double(SDL_GetPerformanceCounter() - start) >= limit; };
+    // False if the driver refused it.
+    auto read = [&](HdPiece& hd, bool between, auto&& ask) {
         const int problems = pack_->problems();
         const Image* img = ask();
         worked = worked || img || pack_->problems() != problems;
-        if (!img) return;
-        const bool mirrored = slot >= size_t(CUBES);
-        if (!upload(hd.texture, mirrored ? img->w * 2 : img->w, img->h, SDL_BLENDMODE_BLEND,
-                    argbPixels(*img, mirrored)) ||
+        if (!img) return true;
+        if (!upload(hd.texture, img->w, img->h, SDL_BLENDMODE_BLEND, argbPixels(*img)) ||
             SDL_SetTextureScaleMode(hd.texture.get(), SDL_ScaleModeLinear) != 0) {
             logLine((std::string("Art pack: ") + SDL_GetError() +
                      (between ? ", loading no more in-betweens" : ", using the original art for the rest")).c_str());
             hd.texture.reset();
-            if (between) nextBetween_ = hd_.size();  // pieces still to come into view matter more
-            else hdFailed_ = true;
+            (between ? betweensFailed_ : hdFailed_) = true;  // pieces still to come into view matter more
+            return false;
         }
+        return true;
     };
+    auto load = [&](size_t slot, auto&& ask) {
+        HdPiece& hd = hd_[slot];
+        if (hd.tried || hdFailed_ || timeIsUp()) return;
+        hd.tried = true;
+        read(hd, false, ask);
+    };
+    // False if there is no more time or room.
+    auto loadMan = [&](int id, bool inView, auto&& ask) {
+        const bool between = id >= MEN;
+        if (!cache_.pending(id)) return true;
+        if (hdFailed_ || timeIsUp()) return false;
+        if (between && betweensFailed_) {
+            cache_.failed(id);
+            return true;
+        }
+        int drop = -1;
+        if (!cache_.makeRoom(id, inView, drop)) return false;
+        if (drop >= 0) {
+            hd_[slotOf(drop)] = HdPiece();
+            cache_.dropped(drop);
+        }
+        HdPiece& hd = hd_[slotOf(id)];
+        read(hd, between, ask);
+        if (hd.texture) cache_.loaded(id);
+        else cache_.failed(id);
+        return true;
+    };
+    auto askMan = [&](int id) { return [this, id] { return pack_->man(id); }; };
+    auto loadBetween = [&](const Change& c, int n, bool inView) {
+        return loadMan(cacheId(c.slot) + n - 1, inView, [&] { return pack_->between(c.from, c.to, n); });
+    };
+
+    // What is on screen now must not make room for something else.
+    for (const Piece& p : pieces) {
+        if (p.kind != Piece::Sprite || p.art != Art::Man) continue;
+        cache_.drawn(p.index);
+        if (const Change* const c = playingOf(p).change) cache_.drawn(c->from);
+        markDrawn(pictureOf(p));
+    }
     load(HD_BACKDROP, [&] { return pack_->backdrop(); });
     for (const Piece& p : pieces) {
         if (p.kind != Piece::Sprite) continue;
-        load(hdSlot(p.art, p.index), [&] {
-            return p.art == Art::Cube  ? pack_->cube(season_, p.index)
-                   : p.art == Art::Man ? pack_->man(p.index)
-                                       : pack_->icon(p.index);
-        });
-        if (const Change* const c = playingOf(p).change)
-            load(hdSlot(Art::Man, c->from), [&] { return pack_->man(c->from); });
+        if (p.art == Art::Man) {
+            loadMan(p.index, true, askMan(p.index));
+            if (const Change* const c = playingOf(p).change) loadMan(c->from, true, askMan(c->from));
+        } else {
+            load(hdSlot(p.art, p.index),
+                 [&] { return p.art == Art::Cube ? pack_->cube(season_, p.index) : pack_->icon(p.index); });
+        }
     }
-    while (nextBetween_ < hd_.size()) {
-        const size_t slot = nextBetween_;
-        const auto after = std::upper_bound(changes_.begin(), changes_.end(), slot,
+    // Then the in-betweens that are playing, the ones to show now first.
+    for (const bool now : {true, false})
+        for (const Piece& p : pieces) {
+            if (p.kind != Piece::Sprite) continue;
+            const auto [c, progress] = playingOf(p);
+            if (!c) continue;
+            const int due = inBetween(progress, c->count);
+            for (int n = 1; n <= c->count; ++n)
+                if (!now || n == due) loadBetween(*c, n, true);
+        }
+    for (int id; (id = cache_.next()) >= 0;) {
+        if (id < MEN) {
+            if (!loadMan(id, false, askMan(id))) break;
+            continue;
+        }
+        const auto after = std::upper_bound(changes_.begin(), changes_.end(), slotOf(id),
                                             [](size_t s, const Change& c) { return s < c.slot; });
         const Change& c = *std::prev(after);
-        load(slot, [&] { return pack_->between(c.from, c.to, int(slot - c.slot) + 1); });
-        if (!hd_[slot].tried) break;  // out of time
-        nextBetween_ = std::max(nextBetween_, slot + 1);
+        if (!loadBetween(c, int(slotOf(id) - c.slot) + 1, false)) break;
     }
     if (worked) pack_->freeImages();  // the textures hold them now
 }
@@ -322,9 +393,13 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
         return nullptr;
     }
     const SDL_Color dim = dimming(pal, frameArt.palette);
-    auto copyHd = [&](SDL_Texture* t, const SDL_Rect& src, const SDL_Rect& dst) {
-        return SDL_SetTextureColorMod(t, dim.r, dim.g, dim.b) == 0 && SDL_RenderCopy(renderer_, t, &src, &dst) == 0;
+    // At its own size in whole pixels, flipping is exact in SDL's renderers.
+    auto copyHd = [&](SDL_Texture* t, const SDL_Rect& src, const SDL_Rect& dst, bool mirrored = false) {
+        return SDL_SetTextureColorMod(t, dim.r, dim.g, dim.b) == 0 &&
+               SDL_RenderCopyEx(renderer_, t, &src, &dst, 0, nullptr,
+                                mirrored ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE) == 0;
     };
+    waiting_ = 0;
 
     // Backdrop: the original view column at its place, mirrored tile by tile
     // to both sides. It covers the whole canvas, so there's nothing to clear
@@ -338,7 +413,7 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
     for (int tile = -((layout.viewX + VW - 1) / VW); layout.viewX + tile * VW < layout.width; ++tile) {
         const SDL_Rect src{tile & 1 ? VW : 0, 0, VW, H};
         const SDL_Rect dst{(layout.viewX + tile * VW) * SX, 0, VW * SX, H * SY};
-        if (hdBackdrop) drawn &= copyHd(hdBackdrop, {src.x * SX, 0, VW * SX, H * SY}, dst);
+        if (hdBackdrop) drawn &= copyHd(hdBackdrop, {0, 0, VW * SX, H * SY}, dst, tile & 1);
         else drawn &= SDL_RenderCopy(renderer_, backdrop_.get(), &src, &dst) == 0;
     }
 
@@ -353,9 +428,11 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
         }
         const Shown shown = pictureOf(p);
         if (shown.hd) {
-            drawn &= copyHd(shown.hd, {p.mirrored ? p.w : 0, 0, p.w, p.h}, dst);
+            drawn &= copyHd(shown.hd, {0, 0, p.w, p.h}, dst, p.mirrored);
+            if (p.art == Art::Man) markDrawn(shown);
             continue;
         }
+        if (pack_ && p.art == Art::Man && cache_.pending(shown.index)) ++waiting_;
         const SDL_Rect src = atlasRect(p.art, shown.index, p.mirrored);
         drawn &= SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst) == 0;
     }

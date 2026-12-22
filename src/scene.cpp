@@ -118,8 +118,8 @@ std::vector<Piece> buildScene(const ViewSnapshot& s, const std::vector<CharPose>
                 }
                 const int shift = (view.centreSprites && c.frame >= 0) ? spriteShift(mem, s, p.idx) : 0;
                 add(Piece::Sprite, art, index, view.originX + int(std::lround(SX * p.px)) + shift * SX,
-                    view.originY + int(std::lround(SY * p.py)), 16 * SX, 16 * SY, c.mirrored, pose.fromFrame, pose.progress,
-                    pose.step);
+                    view.originY + int(std::lround(SY * p.py)), 16 * SX, 16 * SY, c.mirrored,
+                    pose.fromFrame, pose.progress, pose.step);
             }
             if (cell[2] != 0xFF) cubeAt(mx, my, 2, animated(cell[2]));
         }

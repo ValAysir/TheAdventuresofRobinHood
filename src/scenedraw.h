@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "artcache.h"
 #include "artpack.h"
 #include "assets.h"
 #include "recomp/machine.h"
@@ -38,9 +39,18 @@ public:
     // the pack has it; nullptr: the game's art only. The pack must outlive this.
     void setArtPack(ArtPack* pack);
     // Pieces are loaded as they come into view, for about this long a frame
-    // (always at least one); the rest show the game's art until their turn. The
-    // in-betweens come after them, in view or not, until all are loaded.
+    // (always at least one); the rest show the game's art until their turn. What
+    // else the characters of setCast use comes after them.
     void setArtBudget(double seconds) { artBudget_ = seconds; }
+    // Before each draw(): the sheets of who is in or near the view (castNear),
+    // and the seconds since the last time.
+    void setCast(const std::vector<SheetRange>& cast, double seconds) { cache_.frame(seconds, cast); }
+    // The most memory for character pictures. Over it, the ones unused for longest go.
+    void setArtLimit(size_t bytes);
+    size_t artBytes() const { return cache_.held() * MAN_BYTES; }  // in use now
+    // Characters in the last draw() with the game's art, though the pack has a
+    // picture of them that isn't loaded yet.
+    int waiting() const { return waiting_; }
 
     // Draw one frame. extras is Widescreen::viewExtras(). ui and uiMask are
     // layout.width x 200: palette colours, and non-zero where the UI covers the
@@ -54,6 +64,7 @@ public:
     static SDL_Point viewOrigin(const Widescreen::Layout& layout);
 
 private:
+    static constexpr size_t MAN_BYTES = size_t(ArtPack::FRAME_W) * ArtPack::FRAME_H * 4;
     struct Destroy { void operator()(SDL_Texture* t) const { SDL_DestroyTexture(t); } };
     using Texture = std::unique_ptr<SDL_Texture, Destroy>;
 
@@ -64,13 +75,15 @@ private:
                    const Palette& pal);
     bool updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* uiMask);
     void dropHd(size_t from, size_t count);
+    void startCache();
     void loadHd(const std::vector<Piece>& pieces);
     SDL_Texture* hdTexture(size_t slot) const { return pack_ ? hd_[slot].texture.get() : nullptr; }
     struct Change { int from, to, count; size_t slot; };  // of its first in-between, in hd_
     struct Playing { const Change* change; double progress; };  // change nullptr: nothing
     Playing playingOf(const Piece& p) const;
-    struct Shown { SDL_Texture* hd; int index; };  // hd nullptr: the game's art, with this index
+    struct Shown { SDL_Texture* hd; int index; size_t slot; };  // hd nullptr: the game's art, with this index
     Shown pictureOf(const Piece& p) const;
+    void markDrawn(const Shown& shown);
     void fail();
 
     SDL_Renderer* renderer_;
@@ -84,14 +97,17 @@ private:
     bool anyExtras_ = false;
 
     // The pack's pieces, a texture each: tiles (of season_), characters, icons,
-    // backdrop, in-betweens. All but the tiles have their mirror image to the right.
+    // backdrop, in-betweens. What is loaded of the characters is up to cache_.
     struct HdPiece {
         Texture texture;  // none: the game's art is shown
-        bool tried = false;
+        bool tried = false;  // not for characters
     };
     std::vector<HdPiece> hd_;
     std::vector<Change> changes_;  // the pack's, by from, then to
-    size_t nextBetween_ = 0;       // in hd_: those before it have had their turn
+    ArtCache cache_;
+    size_t artLimit_ = size_t(256) << 20;
+    int waiting_ = 0;
+    bool betweensFailed_ = false;  // the driver refused one: load no more of them
     ArtPack *pack_ = nullptr, *hdFrom_ = nullptr;  // hdFrom_: the pack hd_ was loaded from
     int season_ = -1;                              // the n of the CUBESn.GFX in art_
     double artBudget_ = 0.005;

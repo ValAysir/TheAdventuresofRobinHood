@@ -108,9 +108,11 @@ The log (section 8) then has a line for each change, the most frequent first, su
 `[frames] 001-002 57 Robin`: seen 57 times, and it was Robin. Lines without a name are
 everybody else, in view or not. A line such as `000-000` counts steps without a change of frame.
 
-The pictures load in the background when the game starts, after the ones in view. Each takes
-at least 60 KB of memory, so 2,000 of them take at least 123 MB: Windows may keep a second copy
-in ordinary memory besides the one in graphics memory.
+A character's frames and in-betweens load when they come near the view, and stay. Each picture
+takes at least 30 KB of memory, so 2,000 of them take at least 61 MB: Windows may keep a second
+copy in ordinary memory besides the one in graphics memory. The game holds up to 256 MB of
+character pictures, about 8,700. In a larger pack, those unused for longest make room for new
+ones, and are read again when they are needed.
 
 ## 6. Frame numbers
 
@@ -206,8 +208,8 @@ when a new game starts; the game can change the map as the story goes on.
 The game never stops because of a pack.
 
 A file is read, and a bad one logged, only when its piece first comes into view, so an empty
-log doesn't prove that the whole pack is good. In-betweens are the exception: they are all
-read soon after the start.
+log doesn't prove that the whole pack is good. A character's frames and in-betweens are all read
+soon after they come near the view.
 
 With `--classic-graphics`, `--no-widescreen` or no graphics acceleration the pack isn't opened
 at all.

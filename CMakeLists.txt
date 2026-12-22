@@ -126,6 +126,7 @@ add_executable(robinhood
   src/glide.cpp
   src/scenedraw.cpp
   src/artpack.cpp
+  src/artcache.cpp
   src/report.cpp)
 if(TARGET SDL2::SDL2main)
   target_link_libraries(robinhood PRIVATE SDL2::SDL2main)
@@ -156,7 +157,7 @@ add_test(NAME scene COMMAND scene_test "${RH_TEST_DATA}")
 set_tests_properties(scene PROPERTIES TIMEOUT 60)
 
 add_executable(scenedraw_test tests/scenedraw_test.cpp src/scenedraw.cpp src/scene.cpp src/widescreen.cpp
-  src/artpack.cpp src/video.cpp src/report.cpp)
+  src/artpack.cpp src/artcache.cpp src/video.cpp src/report.cpp)
 target_link_libraries(scenedraw_test PRIVATE rh_machine)
 if(NOT MSVC)
   target_compile_options(scenedraw_test PRIVATE -Wall -Wextra)
@@ -171,6 +172,14 @@ if(NOT MSVC)
   target_compile_options(artpack_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME artpack COMMAND artpack_test)
+
+add_executable(artcache_test tests/artcache_test.cpp src/artcache.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
+target_include_directories(artcache_test PRIVATE src src/generated)
+target_link_libraries(artcache_test PRIVATE ${RH_SDL2})
+if(NOT MSVC)
+  target_compile_options(artcache_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME artcache COMMAND artcache_test)
 
 add_executable(glide_test tests/glide_test.cpp src/glide.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
 target_include_directories(glide_test PRIVATE src src/generated)

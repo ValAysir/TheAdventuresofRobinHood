@@ -1,0 +1,202 @@
+// Which of a pack's character pictures are loaded and dropped, and when.
+#include <algorithm>
+#include <cstdio>
+#include <set>
+#include <vector>
+
+#include "artcache.h"
+
+using namespace rh;
+using recomp::ViewSnapshot;
+
+namespace {
+
+int fails = 0;
+
+void check(bool ok, const char* what) {
+    if (ok) return;
+    std::printf("FAIL: %s\n", what);
+    ++fails;
+}
+
+using Ids = std::vector<int>;
+
+ViewSnapshot::Ch person(int wx, int wy, int base, int facing, int frame = -1) {
+    ViewSnapshot::Ch c;
+    c.wx = wx;
+    c.wy = wy;
+    c.baseFrame = base;
+    c.facingOffset = facing;
+    c.frame = frame < 0 ? base : frame;
+    return c;
+}
+
+void ranges() {
+    ViewSnapshot s;
+    s.chars = {person(0, 0, 0, 40), person(0, 0, 460, 5), person(0, 0, 453, 0), person(0, 0, 456, 2),
+               person(0, 0, 196, 0), person(0, 0, 300, 0), person(0, 0, 470, 20)};
+    auto is = [&](size_t who, int first, int last) { return sheetRange(s, who) == SheetRange{first, last}; };
+    check(is(0, 0, 79) && is(1, 460, 469), "both facings, as many poses as lie between them");
+    check(is(2, 453, 455), "one facing: up to the next character's");
+    check(is(4, 196, 205), "one facing and nobody near: ten poses");
+    check(is(5, 300, 309), "the same");
+    check(is(6, 470, 479), "no further than the sheets go");
+    s.chars[2].frame = 458;
+    check(is(2, 453, 458), "always the frame it shows");
+    s.chars[0].baseFrame = 120;
+    s.chars[0].frame = 125;
+    s.chars[0].facingOffset = 20;
+    check(is(0, 120, 159), "after a change of base frame");
+}
+
+void cast() {
+    // The view is 384 wide; the camera's corner is in its middle, at the top.
+    ViewSnapshot s;
+    s.camX = s.camY = 20;
+    const SceneView view{384, 64 * SX, 16 * SY, true};
+    auto at = [](int cx, int cy, int base) { return person((20 + cx) * 8, (20 + cy) * 8, base, 10); };
+    s.chars = {at(4, 4, 100), at(4, 4, 200), at(5, 5, 100), at(12, -3, 300), at(40, -20, 400), at(5, 4, 0)};
+    auto near = [&](int player) { return castNear(s, restPoses(s), view, player); };
+    using Cast = std::vector<SheetRange>;
+    check(near(5) == Cast{{0, 19}, {100, 119}, {200, 219}, {300, 319}},
+          "the player, those in view, those near it; each sheet once, nobody far away");
+    check(near(-1) == Cast{{100, 119}, {200, 219}, {0, 19}, {300, 319}}, "no player");
+    s.chars[1].frame = -0x52;
+    check(near(5).size() == 4, "smoke is somebody too");
+    s.chars[1].frame = 0xFFFF;
+    check(near(5) == Cast{{0, 19}, {100, 119}, {300, 319}}, "not one who isn't there");
+    s.chars[0].wx = 600;
+    s.chars[2].wy = -20;
+    check(near(5) == Cast{{0, 19}, {300, 319}}, "nor one off the map");
+}
+
+constexpr int BETWEEN = ArtCache::FRAMES;  // the first in-between
+std::vector<bool> all() { return std::vector<bool>(ArtCache::FRAMES, true); }
+
+// What gets loaded in the background, one after another, until there is nothing or no room.
+Ids fill(ArtCache& cache, Ids* dropped = nullptr) {
+    Ids got;
+    for (int id; got.size() < 100000 && (id = cache.next()) >= 0;) {
+        int drop = -1;
+        if (!cache.makeRoom(id, false, drop)) break;
+        if (drop >= 0) {
+            cache.dropped(drop);
+            if (dropped) dropped->push_back(drop);
+        }
+        cache.loaded(id);
+        got.push_back(id);
+    }
+    return got;
+}
+
+void order() {
+    // 000-001 has 2, 001-000 1, 010-011 3, 020-000 1.
+    const std::vector<ArtPack::Change> changes = {{0, 1, 2}, {1, 0, 1}, {10, 11, 3}, {20, 0, 1}};
+    std::vector<bool> frames = all();
+    frames[11] = false;  // not painted
+    ArtCache cache;
+    cache.reset(frames, changes, 1000);
+    check(cache.next() == -1, "nobody there: nothing to load");
+    cache.frame(0.02, {{10, 12}, {0, 1}});
+    check(fill(cache) == Ids{10, 12, 0, 1, BETWEEN + 3, BETWEEN + 4, BETWEEN + 5, BETWEEN, BETWEEN + 1, BETWEEN + 2},
+          "everybody's frames, then the changes that start in them");
+    check(cache.next() == -1 && cache.held() == 10, "then nothing more");
+    cache.frame(0.02, {{0, 1}});
+    cache.frame(10, {{10, 12}, {0, 1}});
+    check(cache.next() == -1 && cache.held() == 10, "below the limit nothing goes, whoever leaves");
+    cache.frame(0.02, {{0, 1}, {20, 20}});
+    check(fill(cache) == Ids{20, BETWEEN + 6}, "only what is new");
+
+    cache.dropped(0);
+    cache.failed(1);  // it is held: no matter
+    check(fill(cache) == Ids{0}, "one that went is loaded again");
+    cache.clear();
+    check(cache.held() == 0 && fill(cache).size() == 7, "after a device reset all of them");
+    cache.reset(frames, changes, 1000);
+    cache.frame(0, {{0, 1}});
+    cache.failed(cache.next());
+    check(cache.next() == 1, "one that failed isn't tried again");
+    cache.retry();
+    check(cache.next() == 0, "until a restart");
+}
+
+void limit() {
+    ArtCache cache;
+    cache.reset(all(), {}, 10);
+    cache.frame(1, {{100, 103}});
+    fill(cache);
+    cache.frame(1, {{200, 203}});
+    fill(cache);
+    cache.frame(5, {{300, 301}});
+    Ids dropped;
+    fill(cache, &dropped);
+    check(cache.held() == 10 && dropped.empty(), "up to the limit nothing goes");
+    cache.frame(5, {{100, 100}});  // 101-103 are the oldest now, then 200-203
+    cache.drawn(102);
+    cache.frame(1, {{400, 402}});
+    check(fill(cache, &dropped).size() == 3 &&
+              std::set<int>(dropped.begin(), dropped.end()) == std::set<int>{101, 103, 203},
+          "the ones unused for longest go first, nothing drawn just now");
+    check(cache.held() == 10, "and it stays at the limit");
+}
+
+void twoSeconds() {
+    ArtCache cache;
+    cache.reset(all(), {}, 4);
+    cache.frame(1, {{0, 3}});
+    fill(cache);
+    for (int id = 0; id < 4; ++id) cache.drawn(id);
+    int drop = -1;
+    cache.frame(1.9, {{10, 13}});
+    check(fill(cache).empty() && !cache.makeRoom(10, true, drop),
+          "nothing drawn in the last two seconds goes, even for a piece in view");
+    cache.drawn(2);
+    cache.frame(0.2, {{10, 13}});
+    Ids dropped;
+    check(fill(cache, &dropped) == Ids{10, 11, 12} && std::find(dropped.begin(), dropped.end(), 2) == dropped.end(),
+          "after that it does, but not the one drawn since");
+    check(cache.held() == 4, "still at the limit");
+}
+
+// Those present need more than fits: no loading in circles.
+void tooMany() {
+    const std::vector<ArtPack::Change> changes = {{0, 1, 5}, {100, 101, 5}};
+    ArtCache cache;
+    cache.reset(all(), changes, 9);
+    const std::vector<SheetRange> cast = {{0, 1}, {100, 101}};
+    cache.frame(0.02, cast);
+    check(fill(cache).size() == 9, "as many as fit, the first ones");
+    for (int k = 0; k < 500; ++k) {
+        cache.frame(0.02, cast);
+        check(fill(cache).empty(), "then nothing more is loaded in the background");
+    }
+    // One in view, though, takes the place of the least important.
+    int drop = -1;
+    check(cache.makeRoom(BETWEEN + 7, true, drop) && drop == BETWEEN + 4,
+          "a picture in view replaces the last in line");
+    cache.dropped(drop);
+    cache.loaded(BETWEEN + 7);
+    cache.drawn(BETWEEN + 7);
+    cache.frame(0.02, cast);
+    check(fill(cache).empty(), "which isn't put back in its place at once");
+    // The frames of somebody new come before in-betweens already there.
+    cache.frame(3, {{0, 1}, {100, 101}, {200, 201}});
+    Ids dropped;
+    check(fill(cache, &dropped).size() >= 2 && cache.pending(200) == false && cache.pending(201) == false,
+          "frames come before in-betweens");
+    check(std::all_of(dropped.begin(), dropped.end(), [](int id) { return id >= BETWEEN; }), "whose place they take");
+    check(cache.held() == 9, "at the limit");
+}
+
+}  // namespace
+
+int main() {
+    ranges();
+    cast();
+    order();
+    limit();
+    twoSeconds();
+    tooMany();
+    std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
+    return fails ? 1 : 0;
+}

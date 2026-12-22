@@ -140,10 +140,18 @@ shape, so tiles meet without seams), then scaled once, smoothly, to the window.
   they come into view, a few milliseconds a frame. A restart (quick load, new game) rebuilds
   the textures made from the game's memory and keeps the pack's, its tiles only if the
   season is the same. A device reset drops everything.
-* **In-betweens** (`characters/AAA-BBB/`) are loaded within the same time per frame once the
-  pieces in view are in, until all are. Each is a 160 × 96 texture (the picture and its mirror
-  image), 61,440 bytes. If the driver refuses one, no more of them are loaded, but the other
-  pieces still are.
+* **Character pictures** (`src/artcache.cpp` decides, `SceneDraw` loads) are loaded within the
+  same time per frame: first the pieces in view, then the in-betweens playing, then everything
+  the characters in or near the view use, all their frames before any in-betweens. What one uses
+  is its sheet, from its base frame (`DS:0261`) over both facings (`DS:02D9` apart), and the
+  folders `AAA-BBB` with AAA in it. At most 256 MB are held (30,720 bytes each). Over that, the
+  ones unused for longest go, never one drawn in the last two seconds. If those present need
+  more than that, the least important aren't loaded until they are to be drawn. If the driver
+  refuses an in-between, no more of them are loaded, but the other pieces still are.
+* Mirrored characters are the same texture drawn with `SDL_FLIP_HORIZONTAL`. At its own size and
+  whole-pixel positions that samples every pixel at its centre in SDL's Direct3D and OpenGL
+  renderers, as unflipped, and is exact in the software renderer. (The game's own art is scaled
+  up and keeps its mirrored copies.)
 * **The window** starts at 384 × 240 times `--scale` (320 × 240 with `--no-widescreen`),
   smaller if it and its borders wouldn't fit the desktop's usable part.
 

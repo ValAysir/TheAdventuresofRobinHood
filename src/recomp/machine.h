@@ -39,6 +39,8 @@ struct ViewSnapshot {
     struct Ch {
         int wx = 0, wy = 0, height = 0, frame = 0xFFFF;  // frame as 0080:5DB1 computes it
         bool mirrored = false, inView = false;
+        int baseFrame = -1;    // the first frame of its sheet, -1 none
+        int facingOffset = 0;  // from a pose facing us to the same facing away
         int anchorFrame = -1;  // standing frame of the current facing (base + facing offset)
         int parent = -1;       // character this one rides on (DS:00F9), -1 none
         // Its place in the game's draw list (DS:58FB), which decides who is in
