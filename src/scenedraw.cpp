@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <string>
+#include <tuple>
 
 #include "report.h"
 #include "video.h"
@@ -101,7 +103,7 @@ SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer), hd_(HD_SLOTS
 void SceneDraw::devicesReset() {
     canvas_.reset();
     ui_.reset();
-    dropHd(0, HD_SLOTS);
+    dropHd(0, hd_.size());
     machineRestarted();
 }
 
@@ -117,12 +119,21 @@ void SceneDraw::machineRestarted() {
     for (HdPiece& hd : hd_)  // give the textures the driver refused another try
         if (!hd.texture) hd.tried = false;
     hdFailed_ = false;
+    nextBetween_ = HD_SLOTS;
     ok_ = supported_;
 }
 
 void SceneDraw::setArtPack(ArtPack* pack) {
     if (pack && pack != hdFrom_) {
-        dropHd(0, HD_SLOTS);
+        changes_.clear();
+        size_t slots = HD_SLOTS;
+        for (const ArtPack::Change& c : pack->changes()) {
+            changes_.push_back({c.from, c.to, c.count, slots});
+            slots += size_t(c.count);
+        }
+        dropHd(0, hd_.size());
+        hd_.resize(slots);
+        nextBetween_ = HD_SLOTS;
         hdFrom_ = pack;
     }
     pack_ = pack;  // textures stay when it's switched off, ready for its return
@@ -133,6 +144,28 @@ void SceneDraw::dropHd(size_t from, size_t count) {
     hdFailed_ = false;
 }
 
+// The change of frame a character is in the middle of, if the pack has pictures for it.
+const SceneDraw::Change* SceneDraw::changeOf(const Piece& p) const {
+    if (!pack_ || p.art != Art::Man || p.from < 0 || p.progress >= 1) return nullptr;
+    const auto at = std::lower_bound(changes_.begin(), changes_.end(), p, [](const Change& c, const Piece& piece) {
+        return std::tie(c.from, c.to) < std::tie(piece.from, piece.index);
+    });
+    return at != changes_.end() && at->from == p.from && at->to == p.index ? &*at : nullptr;
+}
+
+SceneDraw::Shown SceneDraw::pictureOf(const Piece& p) const {
+    SDL_Texture* const own = hdTexture(hdSlot(p.art, p.index));
+    const Change* const change = changeOf(p);
+    if (!change) return {own, p.index};
+    const int n = inBetween(p.progress, change->count);
+    if (n >= 1 && n <= change->count)
+        if (SDL_Texture* const between = hdTexture(change->slot + size_t(n - 1))) return {between, p.index};
+    // One of the two frames: the nearer, unless only the other is painted.
+    SDL_Texture* const before = hdTexture(hdSlot(Art::Man, p.from));
+    if (p.progress < 0.5 ? before || !own : before && !own) return {before, p.from};
+    return {own, p.index};
+}
+
 void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     if (!pack_ || hdFailed_) return;
     const Uint64 start = SDL_GetPerformanceCounter();
@@ -140,6 +173,7 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
     bool worked = false;  // a file was read, not just found missing
     auto load = [&](size_t slot, auto&& ask) {
         HdPiece& hd = hd_[slot];
+        const bool between = slot >= HD_SLOTS;
         if (hd.tried || hdFailed_ || (worked && double(SDL_GetPerformanceCounter() - start) >= limit)) return;
         hd.tried = true;
         const int problems = pack_->problems();
@@ -150,19 +184,32 @@ void SceneDraw::loadHd(const std::vector<Piece>& pieces) {
         if (!upload(hd.texture, mirrored ? img->w * 2 : img->w, img->h, SDL_BLENDMODE_BLEND,
                     argbPixels(*img, mirrored)) ||
             SDL_SetTextureScaleMode(hd.texture.get(), SDL_ScaleModeLinear) != 0) {
-            logLine((std::string("Art pack: ") + SDL_GetError() + ", using the original art for the rest").c_str());
+            logLine((std::string("Art pack: ") + SDL_GetError() +
+                     (between ? ", loading no more in-betweens" : ", using the original art for the rest")).c_str());
             hd.texture.reset();
-            hdFailed_ = true;
+            if (between) nextBetween_ = hd_.size();  // pieces still to come into view matter more
+            else hdFailed_ = true;
         }
     };
     load(HD_BACKDROP, [&] { return pack_->backdrop(); });
-    for (const Piece& p : pieces)
-        if (p.kind == Piece::Sprite)
-            load(hdSlot(p.art, p.index), [&] {
-                return p.art == Art::Cube  ? pack_->cube(season_, p.index)
-                       : p.art == Art::Man ? pack_->man(p.index)
-                                           : pack_->icon(p.index);
-            });
+    for (const Piece& p : pieces) {
+        if (p.kind != Piece::Sprite) continue;
+        load(hdSlot(p.art, p.index), [&] {
+            return p.art == Art::Cube  ? pack_->cube(season_, p.index)
+                   : p.art == Art::Man ? pack_->man(p.index)
+                                       : pack_->icon(p.index);
+        });
+        if (changeOf(p)) load(hdSlot(Art::Man, p.from), [&] { return pack_->man(p.from); });
+    }
+    while (nextBetween_ < hd_.size()) {
+        const size_t slot = nextBetween_;
+        const auto after = std::upper_bound(changes_.begin(), changes_.end(), slot,
+                                            [](size_t s, const Change& c) { return s < c.slot; });
+        const Change& c = *std::prev(after);
+        load(slot, [&] { return pack_->between(c.from, c.to, int(slot - c.slot) + 1); });
+        if (!hd_[slot].tried) break;  // out of time
+        nextBetween_ = std::max(nextBetween_, slot + 1);
+    }
     if (worked) pack_->freeImages();  // the textures hold them now
 }
 
@@ -297,11 +344,12 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
             drawn &= SDL_RenderFillRect(renderer_, &dst) == 0;
             continue;
         }
-        if (SDL_Texture* const hd = hdTexture(hdSlot(p.art, p.index))) {
-            drawn &= copyHd(hd, {p.mirrored ? p.w : 0, 0, p.w, p.h}, dst);
+        const Shown shown = pictureOf(p);
+        if (shown.hd) {
+            drawn &= copyHd(shown.hd, {p.mirrored ? p.w : 0, 0, p.w, p.h}, dst);
             continue;
         }
-        const SDL_Rect src = atlasRect(p.art, p.index, p.mirrored);
+        const SDL_Rect src = atlasRect(p.art, shown.index, p.mirrored);
         drawn &= SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst) == 0;
     }
 

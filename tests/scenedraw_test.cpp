@@ -115,6 +115,7 @@ public:
         if (live_ == 900) {
             seams(m);
             artPacks(m);
+            inBetweens(m);
             m.requestQuit();
         }
     }
@@ -485,6 +486,129 @@ private:
                     c[3] ? 0xFF000000u | uint32_t(c[0]) << 16 | uint32_t(c[1]) << 8 | c[2] : 0xFF000000u;
             }
         check(drawBare(m, pal, {}) == want, "the HD backdrop, black where it's see-through");
+        stage_->setArtPack(nullptr);
+        std::filesystem::remove_all(top);
+    }
+
+    // One character changing from frame 20 to 21, its pictures told apart by colour.
+    void inBetweens(Machine& m) {
+        const std::filesystem::path top = std::filesystem::temp_directory_path() / "rh scenedraw between";
+        std::filesystem::remove_all(top);
+        // Left half in one colour, right half in another, to see mirroring.
+        auto save = [&](const std::string& name, uint8_t c) {
+            png::Bytes px;
+            for (int k = 0; k < 80 * 96; ++k)
+                for (const uint8_t v : {c, uint8_t(k % 80 < 40 ? 10 : 200), uint8_t(0), uint8_t(255)}) px.push_back(v);
+            png::save(top / name, png::encode(80, 96, 8, 6, px));
+        };
+        constexpr int FROM = 100, TO = 200;  // red of the key frames; in-between n has n
+        for (const char* pack : {"full", "keys", "from only", "to only", "none"}) {
+            const std::string p = pack, chars = p + "/characters/";
+            if (p != "to only" && p != "none") save(chars + "020.png", FROM);
+            if (p != "from only" && p != "none") save(chars + "021.png", TO);
+            for (int n = 1; n <= 5 && p != "keys"; ++n) save(chars + "020-021/" + std::to_string(n) + ".png", uint8_t(n));
+        }
+        save("full/characters/021-020/1.png", 50);
+        save("full/tiles/spring/05.png", 1);  // the wrong size
+
+        const Palette pal = frame_.palette;
+        auto man = [](int index, bool mirrored, int from = -1, double progress = 1) {
+            return Piece{Piece::Sprite, Art::Man, index, 300, 300, 80, 96, mirrored, from, progress};
+        };
+        // The red of the picture shown, if it is one whole picture the right way round; else -1.
+        auto shown = [&](const Pixels& got, bool mirrored) {
+            if (got.empty()) return -1;
+            const uint32_t red = got[size_t(300 * CANVAS_W + 300)] >> 16 & 255;
+            for (int y = 0; y < 96; ++y)
+                for (int x = 0; x < 80; ++x) {
+                    const uint32_t green = (x < 40) != mirrored ? 10 : 200;
+                    if (got[size_t((300 + y) * CANVAS_W + 300 + x)] != (0xFF000000u | red << 16 | green << 8)) return -1;
+                }
+            return int(red);
+        };
+        auto show = [&](const Piece& p) { return shown(drawBare(m, pal, {p}), p.mirrored); };
+
+        openCubes(m, 0);
+        newView(m);
+        ArtPack full((top / "full").u8string()), keys((top / "keys").u8string());
+        stage_->setArtBudget(1e9);
+        stage_->setArtPack(&full);
+        for (const bool mirrored : {false, true}) {
+            const std::pair<double, int> want[] = {{0, FROM}, {0.16, FROM}, {0.17, 1}, {0.34, 2},
+                                                   {0.5, 3},  {0.67, 4},    {0.84, 5}, {0.999, 5}, {1, TO}};
+            for (const auto& [progress, red] : want)
+                check(show(man(21, mirrored, 20, progress)) == red, "the right picture for the progress");
+            check(show(man(20, mirrored, 21, 0.49)) == TO && show(man(20, mirrored, 21, 0.51)) == 50,
+                  "the way back has its own picture");
+            check(show(man(21, mirrored)) == TO, "no change: the frame itself");
+            check(show(man(21, mirrored, 19, 0.1)) == TO, "no folder for the change: straight to the new frame");
+        }
+        const Piece changing = man(21, false, 20, 0.5), icon{Piece::Sprite, Art::Icon, 21, 300, 300, 80, 96, false, 20, 0.5};
+        check(drawBare(m, pal, {icon}) == drawOriginal(m, pal, {icon}, &full), "icons have none");
+        check(drawOriginal(m, pal, {changing}, &full) == drawOriginal(m, pal, {man(21, false)}, &full),
+              "switched off: straight to the original new frame");
+        stage_->setArtBudget(0);
+        check(show(changing) == 3, "switched on again: still there");
+        stage_->targetsReset();
+        stage_->machineRestarted();
+        check(show(changing) == 3, "still there after a restart");
+        openCubes(m, 2);
+        newView(m);
+        check(show(changing) == 3, "and in another season");
+        openCubes(m, 0);
+        newView(m);
+
+        // One file a frame: what is in view, then the in-betweens in order.
+        stage_->devicesReset();
+        const Piece tile{Piece::Sprite, Art::Cube, 5, 900, 700, 160, 192, false};
+        auto step = [&](double progress) {
+            return shown(drawBare(m, pal, {tile, man(21, false, 20, progress)}), false);
+        };
+        check(step(0.17) == -1, "first the (bad) tile: nothing for the character yet");
+        check(step(0.17) == TO, "the only one of the two key frames that is there");
+        check(step(0.17) == FROM, "then the nearest one");
+        check(step(0.17) == 1, "then the first in-between");
+        check(step(0.34) == 2, "the second");
+        check(step(0.84) == TO, "the fifth isn't there after the third: the nearest frame");
+        check(step(0.67) == 4 && step(0.84) == 5, "the fourth and the fifth");
+
+        // Without anything in view they load too, and are kept: the files can go.
+        ArtPack again((top / "full").u8string());
+        stage_->setArtPack(&again);
+        for (int k = 0; k < 6; ++k) drawBare(m, pal, {});
+        std::filesystem::remove_all(top / "full/characters/020-021");
+        std::filesystem::remove_all(top / "full/characters/021-020");
+        check(show(changing) == 3, "loaded with nothing in view, before the frames themselves");
+        for (int k = 0; k < 6; ++k) drawBare(m, pal, {changing});
+        check(again.problems() == 0, "and not read again");
+
+        // Refused by the driver: the nearest frame, the rest of the pack goes on, and a restart tries again.
+        ArtPack from((top / "from only").u8string()), to((top / "to only").u8string());
+        stage_->setArtBudget(1e9);
+        for (const bool haveFrom : {true, false}) {
+            const int red = haveFrom ? FROM : TO;
+            stage_->setArtPack(haveFrom ? &from : &to);
+            stage_->setArtBudget(0);
+            check(show(changing) == red, "one file: the key frame");
+            refuse = true;
+            check(show(man(21, false, 20, 0.3)) == red && show(man(21, false, 20, 0.7)) == red,
+                  "never the original if one of the two frames has an HD picture");
+            refuse = false;
+            stage_->setArtBudget(1e9);
+            check(show(changing) == red, "refused in-betweens aren't tried on every frame");
+            stage_->machineRestarted();
+            check(show(changing) == 3, "but again after a restart");
+        }
+        // Neither frame painted: the game's own at the ends.
+        ArtPack none((top / "none").u8string());
+        stage_->setArtPack(&none);
+        const Pixels start = drawBare(m, pal, {man(21, false, 20, 0.1)}), middle = drawBare(m, pal, {changing});
+        check(start == drawOriginal(m, pal, {man(20, false)}, &none) && shown(middle, false) == 3,
+              "in-betweens of two frames with the original art");
+
+        // A pack without any draws as if there were no such thing.
+        stage_->setArtPack(&keys);
+        for (const double progress : {0.0, 0.3, 0.9}) check(show(man(21, false, 20, progress)) == TO, "a pack without any");
         stage_->setArtPack(nullptr);
         std::filesystem::remove_all(top);
     }
