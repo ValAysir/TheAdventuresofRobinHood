@@ -149,7 +149,8 @@ Clicks and targeting use the game's positions.
 
 **Pacing** (`src/recomp/pacing.h`). With a display that presenting waits for, the frontend is
 called once per refresh (above 240 Hz, every second or later one); otherwise 60 times a
-second by the timer. The game's 50 Hz clock is separate. `RH_FAKE_HZ=N` pretends to be an
+second by the timer. It aims 1 Hz above the reported rate, as systems report 59.94 Hz as 59, and
+presenting waits for the display. The game's 50 Hz clock is separate. `RH_FAKE_HZ=N` pretends to be an
 N Hz display in headless runs.
 
 ### Copy protection

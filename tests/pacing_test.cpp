@@ -86,11 +86,12 @@ int main() {
     check(near(nextFrameDue(1000, 1000, FREQ, 0), 1000 + 16666), "timer, instant drawing");
     check(near(nextFrameDue(1000, 1000 + 12000, FREQ, 0), 1000 + 16666), "timer, 12 ms drawing");
     check(near(nextFrameDue(1000, 1000 + 40000, FREQ, 0), 1000 + 40000 + 4166), "timer, 40 ms drawing");
-    // The display: a period after the last start, but 1/240 s to 75% of a period after the return.
-    check(near(nextFrameDue(1000, 2000, FREQ, 60), 2000 + 12500), "60 Hz, quick drawing");
-    check(near(nextFrameDue(1000, 9000, FREQ, 60), 1000 + 16666), "60 Hz, 8 ms from start to return");
+    // The display: a period, of 1 Hz more than reported, after the last start, but
+    // 1/240 s to 75% of a period after the return.
+    check(near(nextFrameDue(1000, 2000, FREQ, 60), 2000 + 12295), "60 Hz, quick drawing");
+    check(near(nextFrameDue(1000, 9000, FREQ, 60), 1000 + 16393), "60 Hz, 8 ms from start to return");
     check(near(nextFrameDue(1000, 41000, FREQ, 60), 41000 + 4166), "60 Hz, slow drawing");
-    check(near(nextFrameDue(1000, 41000, FREQ, 240), 41000 + 3125), "240 Hz, slow drawing");
+    check(near(nextFrameDue(1000, 41000, FREQ, 240), 41000 + 3112), "240 Hz, slow drawing");
 
     double share;
     for (const int hz : {60, 90, 144, 165, 240}) {
@@ -99,18 +100,21 @@ int main() {
         // The start keeps its place in the refresh, so the game may get no more than its minimum.
         check(share > 0.99 * std::min(0.75, hz / 240.0), "the game has its minimum time");
         const int hot = framesIn10s(hz, 0, 0, share);
-        check(std::abs(hot - hz * 10 * 4 / 3) <= 2, "presents that don't wait: 1.33 times the refresh rate");
+        check(std::abs(hot - (hz + 1) * 10 * 4 / 3) <= 2, "presents that don't wait: 1.33 times the refresh rate + 1");
     }
 
     // Steady drawing that fits in a refresh reaches every one, whether presenting
     // waits for the refresh or the driver queues two frames.
-    const struct { double hz, ms; } steady[] = {{60, 5}, {60, 8}, {90, 2}, {90, 3}, {90, 5}, {144, 2}, {165, 1}};
+    // The system may report the rate rounded down.
+    const struct { double hz, reported, ms; } steady[] = {
+        {60, 60, 5}, {60, 60, 8}, {90, 90, 2}, {90, 90, 3}, {90, 90, 5}, {144, 144, 2}, {165, 165, 1},
+        {59.94, 59, 4}, {59.94, 59, 5}, {119.88, 119, 4}, {143.86, 143, 2}};
     for (const auto& c : steady)
         for (const int queued : {0, 2}) {
-            const Shown s = show(c.hz, c.hz, c.ms, 0, queued);
+            const Shown s = show(c.hz, displayPace(c.reported), c.ms, 0, queued);
             if (s.missed == 0) continue;
-            std::printf("FAIL: %g Hz, %g ms drawing, queue %d: %d of 1200 refreshes without a new frame\n", c.hz, c.ms,
-                        queued, s.missed);
+            std::printf("FAIL: %g Hz reported as %g, %g ms drawing, queue %d: %d of 1200 refreshes without a new frame\n",
+                        c.hz, c.reported, c.ms, queued, s.missed);
             ++fails;
         }
     for (const double hz : {60.0, 90.0})
