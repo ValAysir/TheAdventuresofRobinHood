@@ -40,6 +40,7 @@ public:
         int viewX = 64;      // where original x=64 landed (world mode)
         int pictureX = 0;    // where original x=0 landed (picture mode)
         int scrollX = 0, scrollY = 0;  // smooth-scroll offset applied to the world this frame
+        double scrollFx = 0, scrollFy = 0;  // the same before rounding (for the scene canvas)
         bool panel = true;   // the original panel is shown at x < 64
         // map an output x back to the original 320-wide screen
         int toOriginalX(int x) const;
@@ -49,6 +50,17 @@ public:
     // the 320x200 screen (with any port overlays already drawn on it).
     // dt: seconds since the previous frame (drives smooth scrolling).
     Layout compose(const recomp::Machine& m, const uint8_t* screen320, int width, uint8_t* out, float dt = 0);
+    // The two halves of compose. prepare: once per frame, everything but the
+    // painting (what is shown, scrolling, the game's overlays and extras).
+    Layout prepare(const recomp::Machine& m, const uint8_t* screen320, int width, float dt);
+    // Paint the frame of the last prepare, with the same screen320.
+    void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out);
+    // Only what lies over the world (world mode): the original panel, if
+    // shown, and the game's overlays. Leaves every other pixel alone.
+    void paintOverlays(uint8_t* out, const uint8_t* screen320) const;
+    // What the game drew into its view that isn't map or characters (smoke):
+    // 256x176 at the view's origin, -1 = nothing. Valid after a world prepare.
+    const std::vector<int16_t>& viewExtras() const { return extras_; }
     void setCentreSprites(bool on) { centre_ = on; serial_ = ~0u; }
     void setSmoothScroll(bool on) { smooth_ = on; }
     // Look around (the right stick, -1..1): the view shifts toward it by up
@@ -69,7 +81,7 @@ public:
     // Forget everything about the last machine (the game was restarted).
     void reset() {
         base_.clear();
-        serial_ = lastSerialSeen_ = ~0u;
+        serial_ = lastSerialSeen_ = extrasSerial_ = ~0u;
         baseWidth_ = 0;
         framesSinceSnapshot_ = 1000;
         visValid_ = false;
@@ -81,12 +93,15 @@ public:
 
 private:
     void rebuild(const recomp::Machine& m, int width, int viewX, int scrollX, int scrollY);
-    void updateScroll(const recomp::ViewSnapshot& s, float dt, int& sx, int& sy);
+    void updateScroll(const recomp::ViewSnapshot& s, float dt, Layout& L);
+    void findExtras(const recomp::Machine& m);
     bool worldVisible(const recomp::Machine& m, const uint8_t* screen320);
 
     const Picture& frame_;
+    Layout layout_;  // of the last prepare
     std::vector<uint8_t> base_;  // world + extras for the current snapshot
-    std::vector<uint8_t> view8_;
+    std::vector<int16_t> extras_ = std::vector<int16_t>(recomp::ViewSnapshot::VW * recomp::ViewSnapshot::VH, -1);
+    uint32_t extrasSerial_ = ~0u;
     uint32_t serial_ = ~0u;
     int baseWidth_ = 0;
     int mismatch_ = 0;

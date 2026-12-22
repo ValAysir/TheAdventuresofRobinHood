@@ -152,7 +152,7 @@ int Widescreen::Layout::toOriginalX(int x) const {
     return std::clamp(x - (viewX - VIEW_SCREEN_X), VIEW_SCREEN_X, 319);
 }
 
-void Widescreen::updateScroll(const ViewSnapshot& s, float dt, int& sx, int& sy) {
+void Widescreen::updateScroll(const ViewSnapshot& s, float dt, Layout& L) {
     // The game recentres by stepping its camera a cell at a time inside one
     // update (0080:5BF0), and scene changes set it outright (791B); both look
     // like a jump. Ease a visual camera toward it instead; snap on big jumps.
@@ -180,12 +180,14 @@ void Widescreen::updateScroll(const ViewSnapshot& s, float dt, int& sx, int& sy)
     // Drawing with camera T at origin o + off looks like camera V at o when
     // off = -(dx-dy)*16, -(dx+dy)*8 with d = V - T (0080:49A9 projection).
     const double dx = visX_ - tx, dy = visY_ - ty;
-    sx = int(std::lround(-(dx - dy) * 16));
-    sy = int(std::lround(-(dx + dy) * 8));
+    L.scrollFx = -(dx - dy) * 16;
+    L.scrollFy = -(dx + dy) * 8;
+    int sx = int(std::lround(L.scrollFx)), sy = int(std::lround(L.scrollFy));
     if (sx == 0 && sy == 0 && std::abs(velX_) < 0.05 && std::abs(velY_) < 0.05) {
         visX_ = tx;
         visY_ = ty;
         velX_ = velY_ = 0;
+        L.scrollFx = L.scrollFy = 0;
     }
     // Look-around: the same spring, in pixels, toward the stick's offset.
     const double gx = std::clamp(double(lookInX_), -1.0, 1.0) * LOOK_X;
@@ -210,21 +212,33 @@ void Widescreen::updateScroll(const ViewSnapshot& s, float dt, int& sx, int& sy)
     }
     sx -= int(std::lround(lookX_));  // looking right moves the world left
     sy -= int(std::lround(lookY_));
+    L.scrollX = sx;
+    L.scrollY = sy;
+    L.scrollFx -= lookX_;
+    L.scrollFy -= lookY_;
+}
+
+// Native render of just the original 8x8 view over the game's own backdrop:
+// wherever it differs from the game's buffer, the game drew something extra;
+// those pixels are kept.
+void Widescreen::findExtras(const recomp::Machine& m) {
+    const ViewSnapshot& s = m.viewSnapshot();
+    std::vector<uint8_t> view8 = s.backdrop;
+    renderWorld(view8.data(), VW, VH, 0, 0, const_cast<recomp::Machine&>(m).memory(), s, true);
+    mismatch_ = 0;
+    for (size_t k = 0; k < extras_.size(); ++k) {
+        const bool extra = view8[k] != s.buffer[k];
+        extras_[k] = extra ? int16_t(s.buffer[k]) : int16_t(-1);
+        mismatch_ += extra;
+    }
+    extrasSerial_ = s.serial;
 }
 
 void Widescreen::rebuild(const recomp::Machine& m, int width, int viewX, int scrollX, int scrollY) {
     const ViewSnapshot& s = m.viewSnapshot();
     const uint8_t* mem = const_cast<recomp::Machine&>(m).memory();
 
-    // 1. Native render of just the original 8x8 view over the game's own
-    //    backdrop: wherever it differs from the game's buffer, the game drew
-    //    something extra; those pixels are kept.
-    view8_.assign(s.backdrop.begin(), s.backdrop.end());
-    renderWorld(view8_.data(), VW, VH, 0, 0, mem, s, true);
-    mismatch_ = 0;
-    for (int k = 0; k < VW * VH; ++k) mismatch_ += view8_[size_t(k)] != s.buffer[size_t(k)];
-
-    // 2. Backdrop for the whole width: the frame art's view column, mirrored
+    // 1. Backdrop for the whole width: the frame art's view column, mirrored
     //    tile by tile so the original position gets the unmirrored copy.
     base_.assign(size_t(width) * H, 0);
     for (int y = 0; y < H; ++y)
@@ -236,14 +250,13 @@ void Widescreen::rebuild(const recomp::Machine& m, int width, int viewX, int scr
             base_[size_t(y * width + x)] = frame_.pixels[size_t(y * 320 + VIEW_SCREEN_X + off)];
         }
 
-    // 3. The whole world, then the extras from step 1 at the original spot.
+    // 2. The whole world, then the extras at the original spot.
     renderWorld(base_.data(), width, H, viewX + scrollX, VIEW_SCREEN_Y + scrollY, mem, s, false, centre_);
     for (int y = 0; y < VH; ++y)
         for (int x = 0; x < VW; ++x) {
-            const size_t k = size_t(y * VW + x);
+            const int16_t c = extras_[size_t(y * VW + x)];
             const int ox = viewX + scrollX + x, oy = VIEW_SCREEN_Y + scrollY + y;
-            if (view8_[k] != s.buffer[k] && ox >= 0 && ox < width && oy >= 0 && oy < H)
-                base_[size_t(oy * width + ox)] = s.buffer[k];
+            if (c >= 0 && ox >= 0 && ox < width && oy >= 0 && oy < H) base_[size_t(oy * width + ox)] = uint8_t(c);
         }
     serial_ = s.serial;
     baseWidth_ = width;
@@ -269,7 +282,14 @@ bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen) {
 
 Widescreen::Layout Widescreen::compose(const recomp::Machine& m, const uint8_t* screen, int width, uint8_t* out,
                                        float dt) {
-    Layout L;
+    prepare(m, screen, width, dt);
+    paint(m, screen, out);
+    return layout_;
+}
+
+Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* screen, int width, float dt) {
+    Layout& L = layout_;
+    L = Layout();
     L.width = width = std::max(320, width);
     live_ = worldVisible(m, screen);
     overlayWidth_ = width;
@@ -287,8 +307,6 @@ Widescreen::Layout Widescreen::compose(const recomp::Machine& m, const uint8_t* 
         visValid_ = false;  // entering the world view again starts without a scroll
         lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
         L.pictureX = (width - 320) / 2;
-        std::memset(out, 0, size_t(width) * H);
-        for (int y = 0; y < H; ++y) std::memcpy(out + y * width + L.pictureX, screen + y * 320, 320);
         if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH)
             for (int y = 0; y < H; ++y)
                 for (int x = VIEW_SCREEN_X; x < 320; ++x) {
@@ -300,25 +318,37 @@ Widescreen::Layout Widescreen::compose(const recomp::Machine& m, const uint8_t* 
     L.world = true;
     L.viewX = hidePanel_ ? (width - VW) / 2 : VIEW_SCREEN_X + (width - VIEW_SCREEN_X - VW) / 2;
     L.panel = !hidePanel_;
-    updateScroll(m.viewSnapshot(), dt, L.scrollX, L.scrollY);
+    updateScroll(m.viewSnapshot(), dt, L);
+    if (m.viewSnapshot().serial != extrasSerial_) findExtras(m);
+    // Anything drawn over the view or its frame after the view was copied.
+    for (int y = 0; y < H; ++y)
+        for (int x = VIEW_SCREEN_X; x < 320; ++x) {
+            const int c = overlayAt(x, y);
+            if (c >= 0) overlay_[size_t(y * width + x - VIEW_SCREEN_X + L.viewX)] = int16_t(c);
+        }
+    return L;
+}
+
+void Widescreen::paint(const recomp::Machine& m, const uint8_t* screen, uint8_t* out) {
+    const Layout& L = layout_;
+    const int width = L.width;
+    if (!L.world) {
+        std::memset(out, 0, size_t(width) * H);
+        for (int y = 0; y < H; ++y) std::memcpy(out + y * width + L.pictureX, screen + y * 320, 320);
+        return;
+    }
     if (m.viewSnapshot().serial != serial_ || baseWidth_ != width || L.scrollX != builtScrollX_ ||
         L.scrollY != builtScrollY_ || L.viewX != builtViewX_)
         rebuild(m, width, L.viewX, L.scrollX, L.scrollY);
     std::memcpy(out, base_.data(), base_.size());
+    paintOverlays(out, screen);
+}
 
-    for (int y = 0; y < H; ++y) {
-        // Left panel straight from the game (unless the HUD replaces it).
-        if (!hidePanel_) std::memcpy(out + y * width, screen + y * 320, VIEW_SCREEN_X);
-        // Anything drawn over the view or its frame after the view was copied.
-        for (int x = VIEW_SCREEN_X; x < 320; ++x) {
-            const int c = overlayAt(x, y);
-            if (c < 0) continue;
-            const int ox = x - VIEW_SCREEN_X + L.viewX;
-            out[y * width + ox] = uint8_t(c);
-            overlay_[size_t(y * width + ox)] = int16_t(c);
-        }
-    }
-    return L;
+void Widescreen::paintOverlays(uint8_t* out, const uint8_t* screen) const {
+    // Left panel straight from the game (unless the HUD replaces it).
+    if (layout_.panel)
+        for (int y = 0; y < H; ++y) std::memcpy(out + y * layout_.width, screen + y * 320, VIEW_SCREEN_X);
+    restoreOverlays(out, 0, 0, layout_.width, H);
 }
 
 void Widescreen::restoreOverlays(uint8_t* out, int x0, int y0, int w, int h) const {
