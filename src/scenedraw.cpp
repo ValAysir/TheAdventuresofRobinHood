@@ -109,6 +109,11 @@ void SceneDraw::machineRestarted() {
     atlas_.reset();  // without it, the next draw reads the game's art afresh
     backdrop_.reset();
     extras_.reset();
+    if (hdFailed_) {  // give the textures the driver refused another try
+        for (HdPiece& hd : hd_)
+            if (!hd.texture) hd.tried = false;
+        hdFailed_ = false;
+    }
     ok_ = supported_;
 }
 

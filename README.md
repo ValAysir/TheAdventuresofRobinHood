@@ -110,6 +110,7 @@ console: problems are shown in a message box and written to `robinhood.log` next
 Or copy them into a `data` folder next to the executable. Options: `--lang E|F|G|I`, `--scale N`,
 `--fullscreen`, `--no-sound`, `--no-widescreen`, `--width N`, `--walk-speed ground|screen`, `--no-smooth-scroll`, `--no-sprite-centring`, `--viewer` (the asset/world viewer
 from milestones 1–2). Resize the window or go fullscreen and the view widens to fit.
+`--help` lists every option, the testing ones included.
 
 | Option | Effect |
 |--------|--------|
@@ -117,6 +118,10 @@ from milestones 1–2). Resize the window or go fullscreen and the view widens t
 | `--no-smooth-motion` | characters hop as in the original |
 | `--art-pack DIR` | full-colour art from `DIR` (without it: a folder `hd` next to the program) |
 | `--no-art-pack` | original art only |
+| `--new-game` | start a new game instead of resuming the newest save |
+| `--no-calendar` | hide the Year / Season / Day panel |
+| `--gradient-text` | keep the original shaded speech text |
+| `--wav FILE` | also record the audio to a WAV file |
 
 `ADLIB.OVL`, `ADLIB.BIN` and `ROBIN.MUS` are needed for sound.
 

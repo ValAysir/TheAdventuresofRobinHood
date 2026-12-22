@@ -134,7 +134,8 @@ shape, so tiles meet without seams), then scaled once, smoothly, to the window.
   routines draw as before, once on black and once on white; what comes out the same is what
   they cover.
 * The classic renderer (`Widescreen`) is still used for the other screens, for 4:3, for save
-  thumbnails, with `--classic-graphics`, and if the graphics driver refuses the canvas.
+  thumbnails, with `--classic-graphics`, on computers without graphics acceleration, and if
+  the graphics driver refuses the canvas.
 * **Art packs** (`src/artpack.cpp`): HD pieces each have their own texture and are loaded as
   they come into view, a few milliseconds a frame. A restart (quick load, new game) rebuilds
   the textures made from the game's memory and keeps the pack's, its tiles only if the

@@ -78,7 +78,9 @@ const char* kUsage =
         "  --new-game        start a new game instead of resuming the newest save\n"
         "  --no-calendar     hide the Year / Season / Day panel\n"
         "  --gradient-text   keep the original shaded speech text\n"
-        "  --wav FILE        also record the audio to a WAV file\n";
+        "  --wav FILE        also record the audio to a WAV file\n"
+        "New drawing and art packs: widescreen live view only (press F11). 4:3 windows\n"
+        "(the default), title, map and status screen keep the old drawing.\n";
 
 void usage() {
     std::puts(kUsage);

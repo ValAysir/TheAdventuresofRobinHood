@@ -32,7 +32,8 @@ The art shows in the widescreen view only. The window starts in the 4:3 shape, w
 the old drawing, so **press F11** (or Alt+Enter) on a widescreen display, or drag the window
 wider. While playing, **F8** switches between your art and the original.
 
-The game reads each picture once. After changing a file, close the game and start it again.
+The game keeps the pictures it has read, so a changed file may not show until you close the
+game and start it again.
 
 ## 3. What is in the folder
 
@@ -159,6 +160,10 @@ when a new game starts; the game can change the map as the story goes on.
 ## 7. When something is wrong
 
 The game never stops because of a pack.
+
+A file is read, and a bad one logged, only when its piece first comes into view, so an empty
+log doesn't prove that the whole pack is good. With `--classic-graphics`, `--no-widescreen`
+or no graphics acceleration the pack isn't opened at all.
 
 * A file that is missing shows the original.
 * A file of the wrong size, or one that can't be read, shows the original, and the log gets
