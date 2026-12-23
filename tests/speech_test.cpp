@@ -153,7 +153,7 @@ std::vector<std::string> everything;  // all that is ever said, in every languag
 struct Silence {
     Widescreen narrow, wide;
     const Picture& art;
-    int frames = 0, lines = 0, erased = 0, line = 0, others = 0;
+    int frames = 0, lines = 0, erased = 0, line = 0, others = 0, extra = 0;
     explicit Silence(const Picture& a) : narrow(a), wide(a), art(a) {}
     void see(Machine& m, const Bytes8& screen, const std::vector<int16_t>& speech) {
         const Widescreen::Without without{false, false, true};
@@ -163,6 +163,19 @@ struct Silence {
         ++frames;
         others += narrow.onTop().boxOf(true).w != 0 || wide.onTop().boxOf(true).w != 0;
         Bytes8 out(size_t(W) * H), usual(out);
+        if (!speech.empty() && frames % 50 == 0) {  // something else the game might draw there stays
+            Bytes8 more = screen;
+            const size_t places[] = {3 * W + 150, 6 * W + 190, 9 * W + 230, 100 * W + 200};
+            for (const size_t at : places) more[at] = uint8_t(screen[at] == 200 ? 201 : 200);
+            narrow.prepare(m, more.data(), W, 1.0f / 60, {}, speech);
+            narrow.paint(m, more.data(), out.data(), without);
+            bool kept = true;
+            for (const size_t at : places) kept &= out[at] == more[at] && narrow.onTop().over(true)[at] == more[at];
+            check(kept && std::count_if(narrow.onTop().over(true).begin(), narrow.onTop().over(true).end(),
+                                        [](int16_t c) { return c >= 0; }) == 4, "what else is over the bubble stays, and only that");
+            narrow.prepare(m, screen.data(), W, 1.0f / 60, {}, speech);
+            ++extra;
+        }
         narrow.paint(m, screen.data(), usual.data());
         check(usual == screen, "with speech: the game's screen");
         narrow.paint(m, screen.data(), out.data(), without);
@@ -416,6 +429,7 @@ void run(const char* data, char language, bool natural) {
                 speeches, speakers.size(), wrong, worst, halfway);
     std::printf("left out in %d frames, %d with a line to the speaker: %d of its %d pixels changed\n", silence.frames, silence.lines,
                 silence.erased, silence.line);
+    check(silence.extra > 50, "something else was put over the bubble");
     check(silence.others <= 3, "nothing on top but speech, except as the game copies its view");
     check(silence.lines > 500 && silence.erased * 10 > silence.line * 9, "the line was there, and is gone");
     check(speeches >= 40 && speakers.size() >= 8, "enough was said");
@@ -472,6 +486,16 @@ SpeechRoom roomAt(Scroll& f, int width, bool panel, const char* date = "Year 12 
     const int w = f.measure(date, 42) + 96;  // addCalendar's, with its shadow
     room.calendar = {room.canvasW - 30 - w - 10, 20, w + 20, 86};
     return room;
+}
+
+// The letters are the right ones: a word for each of the game's accented glyphs.
+void accents() {
+    for (const char* const word :
+         {"ch\xC3\xA2" "teau", "Kr\xC3\xA4" "fte", "le\xC3\xA7on", "\xC3\x87" "a va", "P\xC3\xA8re", "fatigu\xC3\xA9", "cos\xC3\xAC",
+          "Ta\xC3\xAF" "aut", "Andr\xC3\xB2", "bient\xC3\xB4t", "pl\xC3\xB6tzlich", "pi\xC3\xB9", "f\xC3\xBCr", "Wei\xC3\x9Ft",
+          "m\xC3\xAAme", "pla\xC3\xAEt", "br\xC3\xBBl\xC3\xA9", "citt\xC3\xA0", "h\xC3\xAD" "er \xC3\xBE\xC3\xA6t", "\xC3\xB0" "e "})
+        check(std::any_of(everything.begin(), everything.end(), [&](const std::string& s) { return s.find(word) != std::string::npos; }),
+              std::string("somebody says ") + word);
 }
 
 void scrolls(const char* path) {
@@ -581,6 +605,7 @@ void scrolls(const char* path) {
 int main(int argc, char** argv) {
     if (argc < 2) return std::printf("usage: speech_test DATA [FONT]\n"), 2;
     for (const char language : {'E', 'F', 'G', 'I'}) run(argv[1], language, language == 'E');
+    accents();
     if (argc > 2 && *argv[2]) scrolls(argv[2]);
     else std::printf("SKIPPED: the scroll, without a font\n");
     std::printf("%d checks, %d failed\n", checks, failures);
