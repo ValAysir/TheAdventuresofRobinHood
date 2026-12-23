@@ -1,8 +1,15 @@
 // Speech as SpeechWatch reads it, against the game's own printer: every message in
 // every language, letter by letter; when it appears and goes, in the running game;
-// maps, pictures and a new game in between. Needs the game's data files.
+// maps and pictures in between; and every message on the scroll, at every width.
+// Needs the game's data files, and for the scroll a TrueType font (the second
+// argument); without one those checks are skipped, and it says so.
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <memory>
 #include <random>
 #include <set>
 #include <string>
@@ -13,6 +20,8 @@
 #include "recomp/machine.h"
 #include "recomp_funcs.h"
 #include "speech.h"
+#include "uifont.h"
+#include "uispeech.h"
 
 using namespace rh;
 using recomp::Machine;
@@ -122,6 +131,8 @@ bool operand(Machine& m, uint16_t value) {
     return false;
 }
 
+std::vector<std::string> everything;  // all that is ever said, in every language
+
 struct Counts { int messages = 0, wordings = 0, cut = 0, longest = 0; };
 
 struct Game {
@@ -171,6 +182,7 @@ Counts everyMessage(Game& g, char language) {
             whole.erase(std::remove(whole.begin(), whole.end(), '['), whole.end());
             whole.erase(0, whole.find_first_not_of(' '));
             whole.erase(whole.find_last_not_of(' ') + 1);
+            everything.push_back(s.words);
             check(s.words == whole, what + ": all its words: " + s.words + " / " + whole);
             n.longest = std::max(n.longest, letterCount(whole));
             if (shown.size() < speechText(all[w]).size()) {
@@ -336,11 +348,167 @@ void run(const char* data, char language, bool natural) {
     check(worst <= 1, "it comes and goes with the game's, within a frame");
 }
 
+// ---- on the scroll ----
+
+bool apart(const UiRect& a, const UiRect& b) {
+    return a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h;
+}
+
+struct Scroll {
+    std::unique_ptr<UiFont> font;
+    std::map<std::pair<std::string, int>, int> known;
+    UiMeasure measure = [this](const std::string& words, int size) {
+        const auto [at, fresh] = known.try_emplace({words, size});
+        if (fresh) at->second = font->width(words, size);
+        return at->second;
+    };
+};
+
+// How tall a word is as drawn, from its baseline up.
+int tall(const UiFont& font, const std::string& words, int size) { return -font.draw(words, size).top; }
+
+// Everything about one scroll that must hold wherever it is.
+void checkScroll(Scroll& f, const SpeechLook& look, const std::string& words, const SpeechRoom& room, const std::string& what) {
+    std::string all;
+    int longest = 0;
+    for (const std::string& line : look.lines) {
+        all += (all.empty() ? "" : " ") + line;
+        longest = std::max(longest, f.measure(line, look.size));
+    }
+    std::string single;  // some have two spaces after a stop
+    for (const char c : words)
+        if (c != ' ' || single.empty() || single.back() != ' ') single += c;
+    check(all == single, what + ": all the words");
+    check(look.lines.size() <= 3, what + ": three lines at most");
+    const UiRect whole = look.whole();
+    check(longest + 60 <= look.sheet.w, what + ": the words on the sheet");
+    check(whole.x >= room.left && whole.x + whole.w <= room.canvasW, what + ": clear of the panel and the edge");
+    check(room.calendar.w == 0 || apart(whole, room.calendar), what + ": clear of the calendar");
+    check(whole.y >= 0 && whole.y + whole.h <= 480, what + ": near the top");
+    check(look.tail.h == 0 || (look.tail.h >= 30 && look.tail.x >= look.sheet.x && look.tail.x + look.tail.w <= look.sheet.x + look.sheet.w),
+          what + ": the tail hangs from the sheet");
+    check(look.tail.h == 0 || room.calendar.w == 0 || apart(look.tail, room.calendar), what + ": the tail clear of the calendar");
+}
+
+SpeechRoom roomAt(Scroll& f, int width, bool panel, const char* date = "Year 12   Autumn   Day 135") {
+    SpeechRoom room;
+    room.canvasW = width * 5;
+    room.left = panel ? SPEECH_LEFT_PANEL : SPEECH_LEFT_FREE;
+    if (!date) return room;
+    const int w = f.measure(date, 42) + 96;  // addCalendar's, with its shadow
+    room.calendar = {room.canvasW - 30 - w - 10, 20, w + 20, 86};
+    return room;
+}
+
+void scrolls(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string why;
+    Scroll f;
+    f.font = UiFont::load(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}), why);
+    check(bool(f.font), std::string("the font: ") + path + " " + why);
+    if (!f.font) return;
+    // The game's letters: capitals and l 7 pixels, small ones 5, each 6 canvas pixels.
+    // (At 1280 x 800 both are drawn at two thirds of that.)
+    const int capital = tall(*f.font, "H", SPEECH_SIZE), small = tall(*f.font, "x", SPEECH_SIZE);
+    std::printf("capitals %d, small letters %d canvas pixels tall; the game's 42 and 30\n", capital, small);
+    check(capital >= 42 && small >= 30, "letters as tall as the game's");
+
+    std::sort(everything.begin(), everything.end());
+    everything.erase(std::unique(everything.begin(), everything.end()), everything.end());
+    check(everything.size() > 2000, "every language is there");
+    std::map<int, int> sizes;
+    int below = 0, count = 0;
+    auto one = [&](const std::string& words, int width, bool panel, bool calendar) {
+        const SpeechRoom room = roomAt(f, width, panel, calendar ? "Year 12   Autumn   Day 135" : nullptr);
+        SpeechPlace place;
+        const SpeechLook& look = place.place(words, 3, room, {}, f.measure);
+        ++count;
+        ++sizes[look.size];
+        below += look.below;
+        checkScroll(f, look, words, room, std::to_string(width) + (panel ? " mouse: " : " pad: ") + words);
+    };
+    for (const int width : {320, 384, 426, 640})
+        for (const bool panel : {true, false})
+            for (const std::string& words : everything) {
+                one(words, width, panel, true);
+                if (width == 320) one(words, width, panel, false);
+            }
+    std::vector<std::string> longest = everything;
+    std::sort(longest.begin(), longest.end(), [&](const std::string& a, const std::string& b) { return f.measure(a, 69) > f.measure(b, 69); });
+    longest.resize(40);
+    for (int width = 320; width <= 640; ++width)
+        for (const bool panel : {true, false})
+            for (const std::string& words : longest) one(words, width, panel, true);
+    std::printf("%d scrolls, %d of them below the calendar; letters of size", count, below);
+    for (const auto& [size, n] : sizes) std::printf(" %d: %d", size, n);
+    std::printf("\n");
+    check(sizes[SPEECH_SIZE] * 100 >= count * 95 && sizes.begin()->first >= 56, "full size nearly always, never much smaller");
+
+    // Speakers everywhere, also at each edge and under the calendar.
+    int reached = 0, asked = 0;
+    for (const int width : {320, 384, 426, 640})
+        for (const bool panel : {true, false}) {
+            const SpeechRoom room = roomAt(f, width, panel);
+            const int viewX = panel ? 64 + (width - 320) / 2 : (width - 256) / 2;  // of the game's own view
+            for (const std::string& words : {std::string("Quack!"), longest[0], longest[20]})
+                for (int x = 0; x <= 224; x += 4)
+                    for (const int y : {0, 40, 90, 150}) {
+                        const SpeechTip tip{true, (viewX + x + 16) * 5, (16 + y) * 6};
+                        SpeechPlace place;
+                        const SpeechLook& look = place.place(words, 3, room, tip, f.measure);
+                        const std::string what = std::to_string(width) + (panel ? " mouse, " : " pad, ") + std::to_string(x) + "," +
+                                                 std::to_string(y) + ": " + words;
+                        checkScroll(f, look, words, room, what);
+                        const int bottom = look.sheet.y + look.sheet.h;
+                        if (tip.y - bottom < 26) {
+                            check(look.tail.h == 0, what + ": no tail so short");
+                            continue;
+                        }
+                        ++asked;
+                        const bool there = look.tail.h > 0 && std::abs(look.tail.x + 20 - tip.x) <= 36 &&
+                                           look.tail.y + look.tail.h == tip.y;
+                        reached += there;
+                        check(there, what + ": the tail reaches him");
+                    }
+        }
+    std::printf("the tail reaches the speaker in %d of %d places\n", reached, asked);
+
+    // He walks from one side to the other: the tail stays with him, the scroll moves no more than
+    // he does, and its words and height stay as they are.
+    const SpeechRoom room = roomAt(f, 384, true);
+    SpeechPlace walk;
+    SpeechLook before = walk.place(longest[30], 3, room, {true, 700, 900}, f.measure);
+    for (int x = 700; x <= 1840; x += 4) {
+        const SpeechLook now = walk.place(longest[30], 3, room, {true, x, 900}, f.measure);
+        check(std::abs(now.sheet.x - before.sheet.x) <= 4 && now.sheet.y == before.sheet.y && now.lines == before.lines,
+              "the scroll follows evenly");
+        checkScroll(f, now, longest[30], room, "walking");
+        if (x < now.sheet.x + now.sheet.w) check(now.tail.h > 0 && std::abs(now.tail.x + 20 - x) <= 36, "and the tail with it");
+        before = now;
+    }
+    // A later date is longer; the scroll stays unless that would touch it.
+    SpeechPlace dated;
+    const SpeechLook first = dated.place("Quack!", 3, roomAt(f, 384, true, "Year 1   Spring   Day 9"), {true, 1000, 900}, f.measure);
+    const SpeechLook later = dated.place("Quack!", 3, roomAt(f, 384, true, "Year 1   Spring   Day 10"), {true, 1000, 900}, f.measure);
+    check(first.sheet.x == later.sheet.x, "a new day doesn't move the scroll");
+    // To the pad and to another window.
+    checkScroll(f, dated.place("Quack!", 3, roomAt(f, 384, false), {true, 1000, 900}, f.measure), "Quack!", roomAt(f, 384, false), "to the pad");
+    checkScroll(f, dated.place("Quack!", 3, roomAt(f, 320, true), {true, 1000, 900}, f.measure), "Quack!", roomAt(f, 320, true), "to 4:3");
+    // The list: tail, scroll, words, each centred.
+    UiList list;
+    const SpeechLook look = dated.place("Quack!", 3, roomAt(f, 384, true), {true, 1000, 900}, f.measure);
+    addSpeech(list, look, f.measure);
+    check(list.size() == 3 && list[0].name == "tail" && list[1].name == "scroll" && list[1].kind == UiItem::Plate &&
+              list[2].name == "Quack!", "the tail under the scroll under the words");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) return std::printf("usage: speech_test DATA\n"), 2;
+    if (argc < 2) return std::printf("usage: speech_test DATA [FONT]\n"), 2;
     for (const char language : {'E', 'F', 'G', 'I'}) run(argv[1], language, language == 'E');
+    if (argc > 2 && *argv[2]) scrolls(argv[2]);
+    else std::printf("SKIPPED: the scroll, without a font\n");
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
