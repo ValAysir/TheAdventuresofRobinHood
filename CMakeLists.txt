@@ -138,6 +138,7 @@ add_executable(robinhood
   src/uispeech.cpp
   src/uiwindows.cpp
   src/uistatus.cpp
+  src/pendingsaves.cpp
   src/uidraw.cpp
   src/uilayer.cpp
   src/report.cpp)
@@ -289,6 +290,16 @@ if(NOT MSVC)
 endif()
 add_test(NAME speech COMMAND speech_test "${RH_TEST_DATA}" "${RH_TEST_FONT}")
 set_tests_properties(speech PROPERTIES TIMEOUT 180)
+
+# Saves that wait for the game's safe point: how it is led there; made up, then in the real game.
+add_executable(pendingsaves_test tests/pendingsaves_test.cpp src/pendingsaves.cpp src/uistatus.cpp src/uilist.cpp
+  src/calendar.cpp src/gamepointer.cpp)
+target_link_libraries(pendingsaves_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(pendingsaves_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME pendingsaves COMMAND pendingsaves_test "${RH_TEST_DATA}")
+set_tests_properties(pendingsaves PROPERTIES TIMEOUT 60)
 
 add_executable(uiwindows_test tests/uiwindows_test.cpp src/uiwindows.cpp src/uilist.cpp src/uifont.cpp src/savemenu.cpp
   src/saves.cpp src/calendar.cpp)

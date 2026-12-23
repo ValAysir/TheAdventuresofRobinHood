@@ -25,6 +25,7 @@
 #include "hud.h"
 #include "mousehand.h"
 #include "panelstate.h"
+#include "pendingsaves.h"
 #include "scene.h"
 #include "scenedraw.h"
 #include "widescreen.h"
@@ -326,7 +327,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     bool restartPending = false;
     int restartSlot = -1;
     bool loading = false;
-    int saveRequest = -1;     // slot to write at the next safe point
+    PendingSaves pendingSaves;  // written at the next safe point
+    bool quitting = false;      // the window was closed
     float toastLeft = 0;      // seconds the "Saved" note still shows
     bool saveFailed = false;  // it says that instead
     Uint64 lastLoadingPresent = 0;
@@ -465,7 +467,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     // Keys the port handles itself (never passed to the game). True if used.
     auto portKey = [&](SDL_Scancode sc, bool down) {
         if (sc == SDL_SCANCODE_F5) {  // quick save
-            if (down && canQuickSave()) saveRequest = QUICK;
+            if (down && canQuickSave()) pendingSaves.ask(QUICK);
             return true;
         }
         if (sc == SDL_SCANCODE_F9) {  // quick load
@@ -724,7 +726,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     auto handleMenu = [&](const MenuResult& r) {
         if (r.kind == MenuResult::Save) {
-            saveRequest = r.slot;  // taken at the next safe point
+            pendingSaves.ask(r.slot, statusUp);
             menu.close();
         } else if (r.kind == MenuResult::Load) {
             menu.close();
@@ -742,6 +744,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     // Keys for the save window, the new-game prompt and the status screen.
     // True when used (not passed to the game).
     auto uiKey = [&](SDL_Scancode sc, bool down) {
+        // The screen is closing for a save: only a quick load still counts, and waits for it.
+        if (statusUp && pendingSaves.leaving()) return down && sc != SDL_SCANCODE_F9;
         if (menu.isOpen()) {
             if (!down) return true;
             switch (sc) {
@@ -769,6 +773,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     // Mouse buttons for the same. True when used.
     auto uiClick = [&](int wx, int wy, int button, bool down) {
+        if (statusUp && pendingSaves.leaving()) return down;
         int fx, fy;
         video.windowToFrame(wx, wy, fx, fy);
         double cx, cy;
@@ -824,6 +829,12 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         pad.parked = false;
     };
 
+    // Ends any wait of the game's for a key; no icon has it.
+    auto pressEscape = [&](recomp::Machine& m) {
+        m.keyEvent(0x01, true);
+        pendingUps.push_back({frameNo + recomp::framesLasting(4, m.paceHz()), 0x01 << 8});
+    };
+
     recomp::Machine* mp = nullptr;
     auto frontend = [&](recomp::Machine& m) {
         m.setDisplayPaced(video.refreshRate());  // the window may have moved to another display
@@ -831,8 +842,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         bool moved = false, ld = false, lu = false, rd = false, ru = false;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            // On the way out: the game may still be led to its safe point, by the port alone.
+            if ((quitting || restartPending) && e.type >= SDL_KEYDOWN && e.type <= SDL_MOUSEWHEEL) continue;
             switch (e.type) {
-                case SDL_QUIT: m.requestQuit(); break;
+                case SDL_QUIT: quitting = true; break;
                 case SDL_RENDER_TARGETS_RESET: targetsLost(); break;
                 case SDL_RENDER_DEVICE_RESET: texturesLost(); break;
                 case SDL_KEYDOWN:
@@ -1027,6 +1040,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 std::stable_sort(lines.begin(), lines.end(),
                                  [](const auto& a, const auto& b) { return a.first > b.first; });
                 for (const auto& line : lines) logLine(line.second.c_str());
+            } else if (s.cmd == "quit") {  // as closing the window
+                quitting = true;
             } else if (s.cmd == "devicereset") {
                 texturesLost();
             } else if (s.cmd == "targetsreset") {
@@ -1045,8 +1060,15 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             }
         }
 
-        if (restartPending) {  // leave this run; runOriginal starts the next one
-            m.requestQuit();
+        const bool ending = quitting || restartPending;  // leave this run; runOriginal may start another
+        const PendingSaves::Step step = pendingSaves.frame(
+            ending, statusUp, !loading && m.viewSnapshot().serial > 0,
+            double(SDL_GetPerformanceCounter()) / double(SDL_GetPerformanceFrequency()),
+            recomp::framesLasting(PendingSaves::PRESS_EVERY, m.paceHz()));
+        if (step.press) pressEscape(m);
+        if (ending) {
+            if (step.end) m.requestQuit();
+            else m.setTurbo(true);  // to the safe point; the window keeps the last picture
             return;
         }
         if (loading) {
@@ -1134,17 +1156,16 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         } else if (newGamePrompt) {
             if (pedge(ps.a, pq.a)) { newGamePrompt = false; requestLoad(-1); }
             if (pedge(ps.b, pq.b)) newGamePrompt = false;
-        } else if (statusUp) {
+        } else if (statusUp && !pendingSaves.leaving()) {
             const bool l = ps.left || ps.lx < -0.5f, r = ps.right || ps.lx > 0.5f;
             const bool pl = pq.left || pq.lx < -0.5f, pr = pq.right || pq.lx > 0.5f;
             if (l && !pl) statusSel = std::max(0, statusSel - 1);
             if (r && !pr) statusSel = std::min(2, statusSel + 1);
             if (pedge(ps.a, pq.a)) statusUse(statusSel, &m);
             if (pedge(ps.b, pq.b)) {  // close it: the game leaves on any other key
-                m.keyEvent(0x01, true);
-                pendingUps.push_back({frameNo + recomp::framesLasting(4, m.paceHz()), 0x01 << 8});
+                pressEscape(m);
             }
-        } else {
+        } else if (!statusUp) {
             statusSel = 0;
         }
         pad.prev = ps;
@@ -1183,7 +1204,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         // Autosave when the season changes.
         if (m.seasonChanges() != seenSeasonChanges) {
             seenSeasonChanges = m.seasonChanges();
-            if (saveRequest < 0) saveRequest = AUTO;
+            if (!pendingSaves.any()) pendingSaves.ask(AUTO);
         }
 
         if (ControllerScheme::mapMode(m)) {
@@ -1233,7 +1254,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         }
         pad.a = ps.a;
         pad.b = ps.b;
-        if (ps.back && !backPrev && canQuickSave()) saveRequest = QUICK;
+        if (ps.back && !backPrev && canQuickSave()) pendingSaves.ask(QUICK);
         backPrev = ps.back;
         scheme.update(m, ps, dt);
         if (scheme.active()) mouseHand.setInUse(false);
@@ -1261,9 +1282,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             auto machine = std::make_unique<recomp::Machine>(dir, saveDir, language, frontend, mo);
             mp = machine.get();
             machine->setSafePoint([&](recomp::Machine& m) {
-                if (saveRequest < 0) return;
-                takeSave(m, saveRequest);
-                saveRequest = -1;
+                if (!pendingSaves.any()) return;
+                statusUp = false;  // the game is past it, though no frame has shown that yet
+                for (const int asked : pendingSaves.take()) takeSave(m, asked);
+                if (quitting || restartPending) m.requestQuit();
             });
             loading = slot >= 0;
             loadingFrames = 0;
@@ -1274,11 +1296,12 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 std::fprintf(stderr, "[load] start slot %d at %u ms\n", slot,
                              unsigned(SDL_GetPerformanceCounter() * 1000 / SDL_GetPerformanceFrequency()));
             machine->run();
-            if (!restartPending) break;
+            for (const int lost : pendingSaves.take())
+                std::fprintf(stderr, "Not saved, the game didn't get there in time: %s\n", store.path(lost).c_str());
+            if (!restartPending || quitting) break;
             // Restart into the requested save (or a new game: slot -1).
             restartPending = false;
             slot = restartSlot;
-            saveRequest = -1;
             mp = nullptr;
             machine.reset();
             wide.reset();
@@ -1295,6 +1318,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;
+            pendingUps.clear();  // keys and buttons the old machine was told of
             seenSeasonChanges = 0;
             statusUp = newGamePrompt = false;
             menu.close();
