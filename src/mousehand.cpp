@@ -7,9 +7,11 @@
 
 namespace rh {
 
+namespace {
+constexpr int LAST_X = 304, LAST_Y = 184;  // 0080:3F39 keeps the hand's top left in 0..304 x 0..184
+}
+
 MouseSpot mouseSpot(const Widescreen::Layout& layout, double canvasX, double canvasY) {
-    // 0080:3F39 keeps the hand's top left in 0..304 x 0..184.
-    constexpr int LAST_X = 304, LAST_Y = 184;
     const int frameX = int(std::floor(canvasX / SX)), frameY = int(std::floor(canvasY / SY));
     MouseSpot s;
     s.gameX = std::clamp(layout.toOriginalX(frameX) - GamePointer::TIP_X, 0, LAST_X);
@@ -36,21 +38,22 @@ constexpr uint16_t POINTER_X = 0x52C4, POINTER_Y = 0x52C6;  // where the game wa
 }
 
 bool MouseHand::send(recomp::Machine& m, const Widescreen::Layout& layout, double canvasX, double canvasY) {
+    recomp::MouseState& mouse = m.mouse();
+    // The game has had a frame for this one; what is sent now it can't have yet.
+    beforeX_ = std::clamp(mouse.x, 0, LAST_X);
+    beforeY_ = std::clamp(mouse.y, 0, LAST_Y);
     if (!inUse_) return false;
     const MouseSpot spot = mouseSpot(layout, canvasX, canvasY);
-    recomp::MouseState& mouse = m.mouse();
     const bool changed = spot.gameX != mouse.x || spot.gameY != mouse.y;
     mouse.x = spot.gameX;
     mouse.y = spot.gameY;
-    sentX_ = spot.gameX;
-    sentY_ = spot.gameY;
     // Again until it is there: before the game has asked for the mouse, it is told in vain.
-    return changed || m.ds16(POINTER_X) != sentX_ || m.ds16(POINTER_Y) != sentY_;
+    return changed || m.ds16(POINTER_X) != spot.gameX || m.ds16(POINTER_Y) != spot.gameY;
 }
 
 PointerChoice MouseHand::choose(const recomp::Machine& m, const Widescreen::Layout& layout, const GamePointer& pointer,
                                 const Frame& f) {
-    behind_ = m.ds16(POINTER_X) == sentX_ && m.ds16(POINTER_Y) == sentY_ ? 0 : behind_ + 1;
+    behind_ = m.ds16(POINTER_X) == beforeX_ && m.ds16(POINTER_Y) == beforeY_ ? 0 : behind_ + 1;
     away_ = pointer.shown ? 0 : std::min(away_ + 1, BLINK + 1);
     const int tipX = pointer.x + GamePointer::TIP_X, frameX = layout.fromOriginalX(tipX);
     PointerScene s;

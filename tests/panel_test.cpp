@@ -605,7 +605,7 @@ void handInGame(const char* data) {
     const DataDir dir(data);
     const Picture art = loadPicture(dir, "SCREEN.GFX");
     MouseHand hand;
-    int mapFrames = 0, blinks = 0, lost = 0;
+    int mapFrames = 0, blinks = 0, lost = 0, swept = 0, sweptWrong = 0, beyond = 0;
     for (const bool ours : {true, false})
         for (int start = 0; start < 2; ++start) {
             const std::string what = std::string(ours ? "our hand" : "the game's hand") + (start ? ", restarted: " : ": ");
@@ -623,7 +623,8 @@ void handInGame(const char* data) {
             if (start) hand.restarted();
             else hand = MouseHand();
             int frame = 0, live = 0, freeAt = -1, wrong = 0, wrongRun = 0, worst = 0, arrows = 0, seen = 0;
-            bool handBefore = false, pressed = false;
+            int moving = 0;  // frames in a row; once over all of the picture, for a while with the pad in between
+            bool handBefore = false, pressed = false, pad = false;
             auto frontend = [&](Machine& m) {
                 ++frame;
                 if (!start && frame == 1) hand.setInUse(true);
@@ -636,7 +637,22 @@ void handInGame(const char* data) {
                     m.setByte(0x3EFF, 1);
                     x = 900;
                 }
-                const bool moved = hand.send(m, layout, x, y);
+                const bool sweep = live > 20 && live <= 190;
+                moving = sweep ? moving + 1 : 0;
+                if (sweep) {  // up and down across the panel, the gap, the view and the margins
+                    x = live * 37 % (W2 * 5);
+                    y = live * 53 % 1200;
+                }
+                const bool padBefore = pad;
+                pad = live > 100 && live <= 120;
+                bool moved = false;
+                if (pad != padBefore) hand.setInUse(!pad);
+                if (pad && !padBefore) {  // as original.cpp parks it
+                    m.mouse().x = 44;
+                    m.mouse().y = 140;
+                    moved = true;
+                }
+                moved = hand.send(m, layout, x, y) || moved;
                 bool press = false, release = false;
                 if (!wide.liveView() && m.ds8(0x6708) == 0) press = frame % 60 == 0;  // through the title
                 if (freeAt > 0 && frame == freeAt + 60) m.keyEvent(0x38, true);  // Alt 4 7 2: every icon
@@ -664,6 +680,7 @@ void handInGame(const char* data) {
                 layout = wide.prepare(m, screen.data(), W2, 1.0f / 60, lifter.lifted());
                 MouseHand::Frame f;
                 f.handArt = ours;
+                f.padInUse = f.padView = pad;
                 f.canvasX = x;
                 f.canvasY = y;
                 const PointerChoice c = hand.choose(m, layout, p, f);
@@ -677,7 +694,17 @@ void handInGame(const char* data) {
                 // Before the game asks for the mouse, its hand is somewhere and the arrow shows.
                 const bool good = ours ? c.hand == PointerChoice::AtMouse && !c.arrow
                                        : c.arrow || (p.x == spot.gameX && p.y == spot.gameY);
-                if (holds) {
+                if (pad) {
+                    check(!c.arrow && c.hand != PointerChoice::AtMouse, what + "with the pad");
+                } else if (sweep) {  // in every single frame, however long it moves
+                    const bool right = ours ? c.hand == PointerChoice::AtMouse && hand.tipX() == int(x) && hand.tipY() == int(y)
+                                            : spot.reached ? c.hand == PointerChoice::Game : c.arrow;
+                    swept += p.shown && right;
+                    sweptWrong += p.shown && !right;
+                    beyond += !spot.reached;
+                }
+                if (pad || sweep) {
+                } else if (holds) {
                     if (live == 280) check(c.hand == (ours ? PointerChoice::AtGame : PointerChoice::Game), what + "held");
                     if (live == 280 && ours) check(hand.tipX() / 5 == layout.fromOriginalX(p.x + 5), what + "held: where it is");
                 } else {
@@ -689,7 +716,7 @@ void handInGame(const char* data) {
                 if (c.arrow) {
                     ++arrows;
                 } else {
-                    if (handBefore && arrows > 0 && arrows < 4) ++blinks;
+                    if (handBefore && !moving && arrows > 0 && arrows < 4) ++blinks;
                     arrows = 0;
                     handBefore = true;
                 }
@@ -703,6 +730,8 @@ void handInGame(const char* data) {
             lost += wrong;
         }
     std::printf("hand: %d frames on the map, not at the mouse in %d, %d flashes of the arrow\n", mapFrames, lost, blinks);
+    std::printf("the mouse on the move: right in %d frames, wrong in %d, beyond the game's reach in %d\n", swept, sweptWrong, beyond);
+    check(swept > 500 && beyond > 100 && sweptWrong == 0, "on the move the hand is at the mouse in every frame, or the arrow shows");
     check(mapFrames > 600, "the map was reached");
     check(blinks == 0, "the arrow doesn't flash between two hands");
 }
@@ -749,6 +778,33 @@ void handAlone(Machine& m) {
         f.padInUse = f.padView = true;
         check(!hand.choose(m, l, none, f).arrow && hand.choose(m, l, none, f).hand == C::None, what + "the pad: neither");
         f.padInUse = f.padView = false;
+        // It trails: each frame the game is where the mouse was in the one before.
+        bool follows = true;
+        for (int k = 0; k < 40; ++k) {
+            f.canvasX += 17;
+            hand.send(m, l, f.canvasX, f.canvasY);
+            const C c = hand.choose(m, l, p, f);
+            follows &= c.hand == shown && !c.arrow;
+            take();
+        }
+        check(follows, what + "trailing a frame isn't held");
+        // Now and then it takes longer. Then it is where the game has it; and with the mouse once that lets go.
+        const GamePointer late = p;
+        C::Hand after12 = shown;
+        for (int k = 0; k < 13; ++k) {
+            f.canvasX -= 20;
+            hand.send(m, l, f.canvasX, f.canvasY);
+            const C::Hand h = hand.choose(m, l, late, f).hand;
+            if (k < 12) follows &= h == shown;
+            else after12 = h;
+        }
+        check(follows, what + "a little longer isn't either");
+        hand.send(m, l, f.canvasX, f.canvasY);
+        if (m.takesMouse() && ours) check(after12 == shown && hand.choose(m, l, late, f).hand == C::AtGame, what + "but then it is");
+        take();
+        hand.send(m, l, f.canvasX, f.canvasY);
+        check(hand.choose(m, l, p, f).hand == shown, what + "let go again");
+        // Held: the game leaves it where it is.
         word(0x52C4, p.x = 200);
         C c;
         for (int k = 0; k < 20; ++k) c = hand.choose(m, l, p, f);

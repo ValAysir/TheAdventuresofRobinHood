@@ -77,7 +77,8 @@ private:
     explicit MouseHand(bool inUse) : inUse_(inUse) {}
 
     bool inUse_ = false;
-    int sentX_ = 160, sentY_ = 100, behind_ = 0;  // the last place sent; frames since the game went along
+    int beforeX_ = 160, beforeY_ = 100;           // where the game was told the mouse is, up to the last frame
+    int behind_ = 0;                              // frames since the game went along
     int away_ = BLINK + 1;                        // frames without the game's pointer
     int tipX_ = 0, tipY_ = 0;
     bool green_ = false;
