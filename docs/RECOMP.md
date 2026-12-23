@@ -144,9 +144,10 @@ non-zero. Game overlays (pointer, speech) stay in screen space; the controller's
 bracket follows the world. `--no-smooth-scroll` restores the jump; `RH_WATCH_SCROLL=1` logs the
 offset per frame.
 
-Per frame: the left panel comes from the screen, and pixels in the view column that differ
+Per frame: the game's pointer is taken off a copy of the screen (docs/CONTROLS.md, Pointer), the left
+panel comes from that copy unless the art pack's is drawn, and pixels in the view column that differ
 from the snapshot buffer (or from the frame art outside it) are overlays drawn after the copy
-(pointer, speech), pasted at the same offset. The live view is detected by the screen
+(speech), pasted at the same offset; the pointer goes on last. The live view is detected by the screen
 matching the last snapshot buffer; other screens (title, pictures, aerial map) are shown 4:3
 centred. The original view sits in the middle of the world area. Mouse coordinates are mapped
 back to the original screen, so clicks work where the original view is.

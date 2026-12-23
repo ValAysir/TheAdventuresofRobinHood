@@ -14,7 +14,9 @@ The mouse callback stores a left-button press at `DS:219B/219D` and sets `DS:219
 * **ground**: the clicked cell goes to `[21A1]`, event 5.
 
 Keys go through the same path: the 20-letter keymap in the rules file sends icon *n*.
-Icon state lives at `1AE9[i]`: below 2 hidden, 2 shown, 3 pressed.
+Icon state lives at `1AE9[i]`: 0 hidden, 1 recovering (a grey shape; `1AFD[i]` counts down to ready), 2 ready,
+3 pressed. The panel (`2817`) shows sprite `20 * state + i` of IDEOGRAM. An armed icon is the pressed one flagged in
+`27BA`, while `27CE` is 1.
 
 | Icon | Picture | Key | Kind |
 |------|---------|-----|------|
@@ -59,6 +61,8 @@ Everything is sent as the clicks above, so the game behaves exactly as with a mo
 
 ### HUD (`src/hud.cpp`)
 
+This is the look without an art pack, or with one that lacks the `pad` group; see "Panel" below for the other.
+
 While the pad is in use the original icon panel is left out (in widescreen the world fills
 the whole width) and a diamond of the current layer's icons is drawn bottom-left, each with
 its button (Y yellow, X blue, B red, A green) and an L2 / R2 badge for the other layers.
@@ -67,6 +71,39 @@ Robin's portrait, the energy bar turned horizontal (read from the original bar: 
 rows 28–127, colour 23 empty) and the money corner of the panel. In 4:3 the same HUD is
 drawn compactly in the 64-pixel strip. In widescreen the portrait, bar and money sit at the
 bottom right instead. Moving the mouse brings back the original panel.
+
+### Panel (`src/panelstate.cpp`, `src/uipanel.cpp`)
+
+With the pack's `panel` and `pad` groups the strip and the pad's view are drawn in high resolution from the
+game's memory, not its pixels. Click areas and the view stay where they are; the world shows round the strip (in 4:3,
+where the world is the game's own picture, the foliage of the game's frame).
+
+* **Icons** as above, each on its click area (`276A`, `2792`), with green corners round an armed one. On the pad a
+  recovering one is grey (the old view leaves it out), a pressed one has a red roundel.
+* **Bar:** how much of a hero Robin is, not his energy. `[57F8]` points to what it measures (character #1's attribute
+  20, set by action 89) and `57FA` is the level drawn, 0 to 25, a step per update towards it (`57FF`). Blue (colour 150)
+  when it last rose, red (40) when it last fell; the game keeps that only as the colour, so `PanelWatch` watches it move.
+* **Coins:** Robin's attribute 13 divided by 10, written at (25, 188) by action 82: when the rules say so, and every
+  few seconds. `PanelWatch` takes the new number when what is written there changes.
+
+`tests/panel_test.cpp` plays the real game and compares all of this with the game's own panel in every frame.
+
+### Pointer (`src/gamepointer.cpp`, `src/mousehand.cpp`)
+
+The game draws its own hand (`5410`) and takes it away (`53CC`) round everything else it draws: `52C0` it is there,
+`52C2` its shape (IDEOGRAM 80, or the green 81 to pick a target or a place on the map: there are no others),
+`53C8/53CA` its place, `52C8` the 16x16 pixels beneath. `PointerLifter` uses those to take it off a copy of the screen,
+so it is apart from the speech and the rest (`OnTop` in `src/widescreen.h`); it is drawn last of all. A click counts for the pixel
+(5, 1) from the sprite's top left (`3F8A`), and the sprite stays within 0..304 x 0..184 (`3F39`).
+
+* **The mouse** is translated so that this pixel is the one under it (`mouseSpot`). Between the panel and the game's
+  view, and beyond the view, there is nothing to click: there the hand stops at the nearest pixel it can reach.
+* **With the pack's `pointer` group** the hand is drawn at the mouse itself, to the canvas pixel, in the same frame; the game's
+  own comes a frame later. Its shape, and whether it shows, are the game's. If the game doesn't take the mouse's
+  place, or the pad moves the pointer (the map), our hand is where the game's is.
+* **The system's arrow** (`choosePointer`) is hidden while a hand shows, the game's or ours. It shows while loading, when the
+  window hasn't the keyboard, over the save window and the new-game question if there is no `pointer` group,
+  and wherever else the game shows no hand. With the pad in use there is neither, until the mouse moves.
 
 ### Hidden items and debug codes
 
@@ -140,8 +177,8 @@ position, the armed flag, icon states, map mode, the target and the characters i
 F8 switches between the pack's art and the original while playing (`docs/ART-PACKS.md`). It does
 nothing without a pack. The world's art shows only on the widescreen live view, the interface's (`ui/`)
 at 4:3 and on the status screen too. The interface is a list of items in canvas pixels (`src/uilist.h`),
-painted over the finished canvas (`src/uidraw.h`), a group at a time (`src/uiart.h`); what the game drew itself
-(speech, pointer) is then put back over the calendar and notices. `src/uilayer.h` fits that together with the
+painted over the finished canvas (`src/uidraw.h`), a group at a time (`src/uiart.h`): the panel or the pad's view, the
+target's bracket, calendar and notices. What the game drew itself (speech) is then put back over them, and the pointer comes last. `src/uilayer.h` fits that together with the
 8-bit drawing of the parts that are off.
 
 ## Saving (`src/saves.cpp`, `src/savemenu.cpp`, `src/original.cpp`)
@@ -173,7 +210,8 @@ The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` 
 * **Autosave** when the season changes: the machine counts opens of `CUBES0..3.GFX` with a
   new number (the first after a start doesn't count).
 
-Script commands for tests: `hkey F5` presses a key the port handles; `state` also prints
+Script commands for tests: `mouse X Y` moves the mouse there in the window (`click` and `move` put the
+game's pointer somewhere instead); `hkey F5` presses a key the port handles; `state` also prints
 `status=`, `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE`
 the scene canvas (widescreen live view only), `devicereset` acts as if the graphics
 device had lost its textures, and `targetsreset` as if it had lost only the canvas, which
@@ -201,9 +239,9 @@ and stored with each save (meta version 2, which also stores the timekeeper's se
 version 1 metas stored the CUBES digit and are converted). The panel shows only on the
 live view, not on the map, the status screen, pictures, menus or while loading.
 
-The panel (and the "Saved" note) is drawn under the game's own overlays: `Widescreen`
-records every pixel the game drew over the view or its frame (speech bubbles, the
-pointer) and `restoreOverlays` puts them back inside the panel's box.
+The calendar (and the "Saved" note) is drawn under the game's own overlays: `Widescreen`
+records every pixel the game drew over the view or its frame (`onTop()`: speech bubbles, and
+apart from them the pointer), and `drawNotes` puts them back inside the box.
 
 Speech text: the font (4×8 glyphs, 32 bytes each, far pointer `DS:2196`) shades letters in
 colours 53..61, lightest at the bottom. By default the port turns the printable characters'

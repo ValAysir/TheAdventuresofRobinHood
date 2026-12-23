@@ -230,7 +230,8 @@ when a new game starts; the game can change the map as the story goes on.
 The folder `ui` holds a typeface and pictures for the interface, in groups. A group is used only if
 **all** its files are there and good; otherwise that part of the interface looks as in the original,
 and the log says which file was the first one wrong. Every group but the pointer needs the base
-group too. So far the game draws the **base** and **calendar** groups; it doesn't use the others yet.
+group too. So far the game draws the **base**, **calendar**, **panel**, **pad** and **pointer** groups;
+it doesn't use the others yet.
 
 Pictures are 32-bit PNGs at exactly these sizes, in canvas pixels: the whole screen is 1200 high, and
 1920 wide in a 16:10 window. A **plate** is stretched to the size needed: its corners stay as drawn,
@@ -241,11 +242,11 @@ its edges are stretched along and its middle both ways. The border is how far th
 | base | `font.ttf` | TrueType | |
 | base | `slip.png`: notices, with a 10 pixel margin for the shadow | 240 x 60 | 24 |
 | calendar | `season-0.png` .. `season-3.png`: spring, summer, autumn, winter | 44 x 44 | |
-| panel | `panel.png`: the whole strip, clear where the world shows | 320 x 1200 | |
-| panel, pad | `icon-00.png` .. `icon-17.png`, the same with `-grey` and with `-red` | 80 x 96 | |
-| panel, pad | `armed.png` | 100 x 116 | |
+| panel | `panel.png`: the whole strip with an empty bar and coin box, clear where the world shows | 320 x 1200 | |
+| panel, pad | `icon-00.png` .. `icon-17.png`, the same with `-grey` (recovering) and with `-red` (pressed) | 80 x 96 | |
+| panel, pad | `armed.png`: round an icon that waits for a target | 100 x 116 | |
 | panel, pad | `bar-blue.png`, `bar-red.png`: the filling, bottom to top | 24 x 600 | |
-| panel, pad | `tip-blue.png`, `tip-red.png` | 28 x 24 | |
+| panel, pad | `tip-blue.png`, `tip-red.png`: on its end, while it last rose or fell | 28 x 24 | |
 | panel, pad | `portrait.png`, `portrait-red.png` | 120 x 120 | |
 | panel, pad | `purse.png` | 70 x 90 | |
 | pad | `disc.png`, `disc-red.png` | 116 x 116 | |
