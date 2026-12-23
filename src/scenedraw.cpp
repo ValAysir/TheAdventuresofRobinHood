@@ -559,6 +559,33 @@ bool SceneDraw::drawOver(const SDL_Rect& part, const std::vector<int16_t>& overl
     return drawn;
 }
 
+bool SceneDraw::shrunk(const SDL_Rect& part, int w, int h, Image& out) {
+    if (!ok_ || !canvas_) return false;
+    SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
+    // By halves, then the rest: smooth scaling looks at two pixels each way only.
+    Texture from, to;
+    SDL_Rect src = part;
+    bool done = true;
+    for (;;) {
+        const int nw = std::max(w, src.w / 2), nh = std::max(h, src.h / 2);
+        SDL_Texture* const t = from ? from.get() : canvas_.get();
+        done = SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear) == 0 &&
+               makeTexture(to, SDL_TEXTUREACCESS_TARGET, nw, nh, SDL_BLENDMODE_NONE) &&
+               SDL_SetRenderTarget(renderer_, to.get()) == 0 && SDL_RenderCopy(renderer_, t, &src, nullptr) == 0;
+        src = {0, 0, nw, nh};
+        if (done && (nw > w || nh > h)) from = std::move(to);
+        else break;
+    }
+    if (done) {
+        out.w = w;
+        out.h = h;
+        out.rgba.resize(size_t(w) * size_t(h) * 4);
+        done = SDL_RenderReadPixels(renderer_, nullptr, SDL_PIXELFORMAT_RGBA32, out.rgba.data(), w * 4) == 0;
+        for (size_t k = 3; k < out.rgba.size(); k += 4) out.rgba[k] = 255;
+    }
+    return SDL_SetRenderTarget(renderer_, before) == 0 && done;
+}
+
 bool SceneDraw::drawPixels(const std::vector<ScreenPixel>& pixels, const Palette& pal) {
     if (pixels.empty()) return true;
     if (!ok_ || !canvas_) return false;

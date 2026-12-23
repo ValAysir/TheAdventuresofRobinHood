@@ -35,6 +35,7 @@
 #include "saves.h"
 #include "speech.h"
 #include "uilayer.h"
+#include "uiwindows.h"
 
 namespace rh {
 
@@ -335,17 +336,24 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     bool newGamePrompt = false;
     SaveMenu menu;
     SlotList slots{};
+    SlotPictures slotPictures;  // while the window is open
     auto refreshSlots = [&]() {
-        for (int i = 0; i < SLOT_COUNT; ++i) slots[size_t(i)] = store.meta(i);
+        for (int i = 0; i < SLOT_COUNT; ++i) {
+            slots[size_t(i)] = store.meta(i);
+            slotPictures[size_t(i)] = slotPicture(slots[size_t(i)], store.picture(i));
+        }
     };
     auto openMenu = [&](bool saveTab) {
         refreshSlots();
         menu.open(saveTab);
     };
-    // The last view picture, for save thumbnails (the status screen covers it).
-    std::vector<uint8_t> liveThumb;
+    // The last view picture, for save thumbnails (the status screen covers it): the
+    // small one, and what the large one is made of, where the canvas can't show it.
+    std::vector<uint8_t> liveThumb, livePicture;
     double thumbAge = 0;  // seconds of play since it was taken
     std::array<uint8_t, 768> liveThumbPal{};
+    // How the canvas last showed the game in play, to draw that again for a save.
+    struct { bool any = false; Widescreen::Layout layout; std::vector<CharPose> poses; uint32_t serial = 0; } lastPlay;
     uint32_t seenSeasonChanges = 0;
     // Calendar (src/calendar.h): the game keeps season and day; the port counts years.
     int year = 1;
@@ -363,6 +371,35 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         restartSlot = slot;
     };
     auto canQuickSave = [&]() { return !loading && !restartPending && !menu.isOpen() && !statusUp && !newGamePrompt; };
+    // The large picture for a save: the view as last seen in play, only the world. Drawn
+    // for the purpose: reading the canvas back makes the program wait for the graphics
+    // chip, which is all right now and then but not in every frame.
+    auto takePicture = [&](recomp::Machine& m, Image& out) {
+        if (stage && stage->ok() && lastPlay.any) {
+            const recomp::ViewSnapshot& s = m.viewSnapshot();
+            const Widescreen::Layout& at = lastPlay.layout;
+            const SDL_Point origin = SceneDraw::viewOrigin(at);
+            const bool same = s.serial == lastPlay.serial && lastPlay.poses.size() == s.chars.size();
+            std::vector<Piece> pieces = buildScene(s, same ? lastPlay.poses : restPoses(s), m.memory(),
+                                                   {at.width, origin.x, origin.y, opt.centreSprites});
+            pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [](const Piece& p) { return p.kind == Piece::Beam; }),
+                         pieces.end());
+            // Round the middle of the game's view.
+            const int left = std::clamp(at.viewX + recomp::ViewSnapshot::VW / 2 - PICTURE_W / 2, 0, at.width - PICTURE_W);
+            if (stage->draw(m, pieces, at, wide.viewExtras(), screenArt, screenArt.palette, nullptr, nullptr) &&
+                stage->shrunk({left * SX, 0, PICTURE_W * SX, PICTURE_H * SY}, PICTURE_W, PICTURE_H, out))
+                return true;
+        }
+        if (livePicture.size() != size_t(PICTURE_W) * PICTURE_H) return false;
+        out.w = PICTURE_W;
+        out.h = PICTURE_H;
+        out.rgba.clear();
+        for (const uint8_t c : livePicture) {
+            for (size_t k = 0; k < 3; ++k) out.rgba.push_back(liveThumbPal[size_t(c) * 3 + k]);
+            out.rgba.push_back(255);
+        }
+        return true;
+    };
     auto takeSave = [&](recomp::Machine& m, int slot) {
         SlotMeta meta;
         meta.savedAt = int64_t(std::time(nullptr));
@@ -376,7 +413,17 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             meta.thumb = liveThumb;
             meta.pal = liveThumbPal;
         }
-        if (store.write(slot, m.statusBlock(), meta)) toastLeft = 1.5f;
+        const Uint64 began = SDL_GetPerformanceCounter();
+        Image picture;
+        const bool taken = takePicture(m, picture);
+        const Uint64 drawn = SDL_GetPerformanceCounter();
+        const bool saved = store.write(slot, m.statusBlock(), meta, taken ? &picture : nullptr);
+        if (std::getenv("RH_WATCH_SAVE")) {  // diagnostics: what a save costs
+            const double ms = 1000.0 / double(SDL_GetPerformanceFrequency());
+            std::fprintf(stderr, "[save] slot %d: picture %.1f ms, files %.1f ms\n", slot, double(drawn - began) * ms,
+                         double(SDL_GetPerformanceCounter() - drawn) * ms);
+        }
+        if (saved) toastLeft = 1.5f;
         else std::fprintf(stderr, "Couldn't write %s\n", store.path(slot).c_str());
     };
 
@@ -434,6 +481,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const int arrow = hand.arrow ? SDL_ENABLE : SDL_DISABLE;
         if (SDL_ShowCursor(SDL_QUERY) != arrow) SDL_ShowCursor(arrow);
     };
+    // The windows are on parchment: then their places are too.
+    auto windowsHd = [&] { return stage && stage->ok() && uiLayer && uiLayer->on(UiGroup::Windows); };
+    constexpr const char* NEW_GAME = "Start a new game?";
     // What the interface shows now, whichever way it is drawn. poses: where the
     // characters are drawn, nullptr = where the game has them (4:3).
     auto uiState = [&](const recomp::Machine& m, const std::vector<CharPose>* poses) {
@@ -482,6 +532,17 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             !ControllerScheme::mapMode(m))
             state.date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
         state.saved = toastLeft > 0;
+        state.saves = saveWindow(menu, slots, slotPictures);
+        state.newGame.shown = newGamePrompt;
+        state.newGame.words = NEW_GAME;
+        if (mouseHand.inUse() && (menu.isOpen() || newGamePrompt)) {
+            double x, y;
+            video.windowToCanvas(mouseAt.x, mouseAt.y, x, y);
+            const int w = video.width() * SX;
+            state.newGame.pointed = state.saves.pointedAnswer = questionAt(w, x, y);
+            const int row = menu.confirming() ? -1 : saveWindowAt(w, x, y, false).slot;
+            if (menu.isOpen() && row >= 0 && state.saves.rows[size_t(row)].usable) state.saves.pointed = row;
+        }
         return state;
     };
     // Port UI over the frame `out`: status highlight, save window, prompt, note.
@@ -489,8 +550,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     // else: drawScene runs it twice.
     auto drawUi = [&](recomp::Machine& m, uint8_t* out, UiLayer* without = nullptr) {
         if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m, out);
-        if (menu.isOpen()) menu.draw(out, video.width(), m.palette(), slots);
-        if (newGamePrompt) drawPrompt(out, video.width(), m.palette(), "Start a new game?", "A Yes   B No");
+        if (!(without && without->on(UiGroup::Windows))) {
+            if (menu.isOpen()) menu.draw(out, video.width(), m.palette(), slots);
+            if (newGamePrompt) drawPrompt(out, video.width(), m.palette(), NEW_GAME);
+        }
         drawNotes(out, video.width(), m.palette(), wide.onTop(), uiState(m, nullptr), without);
     };
     // The layered renderer shows the prepared frame.
@@ -511,7 +574,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                          pieces.end());
         // Mostly there is no 8-bit UI: all of it is drawn in high resolution, over this.
         if (without && without->showsAll(uiState(m, &poses)) && wide.onTop().boxOf(left.speech).w == 0 &&
-            (left.pointer || wide.onTop().pointer.empty()) && !statusUp && !menu.isOpen() && !newGamePrompt)
+            (left.pointer || wide.onTop().pointer.empty()) && !statusUp)
             return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, nullptr, nullptr);
         // The UI routines only write pixels, so what they cover is what comes
         // out the same on two different backgrounds.
@@ -569,6 +632,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         liveThumb.resize(80 * 50);
         for (int y = 0; y < 50; ++y)
             for (int x = 0; x < 80; ++x) liveThumb[size_t(y * 80 + x)] = video.pixels()[(y * 4 + 2) * fw + x0 + x * 4 + 2];
+        livePicture.resize(size_t(PICTURE_W) * PICTURE_H);
+        for (int y = 0; y < PICTURE_H; ++y)
+            std::copy_n(video.pixels() + y * fw + x0, PICTURE_W, livePicture.data() + y * PICTURE_W);
         liveThumbPal = m.palette().rgb;
         thumbAge = 0;
     };
@@ -582,6 +648,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (canThumb) thumbAge += cdt;
         const bool thumbDue = canThumb && (liveThumb.empty() || thumbAge >= 0.5);
         statusUp = statusShown;
+        if (!menu.isOpen()) slotPictures = {};
         pickPointer(&m);
         bool classic = thumbDue || !opt.shot.empty();
         if (classic) paintFrame(m, video.pixels());
@@ -589,6 +656,12 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         SDL_Texture* canvas = nullptr;
         if (staged) {
             const std::vector<CharPose>& poses = posesNow(m, cdt);
+            if (canThumb) {
+                lastPlay.any = true;
+                lastPlay.layout = layout;
+                lastPlay.poses = poses;
+                lastPlay.serial = m.viewSnapshot().serial;
+            }
             if (!opt.headless) canvas = drawStage(m, poses, cdt);
         } else {
             glide.reset();  // nobody glides in from before a picture, the map or a menu
@@ -652,14 +725,23 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     auto uiClick = [&](int wx, int wy, int button, bool down) {
         int fx, fy;
         video.windowToFrame(wx, wy, fx, fy);
+        double cx, cy;
+        video.windowToCanvas(wx, wy, cx, cy);
         if (menu.isOpen()) {
-            if (down && button == SDL_BUTTON_LEFT) handleMenu(menu.click(fx, fy, video.width(), slots));
+            if (down && button == SDL_BUTTON_LEFT)
+                handleMenu(menu.press(windowsHd() ? saveWindowAt(video.width() * SX, cx, cy, menu.confirming())
+                                                  : SaveMenu::spotAt(fx, fy, video.width()), slots));
             if (down && button == SDL_BUTTON_RIGHT) handleMenu(menu.input(MenuInput::Back, slots));
             return true;
         }
         if (newGamePrompt) {
-            if (down && button == SDL_BUTTON_LEFT) { newGamePrompt = false; requestLoad(-1); }
-            if (down && button == SDL_BUTTON_RIGHT) newGamePrompt = false;
+            const Answer answer = !down                          ? Answer::None
+                                  : button == SDL_BUTTON_RIGHT   ? Answer::No
+                                  : button != SDL_BUTTON_LEFT    ? Answer::None
+                                  : windowsHd()                  ? questionAt(video.width() * SX, cx, cy)
+                                                                 : promptAt(fx, fy, video.width(), NEW_GAME);
+            if (answer != Answer::None) newGamePrompt = false;
+            if (answer == Answer::Yes) requestLoad(-1);
             return true;
         }
         if (statusUp && button == SDL_BUTTON_LEFT) {
@@ -830,6 +912,13 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 const SDL_Scancode sc = SDL_GetScancodeFromName(s.a.c_str());
                 if (!uiKey(sc, true)) portKey(sc, true);
                 if (!uiKey(sc, false)) portKey(sc, false);
+            } else if (s.cmd == "press" || s.cmd == "rpress") {  // a mouse button in the window: press X Y
+                const int x = std::atoi(s.a.c_str()), y = std::atoi(s.b.c_str());
+                mouseMoved(x, y);
+                const int button = s.cmd == "press" ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+                const bool used = uiClick(x, y, button, true);
+                uiClick(x, y, button, false);
+                std::fprintf(stderr, "[press f%d] %s\n", frameNo, used ? "ours" : "the game's");
             } else if (s.cmd == "keydown" || s.cmd == "keyup") {  // hold a key (e.g. Alt codes)
                 m.keyEvent(uint8_t(std::strtol(s.a.c_str(), nullptr, 16)), s.cmd == "keydown");
             } else if (s.cmd == "state") {
@@ -1162,6 +1251,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             statusUp = newGamePrompt = false;
             menu.close();
             liveThumb.clear();
+            livePicture.clear();
+            lastPlay.any = false;
         }
     } catch (const std::exception& ex) {
         SDL_ShowCursor(SDL_ENABLE);

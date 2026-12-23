@@ -39,8 +39,10 @@ std::vector<UiPiece> makePieces() {
     add(both, 120, 120, {"portrait", "portrait-red"});
     add(both, 70, 90, {"purse"});
     add({G::Pad}, 116, 116, {"disc", "disc-red"});
-    add({G::Pad}, 48, 48, {"button-a", "button-b", "button-x", "button-y"});
-    add({G::Pad}, 66, 48, {"tab", "tab-on"});
+    add({G::Pad, G::Windows}, 48, 48, {"button-a", "button-b"});
+    add({G::Pad}, 48, 48, {"button-x", "button-y"});
+    add({G::Pad, G::Windows}, 66, 48, {"tab"});
+    add({G::Pad}, 66, 48, {"tab-on"});
     add({G::Pad}, 76, 54, {"coins"});
     add({G::Pad}, 160, 28, {"bar-pad"});
     add({G::Pad}, 120, 140, {"bracket", "bracket-armed"});

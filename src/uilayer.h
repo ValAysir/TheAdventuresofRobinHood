@@ -18,6 +18,7 @@
 #include "uilist.h"
 #include "uipanel.h"
 #include "uispeech.h"
+#include "uiwindows.h"
 
 namespace rh {
 
@@ -41,6 +42,8 @@ struct UiState {
         uint32_t serial = 0;  // Speech::serial
         SpeechTip tip;  // canvas pixels
     } speech;
+    SaveWindow saves;
+    Question newGame;
 };
 
 class UiLayer {
@@ -77,7 +80,8 @@ public:
     UiDraw& painter() { return draw_; }
 
 private:
-    // under: parts of list the game's overlays go back over; top: what goes over those.
+    // under: parts of list the game's overlays go back over; top: what goes over those,
+    // the windows and the pointer.
     struct Made { UiList list; std::vector<UiRect> under; UiList top; };
     Made make(const UiState& state, int width);
     // Left in the notice's place, or where it is clear of the scroll.

@@ -52,7 +52,8 @@ void drawNotes(uint8_t* out, int width, const Palette& pal, const OnTop& onTop,
 void UiLayer::prepare() {
     if (!on_) return;
     for (const UiGroup group :
-         {UiGroup::Base, UiGroup::Calendar, UiGroup::Panel, UiGroup::Pad, UiGroup::Pointer, UiGroup::Speech})
+         {UiGroup::Base, UiGroup::Calendar, UiGroup::Panel, UiGroup::Pad, UiGroup::Pointer, UiGroup::Speech,
+          UiGroup::Windows})
         draw_.ready(group);
 }
 
@@ -129,6 +130,8 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
         made.under.push_back(speech->whole());
         if (speech->tail.h > 0) made.under.push_back(speech->tail);
     }
+    if (state.saves.shown && on(UiGroup::Windows)) addSaveWindow(made.top, canvasW, state.saves, measure);
+    if (state.newGame.shown && on(UiGroup::Windows)) addQuestion(made.top, canvasW, state.newGame, measure);
     if (state.pointer.shown && on(UiGroup::Pointer))
         addPointer(made.top, state.pointer.x, state.pointer.y, state.pointer.green);
     return made;
@@ -140,6 +143,7 @@ bool UiLayer::showsAll(const UiState& state) {
            (!state.bracket.shown || on(UiGroup::Pad)) && (!state.date.valid() || on(UiGroup::Calendar)) &&
            (!state.saved || on(UiGroup::Base)) &&
            ((!state.speech.shown && !state.speech.traces) || on(UiGroup::Speech)) &&
+           ((!state.saves.shown && !state.newGame.shown) || on(UiGroup::Windows)) &&
            (!state.pointer.shown || on(UiGroup::Pointer));
 }
 

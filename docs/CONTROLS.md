@@ -180,7 +180,7 @@ F8 switches between the pack's art and the original while playing (`docs/ART-PAC
 nothing without a pack. The world's art shows only on the widescreen live view, the interface's (`ui/`)
 at 4:3 and on the status screen too. The interface is a list of items in canvas pixels (`src/uilist.h`),
 painted over the finished canvas (`src/uidraw.h`), a group at a time (`src/uiart.h`): the panel or the pad's view, the
-target's bracket, calendar, notices and speech (docs/RECOMP.md). What else the game drew itself is then put back over them (its
+target's bracket, calendar, notices and speech (docs/RECOMP.md), then the save window and the new-game question. What else the game drew itself is then put back over them (its
 speech bubble too, if the speech group is off), and the pointer comes last. `src/uilayer.h` fits that together with the
 8-bit drawing of the parts that are off.
 
@@ -194,7 +194,17 @@ the bin (F2), action 16, deletes it and quits; the ear (F3) toggles sound. `STAT
 title and credits.
 
 The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` ..
-`slot5.sav`, each with a `.meta` file (time, season, an 80×50 thumbnail and its palette).
+`slot5.sav`, each with a `.meta` file (time, season, an 80×50 thumbnail and its palette) and a
+`.view` file: a picture of the view, 320×200 in full colour. Builds before the parchment windows know
+nothing of `.view` and leave it as it is, so it holds the checksum of the `.sav` it was taken for, and one of
+its pixels: if either is wrong, or there is no such file, the window shows the small thumbnail. All three are written
+beside the old one and renamed.
+
+* **The picture** is the view as last seen in play, drawn once more on the scene canvas without
+  panel, speech and pointer when a save is made, made small there and read back (`takePicture`). Reading makes the
+  program wait for the graphics chip, so this is never done in play for a save that may not come. Where there is no scene
+  (4:3, `--classic-graphics`) it is made of the 8-bit frame the thumbnail comes from. `RH_WATCH_SAVE=1` in the
+  environment prints what each save takes.
 
 * **Saving** copies the two blocks from memory at the main loop's safe point
   (`Machine::setSafePoint`, between 0080:6883 and the next 0080:6842), so it is instant and
@@ -206,14 +216,20 @@ The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` 
 * **Launch** resumes the newest save; `--new-game` doesn't. An old `STATUS.DTA` in the
   save folder becomes Slot 1.
 * **Status screen:** recognised by comparing the floppy area with PAUSE.GFX. F1 / click /
-  pad A on the floppy opens the save window; the bin asks "Start a new game?"; the ear is
-  passed on. On the pad, left/right moves a highlight and B closes the screen (Escape).
+  pad A on the floppy opens the save window; the bin asks "Start a new game?" (Yes: A, Enter or a
+  click on Yes; No: B, Escape, a click on No or the right button; a click elsewhere does nothing, in the 8-bit box
+  too, where the words are the buttons); the ear is passed on. On the pad, left/right moves a highlight and B closes the screen (Escape).
 * **Quick save** F5 or pad Back, **quick load** F9; ignored while loading or while the
   window, the prompt or the status screen is up.
 * **Autosave** when the season changes: the machine counts opens of `CUBES0..3.GFX` with a
   new number (the first after a start doesn't count).
 
-Script commands for tests: `mouse X Y` moves the mouse there in the window (`click` and `move` put the
+* **The windows** (`src/uiwindows.h` on parchment, `src/savemenu.cpp` in 8 bits) share their behaviour (`SaveMenu`); only the places
+  differ, so a click is first turned into what it is on (`MenuSpot`). On parchment "Save here", "Close" and the answers of
+  "Overwrite Slot 1?" are buttons too. The row under the hand is tinted if a click there would do something; the keys and the pad
+  still act on the one in the frame. While a window or question is open, F5, F8 and F9 do nothing.
+
+Script commands for tests: `press X Y` and `rpress X Y` click there in the window, for the port's own windows; `mouse X Y` moves the mouse there in the window (`click` and `move` put the
 game's pointer somewhere instead); `hkey F5` presses a key the port handles; `state` also prints
 `status=`, `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE`
 the scene canvas (widescreen live view only), `devicereset` acts as if the graphics

@@ -69,6 +69,9 @@ public:
     bool drawOver(const SDL_Rect& part, const std::vector<int16_t>& overlays, const Palette& pal);
     // The same for a few pixels of the frame (the pointer's, Widescreen::onTop).
     bool drawPixels(const std::vector<ScreenPixel>& pixels, const Palette& pal);
+    // Part of the last canvas, made w x h: for a save's picture. Waits for the graphics
+    // chip, so not for every frame. False if the driver can't; the canvas is as it was.
+    bool shrunk(const SDL_Rect& part, int w, int h, Image& out);
     // How bright each channel of the palette is beside the usual one, 255 = as bright
     // or brighter. The game fades by its palette, which full-colour art doesn't use.
     static SDL_Color dimming(const Palette& pal, const Palette& usual);

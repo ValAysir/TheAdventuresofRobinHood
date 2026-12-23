@@ -1,4 +1,5 @@
 // Unit tests for the save window (src/savemenu.h).
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -126,7 +127,67 @@ static void test_click_on_row_selects_and_confirms() {
     CHECK(r.kind == MenuResult::Save && r.slot == SLOT1 + 3);
 }
 
+// The 8-bit question's answers can be clicked: on the words, and nowhere else.
+static void test_prompt_answers_are_where_they_are_drawn() {
+    const char* const question = "Start a new game?";
+    Palette pal;
+    for (int i = 0; i < 256; ++i) pal.rgb[size_t(i * 3)] = pal.rgb[size_t(i * 3 + 1)] = pal.rgb[size_t(i * 3 + 2)] = uint8_t(i);
+    for (const int W : {320, 384, 426, 640}) {
+        std::vector<uint8_t> frame(size_t(W) * 200, 0);
+        drawPrompt(frame.data(), W, pal, question);
+        const uint8_t dim = nearestColour(pal, 130, 115, 90);
+        int yes = 0, no = 0, missed = 0, left = W, right = 0;
+        for (int y = 95; y < 117; ++y)  // the answers' line, without the question's and the edge
+            for (int x = 0; x < W; ++x)
+                if (frame[size_t(y * W + x)] == dim) {
+                    const Answer a = promptAt(x, y, W, question);
+                    yes += a == Answer::Yes, no += a == Answer::No, missed += a == Answer::None;
+                    left = std::min(left, x), right = std::max(right, x);
+                }
+        CHECK(yes > 40 && no > 20 && missed == 0);
+        int areaYes = 0, areaNo = 0;
+        for (int y = -5; y < 205; ++y)
+            for (int x = -5; x < W + 5; ++x) {
+                const Answer a = promptAt(x, y, W, question);
+                areaYes += a == Answer::Yes, areaNo += a == Answer::No;
+                if (a == Answer::Yes) CHECK(x >= left - 8 && x < W / 2 && y > 94 && y < 118);
+                if (a == Answer::No) CHECK(x <= right + 8 && x > W / 2 && y > 94 && y < 118);
+            }
+        CHECK(areaYes < 60 * 24 && areaNo < 60 * 24);
+        CHECK(promptAt(W / 2, 90, W, question) == Answer::None);  // the question itself
+    }
+}
+
+static void test_press_on_buttons_does_what_the_keys_do() {
+    SaveMenu m;
+    CHECK(m.press({MenuSpot::Confirm}, slots()).kind == MenuResult::None);  // closed
+    m.open(true);
+    CHECK(m.press({MenuSpot::Row, QUICK}, slots()).kind == MenuResult::None && m.selected() == SLOT1);
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots());
+    CHECK(m.confirming() && m.question() == "Overwrite Slot 2?");
+    m.press({MenuSpot::LoadTab}, slots());
+    m.press({MenuSpot::Nothing}, slots());
+    CHECK(m.confirming() && m.saveTab());
+    CHECK(m.press({MenuSpot::Row, SLOT1 + 2}, slots()).kind == MenuResult::None);  // another used one: asks anew
+    CHECK(m.confirming() && m.question() == "Overwrite Slot 3?");
+    m.press({MenuSpot::Back}, slots());
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots());
+    m.press({MenuSpot::Back}, slots());
+    CHECK(m.isOpen() && !m.confirming());
+    m.press({MenuSpot::Confirm}, slots());
+    const MenuResult r = m.press({MenuSpot::Confirm}, slots());
+    CHECK(r.kind == MenuResult::Save && r.slot == SLOT1 + 1);
+    m.press({MenuSpot::LoadTab}, slots());
+    CHECK(!m.saveTab());
+    m.press({MenuSpot::LoadTab}, slots());
+    CHECK(!m.saveTab());
+    CHECK(m.press({MenuSpot::Row, QUICK}, slots()).kind == MenuResult::Load);
+    CHECK(m.press({MenuSpot::Outside}, slots()).kind == MenuResult::Close && !m.isOpen());
+}
+
 int main() {
+    test_prompt_answers_are_where_they_are_drawn();
+    test_press_on_buttons_does_what_the_keys_do();
     test_save_tab_starts_on_slot1_and_skips_quick_and_auto();
     test_saving_to_empty_slot_is_immediate();
     test_saving_over_used_slot_asks_first();

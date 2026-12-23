@@ -136,6 +136,7 @@ add_executable(robinhood
   src/uipanel.cpp
   src/speech.cpp
   src/uispeech.cpp
+  src/uiwindows.cpp
   src/uidraw.cpp
   src/uilayer.cpp
   src/report.cpp)
@@ -211,7 +212,7 @@ endforeach()
 add_test(NAME ui COMMAND ui_test "${RH_TEST_FONT}")
 set_tests_properties(ui PROPERTIES TIMEOUT 60)
 
-add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uipanel.cpp
+add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uiwindows.cpp src/saves.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uipanel.cpp
   src/uispeech.cpp
   src/uidraw.cpp src/artpack.cpp src/artcache.cpp src/calendar.cpp src/savemenu.cpp src/scenedraw.cpp src/glide.cpp
   src/scene.cpp src/widescreen.cpp src/video.cpp src/padmap.cpp)
@@ -277,6 +278,14 @@ if(NOT MSVC)
 endif()
 add_test(NAME speech COMMAND speech_test "${RH_TEST_DATA}" "${RH_TEST_FONT}")
 set_tests_properties(speech PROPERTIES TIMEOUT 180)
+
+add_executable(uiwindows_test tests/uiwindows_test.cpp src/uiwindows.cpp src/uilist.cpp src/uifont.cpp src/savemenu.cpp
+  src/saves.cpp src/calendar.cpp)
+target_include_directories(uiwindows_test PRIVATE src)
+if(NOT MSVC)
+  target_compile_options(uiwindows_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME uiwindows COMMAND uiwindows_test "${RH_TEST_FONT}")
 
 add_executable(savemenu_test tests/savemenu_test.cpp src/savemenu.cpp src/saves.cpp src/calendar.cpp)
 target_include_directories(savemenu_test PRIVATE src src/generated)

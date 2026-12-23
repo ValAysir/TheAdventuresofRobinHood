@@ -230,8 +230,7 @@ when a new game starts; the game can change the map as the story goes on.
 The folder `ui` holds a typeface and pictures for the interface, in groups. A group is used only if
 **all** its files are there and good; otherwise that part of the interface looks as in the original,
 and the log says which file was the first one wrong. Every group but the pointer needs the base
-group too. So far the game draws the **base**, **calendar**, **panel**, **pad**, **pointer** and **speech**
-groups; it doesn't use the others yet.
+group too. So far the game draws all of them but **status**.
 
 Pictures are 32-bit PNGs at exactly these sizes, in canvas pixels: the whole screen is 1200 high, and
 1920 wide in a 16:10 window. A **plate** is stretched to the size needed: its corners stay as drawn,
@@ -250,18 +249,20 @@ its edges are stretched along and its middle both ways. The border is how far th
 | panel, pad | `portrait.png`, `portrait-red.png` | 120 x 120 | |
 | panel, pad | `purse.png` | 70 x 90 | |
 | pad | `disc.png`, `disc-red.png` | 116 x 116 | |
-| pad | `button-a.png`, `button-b.png`, `button-x.png`, `button-y.png` | 48 x 48 | |
-| pad | `tab.png`, `tab-on.png` | 66 x 48 | |
+| pad, windows | `button-a.png`, `button-b.png` | 48 x 48 | |
+| pad | `button-x.png`, `button-y.png` | 48 x 48 | |
+| pad, windows | `tab.png`: under "L2", "R2", "LB" and "RB" | 66 x 48 | |
+| pad | `tab-on.png` | 66 x 48 | |
 | pad | `coins.png` | 76 x 54 | |
 | pad | `bar-pad.png` | 160 x 28 | |
 | pad | `bracket.png`, `bracket-armed.png` | 120 x 140 | |
 | pointer | `pointer.png`, `pointer-green.png`: fingertip at (24, 4) | 80 x 96 | |
 | speech | `scroll.png`: the sheet begins 33 from the left and right, 5 from the top, 20 from the bottom | 400 x 100 | 60 left and right, 24 top and bottom |
 | speech | `tail.png`: stretched downwards, its point in the middle of the lower edge at the speaker | 40 x 200 | |
-| windows | `window.png` | 400 x 400 | 48 |
-| windows | `row.png`, `row-on.png`, `row-dim.png` | 200 x 120 | 20 |
-| windows | `frame.png` | 100 x 100 | 12 |
-| windows | `key.png`, `key-on.png` | 160 x 80 | 16 |
+| windows | `window.png`: the save window's and the question's sheet, with a margin of 16 for its shadow | 400 x 400 | 48 |
+| windows | `row.png`, `row-on.png`, `row-dim.png`: a save, the chosen one, one that can't be used | 200 x 120 | 20 |
+| windows | `frame.png`: round a save's picture, clear in the middle | 100 x 100 | 12 |
+| windows | `key.png`, `key-on.png`: tabs and buttons, the open tab or the button under the hand | 160 x 80 | 16 |
 | status | `status.png` | 1600 x 1200 | |
 | status | `status-bar.png` | 60 x 40 | 6 |
 | status | `status-on.png` | 100 x 100 | 16 |

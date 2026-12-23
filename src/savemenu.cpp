@@ -19,8 +19,6 @@ constexpr int THUMB_W = 32, THUMB_H = 20;
 
 int winX(int width) { return (width - WIN_W) / 2; }
 
-bool selectable(bool saveTab, int slot) { return slot >= (saveTab ? SLOT1 : 0) && slot < SLOT_COUNT; }
-
 void fill(uint8_t* f, int width, int x, int y, int w, int h, uint8_t c) {
     for (int yy = std::max(0, y); yy < std::min(H, y + h); ++yy)
         for (int xx = std::max(0, x); xx < std::min(width, x + w); ++xx) f[yy * width + xx] = c;
@@ -32,6 +30,11 @@ void frameRect(uint8_t* f, int width, int x, int y, int w, int h, uint8_t c) {
     fill(f, width, x, y, 1, h, c);
     fill(f, width, x + w - 1, y, 1, h, c);
 }
+
+// A question's box, and its answers' place in it.
+constexpr const char* ANSWERS = "A Yes   B No";
+constexpr int BOX_H = 36, ANSWERS_Y = 22;
+int boxWidth(const char* question) { return std::max(200, textWidth(question) + 24); }
 
 }  // namespace
 
@@ -118,30 +121,54 @@ MenuResult SaveMenu::input(MenuInput in, const SlotList& slots) {
     return {};
 }
 
-MenuResult SaveMenu::click(int x, int y, int width, const SlotList& slots) {
-    if (!open_) return {};
+MenuSpot SaveMenu::spotAt(int x, int y, int width) {
     const int wx = winX(width);
-    if (x < wx || x >= wx + WIN_W || y < WIN_Y || y >= WIN_Y + WIN_H) {  // outside: close
-        if (confirm_) { confirm_ = false; return {}; }
-        close();
-        return {MenuResult::Close, -1};
-    }
-    if (y < WIN_Y + ROWS_Y) {  // the tabs
-        const bool save = x < wx + WIN_W / 2;
-        if (save != saveTab_) input(MenuInput::TabNext, slots);
-        return {};
-    }
+    if (x < wx || x >= wx + WIN_W || y < WIN_Y || y >= WIN_Y + WIN_H) return {MenuSpot::Outside};
+    if (y < WIN_Y + ROWS_Y) return {x < wx + WIN_W / 2 ? MenuSpot::SaveTab : MenuSpot::LoadTab};
     for (int s = 0; s < SLOT_COUNT; ++s) {
         int rx, ry, rw, rh;
         rowRect(width, s, rx, ry, rw, rh);
-        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) {
-            if (!selectable(saveTab_, s)) return {};
-            if (confirm_ && s != sel_) confirm_ = false;
-            sel_ = s;
-            return choose(slots);
-        }
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) return {MenuSpot::Row, s};
     }
     return {};
+}
+
+MenuResult SaveMenu::press(const MenuSpot& spot, const SlotList& slots) {
+    if (!open_) return {};
+    switch (spot.kind) {
+        case MenuSpot::Nothing: break;
+        case MenuSpot::Outside:  // the same as Back
+        case MenuSpot::Back: return input(MenuInput::Back, slots);
+        case MenuSpot::Confirm: return input(MenuInput::Confirm, slots);
+        case MenuSpot::SaveTab:
+        case MenuSpot::LoadTab:
+            return (spot.kind == MenuSpot::SaveTab) != saveTab_ ? input(MenuInput::TabNext, slots) : MenuResult{};
+        case MenuSpot::Row:
+            if (!selectable(saveTab_, spot.slot)) break;
+            if (confirm_ && spot.slot != sel_) confirm_ = false;
+            sel_ = spot.slot;
+            return choose(slots);
+    }
+    return {};
+}
+
+std::string slotDetail(const SlotMeta& m, int gap) {
+    if (m.damaged) return "Damaged";
+    if (!m.used) return "Empty";
+    if (m.season < 0) return "";
+    GameDate d;
+    d.year = m.year;
+    d.season = m.season;
+    d.day = m.day;
+    return m.day > 0 ? formatDate(d, gap) : "Year " + std::to_string(m.year) + std::string(size_t(gap), ' ') + seasonName(m.season);
+}
+
+std::string slotWhen(const SlotMeta& m) {
+    char when[32] = "";
+    const std::time_t t = std::time_t(m.savedAt);
+    if (m.used && !m.damaged)
+        if (const std::tm* lt = std::localtime(&t)) std::strftime(when, sizeof when, "%d %b %H:%M", lt);
+    return when;
 }
 
 void SaveMenu::draw(uint8_t* f, int width, const Palette& pal, const SlotList& slots) const {
@@ -168,7 +195,7 @@ void SaveMenu::draw(uint8_t* f, int width, const Palette& pal, const SlotList& s
         int x, y, w, h;
         rowRect(width, s, x, y, w, h);
         const SlotMeta& m = slots[size_t(s)];
-        const bool can = selectable(saveTab_, s) && (saveTab_ || (m.used && !m.damaged));
+        const bool can = usable(saveTab_, s, m);
         if (s == sel_) {
             fill(f, width, x, y, w, h, selBg);
             frameRect(f, width, x, y, w, h, edge);
@@ -188,46 +215,37 @@ void SaveMenu::draw(uint8_t* f, int width, const Palette& pal, const SlotList& s
         const uint8_t ink = can ? text : dim;
         // Line 1: the row's name, and when it was saved (right-aligned).
         drawText(f, width, x + THUMB_W + 10, y + 2, SaveStore::label(s), ink);
-        if (m.used && !m.damaged) {
-            const std::time_t t = std::time_t(m.savedAt);
-            char when[32] = "";
-            if (const std::tm* lt = std::localtime(&t)) std::strftime(when, sizeof when, "%d %b %H:%M", lt);
-            drawText(f, width, x + w - 4 - textWidth(when), y + 2, when, dim);
-        }
+        const std::string when = slotWhen(m);
+        drawText(f, width, x + w - 4 - textWidth(when.c_str()), y + 2, when.c_str(), dim);
         // Line 2: the in-game date (src/calendar.h), or Empty / Damaged.
-        std::string detail = "Empty";
-        if (m.damaged) {
-            detail = "Damaged";
-        } else if (m.used && m.season >= 0) {
-            GameDate d;
-            d.year = m.year;
-            d.season = m.season;
-            d.day = m.day;
-            detail = m.day > 0 ? formatDate(d) : "Year " + std::to_string(m.year) + "  " + seasonName(m.season);
-        } else if (m.used) {
-            detail = "";
-        }
-        drawText(f, width, x + THUMB_W + 10, y + 12, detail.c_str(), ink == text ? dim : ink);
+        drawText(f, width, x + THUMB_W + 10, y + 12, slotDetail(m).c_str(), ink == text ? dim : ink);
     }
 
     // Footer / prompt
     const char* hint = saveTab_ ? "A Save   B Close   LB/RB Load" : "A Load   B Close   LB/RB Save";
     drawText(f, width, wx + (WIN_W - textWidth(hint)) / 2, WIN_Y + FOOT_Y, hint, dim);
-    if (confirm_) {
-        char q[48];
-        std::snprintf(q, sizeof q, "Overwrite %s?", SaveStore::label(sel_));
-        drawPrompt(f, width, pal, q, "A Yes   B No");
-    }
+    if (confirm_) drawPrompt(f, width, pal, question().c_str());
 }
 
-void drawPrompt(uint8_t* f, int width, const Palette& pal, const char* question, const char* answers) {
+void drawPrompt(uint8_t* f, int width, const Palette& pal, const char* question) {
     const uint8_t bg = nearestColour(pal, 40, 26, 14), edge = nearestColour(pal, 210, 170, 70);
     const uint8_t text = nearestColour(pal, 245, 230, 190), dim = nearestColour(pal, 130, 115, 90);
-    const int bw = std::max(200, textWidth(question) + 24), bh = 36, bx = (width - bw) / 2, by = (H - bh) / 2;
+    const int bw = boxWidth(question), bh = BOX_H, bx = (width - bw) / 2, by = (H - bh) / 2;
     fill(f, width, bx, by, bw, bh, bg);
     frameRect(f, width, bx, by, bw, bh, edge);
     drawText(f, width, bx + (bw - textWidth(question)) / 2, by + 8, question, text);
-    drawText(f, width, bx + (bw - textWidth(answers)) / 2, by + 22, answers, dim);
+    drawText(f, width, bx + (bw - textWidth(ANSWERS)) / 2, by + ANSWERS_Y, ANSWERS, dim);
+}
+
+Answer promptAt(int x, int y, int width, const char* question) {
+    const int bw = boxWidth(question), bx = (width - bw) / 2, by = (H - BOX_H) / 2;
+    const int left = bx + (bw - textWidth(ANSWERS)) / 2;
+    constexpr int ROOM = 6;  // round the words, for an easier hit
+    if (y < by + ANSWERS_Y - ROOM || y >= by + ANSWERS_Y + 8 + ROOM) return Answer::None;
+    const int yes = textWidth("A Yes"), no = textWidth("A Yes   ");
+    if (x >= left - ROOM && x < left + yes + ROOM) return Answer::Yes;
+    if (x >= left + no - ROOM && x < left + textWidth(ANSWERS) + ROOM) return Answer::No;
+    return Answer::None;
 }
 
 }  // namespace rh
