@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <thread>
 
@@ -100,6 +101,13 @@ int Video::widthForWindow() const {
 }
 
 void Video::windowToFrame(int wx, int wy, int& fx, int& fy) const {
+    double cx, cy;
+    windowToCanvas(wx, wy, cx, cy);
+    fx = int(std::floor(cx / 5));
+    fy = int(std::floor(cy / 6));
+}
+
+void Video::windowToCanvas(int wx, int wy, double& cx, double& cy) const {
     // window (logical) -> renderer output pixels -> frame
     int lw = 1, lh = 1, ow = 1, oh = 1;
     if (window_) SDL_GetWindowSize(window_, &lw, &lh);
@@ -107,8 +115,8 @@ void Video::windowToFrame(int wx, int wy, int& fx, int& fy) const {
     const double sx = double(ow) / std::max(1, lw), sy = double(oh) / std::max(1, lh);
     SDL_Rect d;
     displayRect(ow, oh, d);
-    fx = int((wx * sx - d.x) * width_ / std::max(1, d.w));
-    fy = int((wy * sy - d.y) * H / std::max(1, d.h));
+    cx = (wx * sx - d.x) * width_ * 5 / std::max(1, d.w);
+    cy = (wy * sy - d.y) * H * 6 / std::max(1, d.h);
 }
 
 void Video::present() {

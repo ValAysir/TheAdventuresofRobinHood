@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "gamepointer.h"
+#include "mousehand.h"
 #include "padmap.h"
 #include "panelstate.h"
 #include "recomp/machine.h"
@@ -300,6 +301,67 @@ void lists() {
           "the fingertip where it points");
 }
 
+// The hand for the mouse: always in the pixel the game's click counts for, and at
+// the mouse itself wherever a click can be.
+void mouse() {
+    for (int width = 320; width <= 640; width += 2)
+        for (const bool world : {false, true}) {
+            if (world && width == 320) continue;  // 4:3 has no world view of ours
+            Widescreen::Layout l;
+            l.world = world;
+            l.width = width;
+            l.viewX = 64 + (width - 320) / 2;
+            l.pictureX = (width - 320) / 2;
+            const std::string what = std::to_string(width) + (world ? " wide" : " wide, a picture");
+            bool inPixel = true, atMouse = true, whole = true;
+            for (int x = -40; x < width * 5 + 40; ++x) {
+                const double y = x * 0.7;
+                const MouseSpot s = mouseSpot(l, x + 0.4, y);
+                const int gameX = s.gameX + 5, gameY = s.gameY + 1;  // 0080:3F8A
+                whole &= s.gameX >= 0 && s.gameX <= 304 && s.gameY >= 0 && s.gameY <= 184;
+                inPixel &= s.tipX / 5 == l.fromOriginalX(gameX) && s.tipY / 6 == gameY;
+                const int column = x < 0 ? -1 : x / 5;
+                const bool reached = world ? (column >= 5 && column < 64) || (column >= l.viewX && column <= l.viewX + 245)
+                                           : column >= l.pictureX + 5 && column <= l.pictureX + 309;
+                atMouse &= (s.tipX == x) == reached;
+                atMouse &= (s.tipY == int(y)) == (y >= 6 && y < 186 * 6);
+            }
+            check(whole, what + ": where the game can have its hand");
+            check(inPixel, what + ": the fingertip is where a click counts");
+            check(atMouse, what + ": and at the mouse wherever it can be");
+        }
+    using C = PointerChoice;
+    for (int k = 0; k < 128; ++k) {
+        PointerScene s;
+        s.focused = k & 1;
+        s.loading = k & 2;
+        s.ourWindow = k & 4;
+        s.padInUse = k & 8;
+        s.gameHand = k & 16;
+        s.handArt = k & 32;
+        s.gameFollows = k & 64;
+        const C c = choosePointer(s);
+        const std::string what = "pointer " + std::to_string(k);
+        const bool seen = c.arrow || c.hand != C::None || (s.gameHand && !s.handArt && !s.ourWindow && !s.loading);
+        check(seen || s.padInUse, what + ": there is one");
+        check(!s.focused || !c.arrow || c.hand == C::None, what + ": never two");
+        check(s.focused || c.arrow, what + ": the arrow when we haven't the keyboard");
+        check(s.handArt || c.hand == C::None, what + ": a hand of ours only if we have one");
+        if (!s.focused) continue;
+        if (s.loading) check(c.arrow, what + ": loading, the arrow");
+        else if (s.ourWindow)
+            check(c.arrow == (!s.padInUse && !s.handArt) && (c.hand == C::Free) == (!s.padInUse && s.handArt), what + ": our window");
+        else if (s.gameHand)
+            check(!c.arrow && (c.hand == C::AtMouse) == (s.handArt && !s.padInUse && s.gameFollows) &&
+                  (c.hand == C::AtGame) == (s.handArt && (s.padInUse || !s.gameFollows)), what + ": in the game");
+        else check(c.arrow == !s.padInUse, what + ": no hand of the game's");
+    }
+    PointerFollower f;
+    bool follows = f.see(1, 1, 1, 1);
+    for (int k = 0; k < 12; ++k) follows &= f.see(1, 1, 2 + k, 1);  // it trails a little
+    check(follows && !f.see(1, 1, 20, 1) && f.see(20, 1, 20, 1), "held by the game, and let go again");
+}
+
 // ---- the real game ----
 
 struct SimClock : recomp::Clock {
@@ -359,6 +421,7 @@ void play(const char* data) {
     PanelWatch watch;
     std::mt19937 dice(3);
     int frame = 0, live = 0, away = 0, awayRun = 0, awayWorst = 0, freeAt = -1, greens = 0, armeds = 0;
+    int sentX = -1, sentY = -1, late = 0, sent = 0;  // how soon the game's pointer is where the mouse went
     int levels[26] = {}, states[19][4] = {};
     Lag icons, bar, colour, coins, view, foreign;
     std::vector<std::unique_ptr<BothWays>> shapes;
@@ -377,6 +440,10 @@ void play(const char* data) {
         for (const ScreenPixel& px : lifter.lifted()) back[size_t(px.at)] = px.colour;
         check(std::equal(back.begin(), back.end(), m.vram()), "the pointer put back: the game's screen");
 
+        if (sentX >= 0) {
+            ++sent;
+            late += m.ds16(0x53C8) != std::min(sentX, 304) || m.ds16(0x53CA) != std::min(sentY, 184);
+        }
         for (const auto& shape : shapes) shape->see(m, screen, lifter.lifted(), frame % 97 == 0);
 
         // The live view, as Widescreen tells it, near enough.
@@ -484,12 +551,16 @@ void play(const char* data) {
         const bool pressed = down && !mouse.left, released = !down && mouse.left;
         mouse.left = down;
         m.mouseChanged(true, pressed, released, false, false);
+        sentX = isLive ? mouse.x : -1;
+        sentY = mouse.y;
         if (freeAt >= 0 ? frame > freeAt + 9000 : frame > 20000) m.requestQuit();
     };
     Machine machine(dir, "panel_test_saves", 'E', frontend, options);
     machine.run();
     std::printf("%d live frames, icons work from %d; pointer away in %d, %d at a stretch; green in %d, armed in %d\n", live,
                 freeAt, away, awayWorst, greens, armeds);
+    std::printf("the game's pointer was drawn where the mouse was a frame ago in %d of %d frames\n", sent - late, sent);
+    check(sent > 5000 && late * 100 < sent, "the game's pointer is a frame behind the mouse, not more");
     std::printf("behind the screen for (frames at a stretch, in all): icons %d %d, bar %d %d, its colour %d %d, coins %d %d, "
                 "view %d %d, anything else %d %d\n", icons.worst, icons.all, bar.worst, bar.all, colour.worst, colour.all,
                 coins.worst, coins.all, view.worst, view.all, foreign.worst, foreign.all);
@@ -524,6 +595,7 @@ int main(int argc, char** argv) {
     pointer();
     panelState();
     lists();
+    mouse();
     if (argc > 1) play(argv[1]);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;

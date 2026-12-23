@@ -120,6 +120,7 @@ add_executable(robinhood
   src/hud.cpp
   src/hud_input.cpp
   src/gamepointer.cpp
+  src/mousehand.cpp
   src/panelstate.cpp
   src/savemenu.cpp
   src/calendar.cpp
@@ -250,7 +251,8 @@ target_include_directories(hud_test PRIVATE src src/generated)
 add_test(NAME hud COMMAND hud_test)
 
 # The panel's state, the game's pointer and where both are drawn: made up, then in the real game.
-add_executable(panel_test tests/panel_test.cpp src/gamepointer.cpp src/panelstate.cpp src/uipanel.cpp src/uilist.cpp
+add_executable(panel_test tests/panel_test.cpp src/gamepointer.cpp src/mousehand.cpp
+  src/panelstate.cpp src/uipanel.cpp src/uilist.cpp
   src/padmap.cpp src/calendar.cpp src/widescreen.cpp)
 target_link_libraries(panel_test PRIVATE rh_machine)
 if(NOT MSVC)

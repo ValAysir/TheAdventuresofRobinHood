@@ -42,6 +42,8 @@ public:
     void blit(const Bytes& src) { std::copy_n(src.begin(), std::min<size_t>(src.size(), size_t(W * H)), fb_.begin()); }
     // Convert window coordinates to framebuffer coordinates.
     void windowToFrame(int wx, int wy, int& fx, int& fy) const;
+    // The same on the scene canvas, 5 x 6 of its pixels to one of the framebuffer's.
+    void windowToCanvas(int wx, int wy, double& cx, double& cy) const;
     void present();
     // Refreshes a second of the display the window is on now, as the system
     // reports it. 0 if presenting doesn't wait for it, or headless.
