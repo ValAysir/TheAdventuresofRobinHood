@@ -11,6 +11,8 @@ namespace rh {
 void UiDraw::devicesReset() {
     pictures_.clear();
     lines_.clear();
+    pixels_.clear();
+    std::fill(std::begin(whole_), std::end(whole_), false);
     ok_ = true;
 }
 
@@ -29,19 +31,56 @@ UiDraw::Texture UiDraw::upload(int w, int h, const uint32_t* argb) {
     return t;
 }
 
+UiDraw::Texture UiDraw::upload(const Image& img) {
+    std::vector<uint32_t> px(size_t(img.w) * size_t(img.h));
+    const uint8_t* src = img.rgba.data();
+    for (uint32_t& c : px) {
+        c = uint32_t(src[3]) << 24 | uint32_t(src[0]) << 16 | uint32_t(src[1]) << 8 | src[2];
+        src += 4;
+    }
+    return upload(img.w, img.h, px.data());
+}
+
+void UiDraw::refused() {
+    if (ok_) logLine((std::string("Graphics: ") + SDL_GetError() + ", using the original interface").c_str());
+    ok_ = false;
+}
+
+bool UiDraw::giveUp(const std::string& what, const std::string& why) {
+    if (!givenUp_.insert(what).second) return true;
+    if (!why.empty()) logLine(("Interface: " + what + ": " + why + ", leaving it out").c_str());
+    return false;
+}
+
+bool UiDraw::ready(UiGroup group) {
+    if (!ok_) return false;
+    // First, as it lets go of the pictures has() has read when it is done.
+    if (group != UiGroup::Base && group != UiGroup::Pointer && !ready(UiGroup::Base)) return false;
+    if (!art_.has(group)) return false;
+    bool& whole = whole_[size_t(group)];
+    if (whole) return true;
+    const int before = made_;
+    whole = true;
+    for (const UiPiece& p : uiPieces())
+        if (std::find(p.groups.begin(), p.groups.end(), group) != p.groups.end()) whole = whole && picture(p);
+    if (made_ != before) art_.release();  // the textures hold them now
+    return whole;
+}
+
+SDL_Texture* UiDraw::memory(const std::shared_ptr<const Image>& img) {
+    Texture& t = pixels_[img];
+    if (!t) t = upload(*img);
+    if (!t) refused();
+    return t.get();
+}
+
 SDL_Texture* UiDraw::picture(const UiPiece& piece) {
     Texture& t = pictures_[piece.name];
     if (t) return t.get();
     const Image* const img = art_.image(piece);
     if (!img) return nullptr;
-    std::vector<uint32_t> px(size_t(img->w) * size_t(img->h));
-    const uint8_t* src = img->rgba.data();
-    for (uint32_t& c : px) {
-        c = uint32_t(src[3]) << 24 | uint32_t(src[0]) << 16 | uint32_t(src[1]) << 8 | src[2];
-        src += 4;
-    }
-    t = upload(img->w, img->h, px.data());
-    if (!t) ok_ = false;
+    t = upload(*img);
+    if (!t) refused();
     return t.get();
 }
 
@@ -59,7 +98,7 @@ UiDraw::Line* UiDraw::line(const std::string& words, int size) {
         for (size_t k = 0; k < px.size(); ++k) px[k] = uint32_t(drawn.alpha[k]) << 24 | 0xFFFFFF;
         line.texture = upload(drawn.w, drawn.h, px.data());
         if (!line.texture) {
-            ok_ = false;
+            refused();
             return nullptr;
         }
     }
@@ -93,22 +132,29 @@ bool UiDraw::drawItem(const UiItem& item, SDL_Color light) {
         if (SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND) != 0 ||
             SDL_SetRenderDrawColor(renderer_, colour.r, colour.g, colour.b, colour.a) != 0 ||
             SDL_RenderFillRect(renderer_, &at) != 0)
-            ok_ = false;
+            refused();
         return ok_;
     }
     const UiPiece* piece = nullptr;
     SDL_Texture* t = nullptr;
     if (item.kind == UiItem::Text) {
         Line* const found = line(item.name, item.size);
-        if (!found) return false;
+        if (!found) return ok_ && giveUp("text", "there is no typeface");
         found->used = draws_;
         if (!found->texture) return true;
         t = found->texture.get();
         at = {at.x + found->at.x, at.y + found->at.y, found->at.w, found->at.h};
+    } else if (item.kind == UiItem::Pixels) {
+        const Image* const img = item.pixels.get();
+        if (!img || img->w <= 0 || img->h <= 0 || img->rgba.size() != size_t(img->w) * size_t(img->h) * 4)
+            return giveUp("a picture from memory", "it isn't whole");
+        t = memory(item.pixels);
+        if (!t) return false;
     } else {
         piece = UiArt::piece(item.name);
-        t = piece ? picture(*piece) : nullptr;
-        if (!t) return false;
+        if (!piece) return giveUp("\"" + item.name + "\"", "there is no such piece");
+        t = picture(*piece);
+        if (!t) return ok_ && giveUp(item.name, "");  // the pack has said why
     }
     const SDL_Rect part{item.from.x, item.from.y, item.from.w, item.from.h};
     const SDL_Rect* const from = part.w > 0 ? &part : nullptr;
@@ -124,7 +170,7 @@ bool UiDraw::drawItem(const UiItem& item, SDL_Color light) {
     } else {
         drawn = drawn && SDL_RenderCopy(renderer_, t, from, &at) == 0;
     }
-    if (!drawn) ok_ = false;
+    if (!drawn) refused();
     return drawn;
 }
 
@@ -133,12 +179,14 @@ bool UiDraw::draw(const UiList& list, SDL_Texture* canvas, SDL_Color light) {
     ++draws_;
     const int madeBefore = made_;
     SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
-    if (SDL_SetRenderTarget(renderer_, canvas) != 0) ok_ = false;
+    if (SDL_SetRenderTarget(renderer_, canvas) != 0) refused();
     bool drawn = ok_;
     for (const UiItem& item : list) drawn = drawn && drawItem(item, light);
     // SDL only queues all this: drawn now, a refusal still shows here.
-    if (SDL_RenderFlush(renderer_) != 0 || SDL_SetRenderTarget(renderer_, before) != 0) drawn = ok_ = false;
-    if (!ok_) logLine((std::string("Graphics: ") + SDL_GetError() + ", using the original interface").c_str());
+    if (SDL_RenderFlush(renderer_) != 0) refused();
+    if (SDL_SetRenderTarget(renderer_, before) != 0) refused();
+    drawn = drawn && ok_;
+    for (auto it = pixels_.begin(); it != pixels_.end();) it = it->first.expired() ? pixels_.erase(it) : std::next(it);
     if (made_ != madeBefore) {
         art_.release();  // the textures hold them now
         for (auto it = lines_.begin(); it != lines_.end();)

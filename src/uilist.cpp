@@ -23,6 +23,14 @@ UiItem uiTurned(std::string name, UiRect at) {
     return item;
 }
 
+UiItem uiPixels(std::shared_ptr<const Image> pixels, UiRect at) {
+    UiItem item;
+    item.kind = UiItem::Pixels;
+    item.at = at;
+    item.pixels = std::move(pixels);
+    return item;
+}
+
 UiItem uiPlate(std::string name, UiRect at) {
     UiItem item = uiPicture(std::move(name), at);
     item.kind = UiItem::Plate;

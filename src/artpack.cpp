@@ -294,6 +294,7 @@ std::vector<uint8_t> ArtPack::uiFont() {
     if (found == files_.end() || found->second.rejected) return {};
     std::string why;
     std::vector<uint8_t> bytes = readFile(found->second.path, why);
+    if (why.empty() && bytes.empty()) why = "is empty";
     if (!why.empty()) reject(found->second, found->first, why);
     return bytes;
 }

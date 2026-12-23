@@ -3,6 +3,7 @@
 // that part of the interface is drawn the original way. No SDL here.
 #pragma once
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ public:
 
     // Everything the group needs is there and good. The first time for a group,
     // this reads its files; the first thing wrong with it goes to the log.
+    // To draw it, ask UiDraw::ready() instead, which keeps the pictures.
     bool has(UiGroup group);
     // nullptr for any other name.
     static const UiPiece* piece(const std::string& name);
@@ -45,6 +47,7 @@ private:
     bool check(UiGroup group);
     ArtPack& pack_;
     State state_[UI_GROUPS] = {};
+    std::set<const UiPiece*> good_;  // read already: another group with it needn't
     std::unique_ptr<UiFont> font_;
     bool fontTried_ = false;
 };

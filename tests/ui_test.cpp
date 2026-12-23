@@ -172,6 +172,10 @@ void badFonts(const fs::path& dir, const png::Bytes& font) {
         check(logged.size() == 1, what + ": one line in the log");
     };
     turnedDown("nofont", {}, "no font");
+    png::save(dir / "emptyfont/ui/font.ttf", {});
+    turnedDown("emptyfont", {}, "an empty font file");
+    check(!logged.empty() && logged[0].find("font.ttf: ") != std::string::npos,
+          "an empty font file: the line says why");
     turnedDown("textfont", {'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd', '.', '.', '.'}, "text for a font");
     if (font.empty()) return;
     png::Bytes cut(font.begin(), font.begin() + std::ptrdiff_t(font.size() / 2));
@@ -418,6 +422,48 @@ void drawing(const fs::path& dir, const png::Bytes& font) {
     ui.draw({uiText("a", 10, 90, 42, UI_INK)}, screen.canvas.get());
     check(ui.made() == made + 1, "text not used for long is let go");
 
+    // Made ahead: then drawing makes only the words. A group is read once for both.
+    ui.devicesReset();
+    made = ui.made();
+    check(ui.ready(UiGroup::Calendar) && ui.made() == made + 5, "ready: the slip and four emblems are made");
+    check(ui.ready(UiGroup::Calendar) && ui.made() == made + 5, "ready: only once");
+    paint(calendar);
+    check(ui.made() == made + 6, "ready: only the words are left to make");
+    made = ui.made();
+    check(ui.ready(UiGroup::Panel) && ui.ready(UiGroup::Pad) && ui.made() == made + 75, "shared pieces are made once");
+
+    // Pixels from memory: made once, made anew for another picture, let go with it.
+    auto photo = [](Rgba c) {
+        Image img{32, 20, {}};
+        for (int k = 0; k < 32 * 20; ++k) img.rgba.insert(img.rgba.end(), c.begin(), c.end());
+        return std::make_shared<const Image>(std::move(img));
+    };
+    made = ui.made();
+    std::shared_ptr<const Image> saved = photo({10, 20, 30, 255});
+    const std::weak_ptr<const Image> watched = saved;
+    for (int k = 0; k < 3; ++k) check(paint({uiPixels(saved, {40, 50, 64, 40})}), "pixels from memory");
+    check(screen.at(40, 50) == rgb({10, 20, 30, 255}) && screen.inked() == std::array<int, 4>{40, 50, 104, 90} &&
+              ui.made() == made + 1, "pixels: in their place, made once");
+    saved = photo({90, 80, 70, 255});
+    check(watched.expired() && paint({uiPixels(saved, {40, 50, 64, 40})}) &&
+              screen.at(40, 50) == rgb({90, 80, 70, 255}) && ui.made() == made + 2,
+          "pixels: another picture shows at once");
+    check(ui.textures() > 0, "there are textures");
+    const size_t held = ui.textures();
+    saved.reset();
+    paint({emblem});
+    check(ui.textures() == held - 1, "pixels: their texture goes when nobody has them");
+    saved = photo({90, 80, 70, 255});
+    paint({uiPixels(saved, {40, 50, 64, 40})});
+    ui.devicesReset();
+    check(paint({uiPixels(saved, {40, 50, 64, 40})}) && screen.at(40, 50) == rgb({90, 80, 70, 255}),
+          "pixels: back after the device was lost");
+    logged.clear();
+    const auto cut = std::make_shared<const Image>(Image{5, 5, {1}});
+    const UiList broken = {uiPixels(nullptr, {0, 0, 9, 9}), uiPixels(cut, {0, 0, 9, 9})};
+    paint(broken);
+    check(paint(broken) && logged.size() == 1, "pixels that aren't whole are left out, with one line");
+
     // A file that goes bad after the check: that frame fails, then its group is off.
     ui.devicesReset();
     art.release();
@@ -427,6 +473,16 @@ void drawing(const fs::path& dir, const png::Bytes& font) {
     check(ui.ok() && !art.has(UiGroup::Calendar) && art.has(UiGroup::Base) && logged.size() == 1,
           "a file gone bad: its group is off, with one line");
     check(paint({uiPlate("slip", {0, 0, 240, 60})}), "the rest goes on");
+
+    // A name that is no piece's, by mistake: said once, and not a reason to draw every frame twice.
+    logged.clear();
+    const UiList wrong = {uiPicture("slop", {0, 0, 44, 44}), uiPlate("slip", {300, 0, 240, 60})};
+    paint(wrong);
+    check(logged.size() == 1 && logged[0].find("slop") != std::string::npos,
+          "an unknown piece: one line with its name");
+    for (int k = 0; k < 3; ++k) check(paint(wrong), "an unknown piece: from then on it is left out");
+    check(ui.ok() && logged.size() == 1 && screen.inked() == std::array<int, 4>{300, 0, 540, 60},
+          "an unknown piece: the rest is drawn, and nothing more is logged");
 
     // The driver refuses: off until a reset.
     logged.clear();

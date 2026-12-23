@@ -81,8 +81,10 @@ const char* kUsage =
         "  --no-calendar     hide the Year / Season / Day panel\n"
         "  --gradient-text   keep the original shaded speech text\n"
         "  --wav FILE        also record the audio to a WAV file\n"
-        "New drawing and art packs: widescreen live view only. 4:3 windows, title, map\n"
-        "and status screen keep the old drawing.\n";
+        "The world is drawn anew, or from the art pack, in widescreen only; a 4:3 window\n"
+        "keeps the old drawing of it. The pack's interface (its ui folder) shows at any\n"
+        "window shape. The title and the map, and with --no-widescreen everything, keep\n"
+        "the old drawing.\n";
 
 void usage() {
     std::puts(kUsage);

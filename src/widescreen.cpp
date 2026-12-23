@@ -347,16 +347,9 @@ void Widescreen::paintOverlays(uint8_t* out, const uint8_t* screen) const {
     // Left panel straight from the game (unless the HUD replaces it).
     if (layout_.panel)
         for (int y = 0; y < H; ++y) std::memcpy(out + y * layout_.width, screen + y * 320, VIEW_SCREEN_X);
-    restoreOverlays(out, 0, 0, layout_.width, H);
-}
-
-void Widescreen::restoreOverlays(uint8_t* out, int x0, int y0, int w, int h) const {
-    if (overlay_.size() != size_t(overlayWidth_) * H) return;
-    for (int y = std::max(0, y0); y < std::min(H, y0 + h); ++y)
-        for (int x = std::max(0, x0); x < std::min(overlayWidth_, x0 + w); ++x) {
-            const int16_t c = overlay_[size_t(y * overlayWidth_ + x)];
-            if (c >= 0) out[y * overlayWidth_ + x] = uint8_t(c);
-        }
+    if (overlay_.size() != size_t(layout_.width) * H) return;
+    for (size_t k = 0; k < overlay_.size(); ++k)
+        if (overlay_[k] >= 0) out[k] = uint8_t(overlay_[k]);
 }
 
 }  // namespace rh

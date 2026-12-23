@@ -55,7 +55,7 @@ public:
     bool hasUi(const std::string& name) const { return files_.count("ui/" + name + ".png") > 0; }
     const Image* ui(const std::string& name, int w, int h) { return get("ui/" + name + ".png", w, h); }
     bool hasUiFont() const { return files_.count("ui/font.ttf") > 0; }
-    std::vector<uint8_t> uiFont();  // the file as it is; empty if it can't be read
+    std::vector<uint8_t> uiFont();  // the file as it is; empty if there is none to use
     // Forget the decoded pictures. Asked for again, they are read again.
     void freeImages();
 

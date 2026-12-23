@@ -70,9 +70,10 @@ updates on a simulated clock (the opening scene, then random clicks and walking)
 in the opening scene. Of the rest, 99.4 % needed at most 512 polls.
 
 `MachineOptions::clock` replaces the real clock; `tests/opening_test.cpp` plays the opening scene on a
-simulated one, with slow drawing, late sleeps and a slow computer. The game seeds its random numbers from the
-BIOS clock (INT 1Ah), whose low word now comes from this clock too, not from SDL's: with a simulated clock the
-same input gives the same game.
+simulated one, with slow drawing, late sleeps and a slow computer. The game's random numbers start from the
+BIOS clock: `0080:25E4` stores the low word of INT 1Ah in `CS:25ED` as the program starts, and `0080:25EF` makes each
+number from the one before (times 4E35h). That low word now comes from this clock too, not from SDL's, so with a
+simulated clock the same input gives the same game.
 
 ### Returning past the caller
 

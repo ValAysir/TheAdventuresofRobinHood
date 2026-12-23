@@ -97,14 +97,18 @@ bool UiArt::check(UiGroup group) {
         if (isIn(p, group) && !pack_.hasUi(p.name)) return missing(p.name + ".png");
     if (group == UiGroup::Base && !font()) return false;
     for (const UiPiece& p : uiPieces())
-        if (isIn(p, group) && !image(p)) return false;
+        if (isIn(p, group) && !good_.count(&p) && !image(p)) return false;
     return true;
 }
 
 const Image* UiArt::image(const UiPiece& piece) {
     const Image* const img = pack_.ui(piece.name, piece.w, piece.h);
-    if (!img)
+    if (img) {
+        good_.insert(&piece);
+    } else {
+        good_.erase(&piece);
         for (const UiGroup group : piece.groups) state_[size_t(group)] = State::Off;
+    }
     return img;
 }
 

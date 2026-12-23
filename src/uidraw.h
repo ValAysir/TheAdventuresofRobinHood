@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -20,10 +21,15 @@ public:
     // art must outlive this.
     UiDraw(SDL_Renderer* renderer, UiArt& art) : renderer_(renderer), art_(art) {}
 
-    // Paint the list; everything in it must be of groups that are on. light: how
+    // The group can be drawn: the driver is fine, and the pack has all of it. The
+    // first time (and after devicesReset) this reads its files and makes the
+    // textures, up to 50 ms for the largest: ask before it is needed. Then it costs nothing.
+    bool ready(UiGroup group);
+    // Paint the list; everything in it must be of groups that are ready. light: how
     // bright the game shows its picture now (SceneDraw::dimming). False if something
     // couldn't be drawn, with one line in the log: the canvas may have part of the
-    // list on it. Either ok() or a group's UiArt::has() is false from then on.
+    // list on it. Either ok() or ready() of a group is false from then on, or it was
+    // an item that can't be drawn at all, which is left out from then on.
     bool draw(const UiList& list, SDL_Texture* canvas, SDL_Color light = {255, 255, 255, 255});
     // How far a line of text goes, in canvas pixels. 0 without a typeface.
     int textWidth(const std::string& words, int size);
@@ -32,7 +38,9 @@ public:
     void retry() { ok_ = true; }     // after a reset of any kind: it gets another try
     void devicesReset();             // the graphics device lost the textures: make them again
 
-    int made() const { return made_; }  // textures made so far (for the tests)
+    // For the tests: textures made so far, and there now.
+    int made() const { return made_; }
+    size_t textures() const { return pictures_.size() + lines_.size() + pixels_.size(); }
 
 private:
     struct Destroy { void operator()(SDL_Texture* t) const { SDL_DestroyTexture(t); } };
@@ -44,7 +52,12 @@ private:
     };
     static constexpr uint32_t KEEP_LINES = 600;  // draws without it before a line of text is dropped
 
+    // What can't be drawn. The first time false, and a line in the log unless why is empty.
+    bool giveUp(const std::string& what, const std::string& why);
+    void refused();  // by the driver
+    Texture upload(const Image& img);
     Texture upload(int w, int h, const uint32_t* argb);
+    SDL_Texture* memory(const std::shared_ptr<const Image>& img);
     SDL_Texture* picture(const UiPiece& piece);  // nullptr if the file or the driver failed
     Line* line(const std::string& words, int size);  // the same
     bool drawItem(const UiItem& item, SDL_Color light);
@@ -54,6 +67,9 @@ private:
     UiArt& art_;
     std::map<std::string, Texture> pictures_;
     std::map<std::pair<std::string, int>, Line> lines_;
+    std::map<std::weak_ptr<const Image>, Texture, std::owner_less<std::weak_ptr<const Image>>> pixels_;
+    bool whole_[UI_GROUPS] = {};       // all the group's textures are there
+    std::set<std::string> givenUp_;
     uint32_t draws_ = 0;
     int made_ = 0;
     bool ok_ = true;

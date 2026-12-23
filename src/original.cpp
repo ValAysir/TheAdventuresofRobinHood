@@ -30,9 +30,7 @@
 #include "calendar.h"
 #include "savemenu.h"
 #include "saves.h"
-#include "uiart.h"
-#include "uidraw.h"
-#include "uilist.h"
+#include "uilayer.h"
 
 namespace rh {
 
@@ -137,19 +135,6 @@ void drawLoading(Video& video, const Palette& pal) {
     drawText(video.pixels(), video.width(), (video.width() - textWidth(t)) / 2, Video::H / 2 - 4, t, ink);
 }
 
-// A short note in the top-right corner of the frame.
-// Returns the box drawn (x, y, w, h).
-std::array<int, 4> drawToast(uint8_t* frame, int width, const Palette& pal, const char* text, int y0 = 6) {
-    const uint8_t bg = nearestColour(pal, 40, 26, 14), edge = nearestColour(pal, 210, 170, 70);
-    const uint8_t ink = nearestColour(pal, 245, 230, 190);
-    const int w = textWidth(text) + 12, h = 14, x0 = width - w - 6;
-    for (int y = y0; y < y0 + h; ++y)
-        for (int x = x0; x < x0 + w; ++x)
-            frame[y * width + x] = (y == y0 || y == y0 + h - 1 || x == x0 || x == x0 + w - 1) ? edge : bg;
-    drawText(frame, width, x0 + 6, y0 + 3, text, ink);
-    return {x0, y0, w, h};
-}
-
 }  // namespace
 
 int runOriginal(const DataDir& dir, char language, const std::string& saveDir, Video& video, const OriginalOptions& opt) {
@@ -211,13 +196,11 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (opt.headless) stage->setArtBudget(1e9);  // test pictures show the pack at once
     }
     // The interface in high resolution, over the canvas: group by group, whatever the pack has all of.
-    std::unique_ptr<UiArt> uiArt;
-    std::unique_ptr<UiDraw> uiDraw;
+    std::unique_ptr<UiLayer> uiLayer;
     if (artPack) {
-        uiArt = std::make_unique<UiArt>(*artPack);
-        uiDraw = std::make_unique<UiDraw>(video.renderer(), *uiArt);
+        uiLayer = std::make_unique<UiLayer>(video.renderer(), *artPack);
+        uiLayer->prepare();
     }
-    auto uiOn = [&](UiGroup group) { return hdArt && uiDraw && uiDraw->ok() && uiArt->has(group); };
     Glide glide;
     glide.setEnabled(opt.smoothMotion);
     // Where the characters are drawn now. Counts the changes of frame on the
@@ -385,6 +368,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             if (down && artPack) {
                 hdArt = !hdArt;
                 stage->setArtPack(hdArt ? artPack.get() : nullptr);
+                uiLayer->switchOn(hdArt);
+                uiLayer->prepare();
             }
             return true;
         }
@@ -400,69 +385,29 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         for (int x = x0; x <= x1; ++x) { px[y0 * W + x] = yellow; px[y1 * W + x] = yellow; }
         for (int y = y0; y <= y1; ++y) { px[y * W + x0] = yellow; px[y * W + x1] = yellow; }
     };
-    // The date the calendar shows now; not valid: there's no calendar.
-    auto calendarDate = [&](const recomp::Machine& m) {
-        const bool shown = opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
-                           !ControllerScheme::mapMode(m);
-        return shown ? gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE)) : GameDate();
+    // What the interface shows now, whichever way it is drawn.
+    auto uiState = [&](const recomp::Machine& m) {
+        UiState state;
+        if (opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
+            !ControllerScheme::mapMode(m))
+            state.date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
+        state.saved = toastLeft > 0;
+        return state;
     };
     // Port UI over the frame `out`: status highlight, save window, prompt, note.
-    // With hd, without what hdUi draws. Only writes to `out`, and changes nothing
-    // else: drawStage runs it twice.
-    auto drawUi = [&](recomp::Machine& m, uint8_t* out, bool hd = false) {
+    // Leaves out what `without` draws. Only writes to `out`, and changes nothing
+    // else: drawScene runs it twice.
+    auto drawUi = [&](recomp::Machine& m, uint8_t* out, UiLayer* without = nullptr) {
         if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m, out);
         if (menu.isOpen()) menu.draw(out, video.width(), m.palette(), slots);
         if (newGamePrompt) drawPrompt(out, video.width(), m.palette(), "Start a new game?", "A Yes   B No");
-        const GameDate date = calendarDate(m);
-        if (date.valid() && !(hd && uiOn(UiGroup::Calendar))) {
-            const auto r = drawToast(out, video.width(), m.palette(), formatDate(date).c_str());
-            wide.restoreOverlays(out, r[0], r[1], r[2], r[3]);  // speech bubbles on top
-        }
-        if (toastLeft > 0 && !(hd && uiOn(UiGroup::Base))) {
-            const auto r = drawToast(out, video.width(), m.palette(), "Saved", date.valid() ? 24 : 6);
-            wide.restoreOverlays(out, r[0], r[1], r[2], r[3]);
-        }
-    };
-    // What of the interface is shown in high resolution, and what the game's own
-    // overlays (speech bubbles, pointer) must stay on top of.
-    struct HdUi { UiList list; std::vector<UiRect> under; };
-    auto hdUi = [&](const recomp::Machine& m) {
-        HdUi ui;
-        const int w = video.width() * SX;
-        const UiMeasure measure = [&](const std::string& words, int size) { return uiDraw->textWidth(words, size); };
-        const GameDate date = calendarDate(m);
-        int top = NOTICE_TOP;
-        if (date.valid() && uiOn(UiGroup::Calendar)) {
-            ui.under.push_back(addCalendar(ui.list, w, date, measure));
-        } else if (date.valid()) {
-            top = 22 * SY;  // below drawToast's box, which ends at 20
-        }
-        if (toastLeft > 0 && uiOn(UiGroup::Base))
-            ui.under.push_back(addNotice(ui.list, w, top, "Saved", -1, measure));
-        return ui;
-    };
-    // Paint that on the canvas. False if it isn't all there: draw the frame again without.
-    auto paintHdUi = [&](const recomp::Machine& m, const HdUi& ui, SDL_Texture* canvas) {
-        if (ui.list.empty()) return true;
-        const Palette pal = m.palette();
-        // Pictures and the status screen have palettes of their own: no telling a fade there.
-        const SDL_Color light = wide.liveView() ? SceneDraw::dimming(pal, screenArt.palette)
-                                                : SDL_Color{255, 255, 255, 255};
-        if (!uiDraw->draw(ui.list, canvas, light)) return false;
-        for (const UiRect& r : ui.under) {
-            // With its shadow, in whole original pixels.
-            const int x0 = (r.x - SLIP_MARGIN) / SX, x1 = (r.x + r.w + SLIP_MARGIN + SX - 1) / SX;
-            const int y0 = (r.y - SLIP_MARGIN) / SY, y1 = (r.y + r.h + SLIP_MARGIN + SY - 1) / SY;
-            const SDL_Rect part{x0, y0, x1 - x0, y1 - y0};
-            if (!stage->drawOver(part, wide.overlays(), pal)) return false;
-        }
-        return true;
+        drawNotes(out, video.width(), m.palette(), wide.overlays(), uiState(m), without);
     };
     // The layered renderer shows the prepared frame.
     auto onStage = [&](bool statusShown) { return stage && stage->ok() && layout.world && !statusShown; };
     // Paint the prepared frame on the scene canvas, characters at `poses`, dt
-    // seconds after the last one. nullptr if the driver can't.
-    auto drawScene = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt, bool hd) {
+    // seconds after the last one, without what `without` draws. nullptr if the driver can't.
+    auto drawScene = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt, UiLayer* without) {
         const recomp::ViewSnapshot& s = m.viewSnapshot();
         const Palette pal = m.palette();
         const int w = video.width(), target = scheme.target();
@@ -478,7 +423,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 scheme.drawBracket(m, out.data(), w, pal, layout.viewX + int(std::lround(layout.scrollFx + at.x)),
                                    16 + int(std::lround(layout.scrollFy + at.y)));
             }
-            drawUi(m, out.data(), hd);
+            drawUi(m, out.data(), without);
         };
         paintUi(uiOnBlack, 0);
         paintUi(uiOnWhite, 255);
@@ -490,24 +435,29 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (artPack) stage->setCast(castNear(s, poses, view, m.ds16(0x0004)), dt);
         return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, uiOnBlack.data(), uiMask.data());
     };
-    auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt) -> SDL_Texture* {
-        const HdUi ui = hdUi(m);
-        SDL_Texture* const canvas = drawScene(m, poses, dt, true);
-        if (!canvas || paintHdUi(m, ui, canvas)) return canvas;
-        return drawScene(m, poses, 0, false);
+    // The frame's canvas, with the high-resolution interface where it is on.
+    auto showLayer = [&](const recomp::Machine& m, const UiLayer::DrawRest& drawRest) {
+        const Palette pal = m.palette();
+        // Pictures and the status screen have palettes of their own: no telling a fade there.
+        const SDL_Color light = wide.liveView() ? SceneDraw::dimming(pal, screenArt.palette)
+                                                : SDL_Color{255, 255, 255, 255};
+        return uiLayer->show(*stage, {video.width(), pal, wide.overlays(), light}, uiState(m), drawRest);
+    };
+    auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt) {
+        if (!uiLayer) return drawScene(m, poses, dt, nullptr);
+        return showLayer(m, [&](UiLayer* without) { return drawScene(m, poses, std::exchange(dt, 0.0), without); });
     };
     // The classic frame (just painted into video.pixels(), which this leaves alone) with
     // the high-resolution interface over it: 4:3 and what isn't the live view. nullptr:
     // there is none of that to show, or the driver can't.
     std::vector<uint8_t> flat;
     auto drawFlat = [&](recomp::Machine& m) -> SDL_Texture* {
-        if (!stage || !stage->ok()) return nullptr;
-        const HdUi ui = hdUi(m);
-        if (ui.list.empty()) return nullptr;
-        flat.assign(video.pixels(), video.pixels() + size_t(video.width()) * Video::H);
-        drawUi(m, flat.data(), true);
-        SDL_Texture* const canvas = stage->drawFrame(flat.data(), video.width(), m.palette());
-        return canvas && paintHdUi(m, ui, canvas) ? canvas : nullptr;
+        if (!uiLayer || !stage->ok() || !uiLayer->shows(uiState(m))) return nullptr;
+        return showLayer(m, [&](UiLayer* without) {
+            flat.assign(video.pixels(), video.pixels() + size_t(video.width()) * Video::H);
+            drawUi(m, flat.data(), without);
+            return stage->drawFrame(flat.data(), video.width(), m.palette());
+        });
     };
     auto takeThumb = [&](recomp::Machine& m) {
         const int fw = video.width(), x0 = std::max(0, (fw - 320) / 2);
@@ -624,11 +574,14 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     auto texturesLost = [&]() {
         video.devicesReset();
         if (stage) stage->devicesReset();
-        if (uiDraw) uiDraw->devicesReset();
+        if (uiLayer) {
+            uiLayer->devicesReset();
+            uiLayer->prepare();
+        }
     };
     auto targetsLost = [&]() {
         if (stage) stage->targetsReset();
-        if (uiDraw) uiDraw->retry();
+        if (uiLayer) uiLayer->retry();
     };
 
     recomp::Machine* mp = nullptr;
@@ -1069,7 +1022,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             wide.reset();
             glide.reset();
             if (stage) stage->machineRestarted();  // the game's art belongs to the old machine
-            if (uiDraw) uiDraw->retry();
+            if (uiLayer) {
+                uiLayer->retry();
+                uiLayer->prepare();
+            }
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;

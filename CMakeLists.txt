@@ -131,6 +131,7 @@ add_executable(robinhood
   src/uiart.cpp
   src/uilist.cpp
   src/uidraw.cpp
+  src/uilayer.cpp
   src/report.cpp)
 if(TARGET SDL2::SDL2main)
   target_link_libraries(robinhood PRIVATE SDL2::SDL2main)
@@ -203,6 +204,16 @@ foreach(font "${CMAKE_SOURCE_DIR}/../hd/ui/font.ttf" "${CMAKE_SOURCE_DIR}/../hd-
 endforeach()
 add_test(NAME ui COMMAND ui_test "${RH_TEST_FONT}")
 set_tests_properties(ui PROPERTIES TIMEOUT 60)
+
+add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp
+  src/uidraw.cpp src/artpack.cpp src/artcache.cpp src/calendar.cpp src/savemenu.cpp src/scenedraw.cpp src/glide.cpp
+  src/scene.cpp src/widescreen.cpp src/video.cpp)
+target_link_libraries(uilayer_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(uilayer_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME uilayer COMMAND uilayer_test "${RH_TEST_FONT}")
+set_tests_properties(uilayer PROPERTIES TIMEOUT 60)
 
 add_executable(artcache_test tests/artcache_test.cpp src/artcache.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
 target_include_directories(artcache_test PRIVATE src src/generated)
