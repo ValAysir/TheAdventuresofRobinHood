@@ -104,13 +104,14 @@ void saves(int canvasW) {
             const SaveWindow w = saveWindow(menu, slots, pictures);
             UiList list;
             addSaveWindow(list, canvasW, w, measure);
-            check(list[0].kind == UiItem::Fill && list[0].at.w == canvasW && list[0].at.h == CANVAS_H, what + "all behind it is darker");
+            check(list[0].kind == UiItem::Fill && list[0].at.w == canvasW && list[0].at.h == CANVAS_H,
+                  what + "all behind it is darker");
             const auto sheets = named(list, "window");
             check(sheets.size() == (asking ? 2u : 1u), what + "the sheets");
             UiRect sheet = sheets[0].at;
             sheet = {sheet.x + 16, sheet.y + 16, sheet.w - 32, sheet.h - 32};
-            check(sheet.x >= 0 && sheet.x + sheet.w <= canvasW && sheet.x + sheet.w / 2 == canvasW / 2 && sheet.y >= 0 &&
-                      sheet.y + sheet.h <= CANVAS_H, what + "whole and in the middle");
+            check(sheet.x >= 0 && sheet.x + sheet.w <= canvasW && sheet.x + sheet.w / 2 == canvasW / 2 &&
+                  sheet.y >= 0 && sheet.y + sheet.h <= CANVAS_H, what + "whole and in the middle");
             const UiRect room{sheet.x + 24, sheet.y + 24, sheet.w - 48, sheet.h - 48};
             bool whole = true;
             for (const UiItem& i : list)
@@ -141,7 +142,8 @@ void saves(int canvasW) {
             std::vector<UiRect> parts;
             for (const UiItem& f : frames) parts.push_back(f.at);
             for (const UiItem& i : list)
-                if (i.kind == UiItem::Text && !(asking && (i.name == menu.question() || i.name == "Yes" || i.name == "No")))
+                if (i.kind == UiItem::Text && !(asking && (i.name == menu.question() || i.name == "Yes" ||
+                                                           i.name == "No")))
                     parts.push_back(boxOf(i));
             bool clear = true;
             for (size_t a = 0; a < parts.size(); ++a)
@@ -168,7 +170,8 @@ void saves(int canvasW) {
                 return all(r, 0, [&](int x, int y) { return same(saveWindowAt(canvasW, x, y, asking), kind); });
             };
             check(on(a[0].at, asking ? MenuSpot::Nothing : MenuSpot::Confirm) &&
-                      on(boxOf(words[0]), asking ? MenuSpot::Nothing : MenuSpot::Confirm), what + "Save here or Load this");
+                      on(boxOf(words[0]), asking ? MenuSpot::Nothing : MenuSpot::Confirm),
+                      what + "Save here or Load this");
             check(on(b[0].at, asking ? MenuSpot::Nothing : MenuSpot::Back) &&
                       on(boxOf(close[0]), asking ? MenuSpot::Nothing : MenuSpot::Back), what + "Close");
             check(same(saveWindowAt(canvasW, sheet.x - 1, 600, asking), MenuSpot::Outside) &&
@@ -177,8 +180,10 @@ void saves(int canvasW) {
                       same(saveWindowAt(canvasW, -50, -50, asking), MenuSpot::Outside), what + "beside the sheet");
             if (asking) {
                 check(named(list, "Overwrite Slot 2?").size() == 1, what + "the question");
-                check(all(key[1].at, 8, [&](int x, int y) { return same(saveWindowAt(canvasW, x, y, true), MenuSpot::Confirm); }) &&
-                          all(key[2].at, 8, [&](int x, int y) { return same(saveWindowAt(canvasW, x, y, true), MenuSpot::Back); }),
+                check(all(key[1].at, 8, [&](int x, int y) {
+                          return same(saveWindowAt(canvasW, x, y, true), MenuSpot::Confirm); }) &&
+                          all(key[2].at, 8, [&](int x, int y) {
+                              return same(saveWindowAt(canvasW, x, y, true), MenuSpot::Back); }),
                       what + "Yes and No");
                 check(same(saveWindowAt(canvasW, canvasW / 2, 540, true), MenuSpot::Nothing), what + "its words");
             }
@@ -208,18 +213,22 @@ void question(int canvasW) {
         for (const UiItem& i : list)
             if (i.name == "key" || i.name == "key-on") keys.push_back(i);
         check(keys.size() == 2 && (keys[0].name == "key-on") == (pointed == Answer::Yes) &&
-                  (keys[1].name == "key-on") == (pointed == Answer::No), at + "a button looks chosen under the hand only");
+                  (keys[1].name == "key-on") == (pointed == Answer::No),
+                  at + "a button looks chosen under the hand only");
         for (size_t k = 0; k < 2; ++k) {
             const UiItem word = named(list, k ? "No" : "Yes")[0], badge = named(list, k ? "button-b" : "button-a")[0];
             const UiRect face{keys[k].at.x + 5, keys[k].at.y + 4, keys[k].at.w - 10, keys[k].at.h - 11};
-            check(within(boxOf(word), face) && within(badge.at, face) && apart(boxOf(word), badge.at), at + "its word and badge on it");
+            check(within(boxOf(word), face) && within(badge.at, face) && apart(boxOf(word), badge.at),
+                  at + "its word and badge on it");
             bool exact = true;  // pixel by pixel
             for (int y = 0; y < CANVAS_H; ++y)
                 for (int x = 0; x < canvasW; ++x)
-                    exact &= (questionAt(canvasW, x, y) == (k ? Answer::No : Answer::Yes)) == !apart(face, {x, y, 1, 1});
+                    exact &= (questionAt(canvasW, x, y) == (k ? Answer::No : Answer::Yes)) ==
+                             !apart(face, {x, y, 1, 1});
             check(exact, at + "a click counts on the button and nowhere else");
         }
-        check(within(boxOf(named(list, "Start a new game?")[0]), {sheet.x + 26, sheet.y + 26, sheet.w - 52, sheet.h - 52}) &&
+        check(within(boxOf(named(list, "Start a new game?")[0]),
+                     {sheet.x + 26, sheet.y + 26, sheet.w - 52, sheet.h - 52}) &&
                   sheet.x + sheet.w / 2 == canvasW / 2 && sheet.y + sheet.h / 2 == CANVAS_H / 2, at + "in the middle");
     }
 }

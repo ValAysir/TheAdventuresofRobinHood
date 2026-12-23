@@ -73,10 +73,15 @@ included in this repository.
   pictures between the game's animation frames (`docs/ART-PACKS.md`)
 - A pack can also show characters side-on, from behind and from the front when they walk straight
 
-The new drawing is used by the widescreen live view only. A 4:3 window, `--no-widescreen`,
-the title and other pictures, the map and the status screen use the previous drawing, as
-does a computer without graphics acceleration. The window starts at 16:10, so the new drawing
-shows from the start; F11 fills the screen.
+**Milestone 12 (done): parchment interface**
+- Panel, pad view, pointer, speech, calendar, save window and Robin's portrait screen in high
+  resolution, from the `ui/` folder of an art pack (`docs/ART-PACKS.md`); F8 shows the original
+
+The new drawing of the world is used by the widescreen live view only: a 4:3 window, the title
+and other pictures and the map keep the previous one. The parchment interface shows at every
+window shape, and on the portrait screen too. `--no-widescreen` and `--classic-graphics` turn
+off both, as does a computer without graphics acceleration. The window starts at 16:10, so the
+new drawing shows from the start; F11 fills the screen.
 
 **Next:** rumble, button remapping.
 
@@ -122,7 +127,7 @@ from milestones 1–2). Resize the window or go fullscreen and the view widens t
 | `--no-art-pack` | original art only |
 | `--new-game` | start a new game instead of resuming the newest save |
 | `--no-calendar` | hide the Year / Season / Day panel |
-| `--gradient-text` | keep the original shaded speech text |
+| `--gradient-text` | keep the original shaded speech text (no effect on speech on parchment) |
 | `--wav FILE` | also record the audio to a WAV file |
 
 `ADLIB.OVL`, `ADLIB.BIN` and `ROBIN.MUS` are needed for sound.
@@ -187,5 +192,5 @@ src/audio/      OPL2 emulation (ymfm) and SDL audio output
 src/generated/  recompiled ISOVGA.EXE (generated, not committed)
 tools/    Python reverse-engineering tools (EXEPACK unpacker, 16-bit disassembler, decoders)
 docs/     FORMATS.md, ENGINE.md, RECOMP.md (recompilation), CONTROLS.md (input),
-          ART-PACKS.md (painting new art)
+          ART-PACKS.md (painting new art), THIRD-PARTY.md (others' code and its licences)
 ```

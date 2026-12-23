@@ -251,7 +251,8 @@ void lists() {
                 t.rising = state % 2;
                 list.clear();
                 addPad(list, cw, t, layer, measure);
-                const std::string what = "pad layer " + std::to_string(layer) + " state " + std::to_string(state) + wide;
+                const std::string what = "pad layer " + std::to_string(layer) + " state " +
+                                         std::to_string(state) + wide;
                 inside(list, cw, what, measure);
                 static const int mid[4][2] = {{180, 888}, {70, 1008}, {290, 1008}, {180, 1128}};  // Y X B A
                 static const char* const button[] = {"button-y", "button-x", "button-b", "button-a"};
@@ -263,7 +264,8 @@ void lists() {
                     check((find(list, button[int(f)]) != nullptr) == there, what + ": button");
                     if (!there) continue;
                     check(isAt(find(list, button[int(f)]), cx + 18, cy + 20, 48, 48) &&
-                          isAt(find(list, icon(i, state == 1 ? "-grey" : "")), cx - 40, cy - 48, 80, 96), what + ": icon");
+                          isAt(find(list, icon(i, state == 1 ? "-grey" : "")), cx - 40, cy - 48, 80, 96),
+                          what + ": icon");
                 }
                 check(count(list, "disc") == shown && count(list, "disc-red") == (state == 3 ? shown : 0) &&
                       count(list, "icon-") == shown, what + ": discs");
@@ -271,13 +273,15 @@ void lists() {
                 check(count(list, "tab") == 2 && count(list, "tab-on") == tabs && find(list, "L2") && find(list, "R2"),
                       what + ": tabs");
                 if (state)
-                    check(isAt(find(list, t.rising ? "bar-blue" : "bar-red"), cw - 235, 1007, 30 * state, 18), what + ": bar");
+                    check(isAt(find(list, t.rising ? "bar-blue" : "bar-red"), cw - 235, 1007, 30 * state, 18),
+                          what + ": bar");
                 // Clear of each other, even at 4:3.
                 check(padLeft().x + padLeft().w < padRight(cw).x, what + ": two groups");
                 for (const UiItem& i : list) {
                     const UiRect l = padLeft(), r = padRight(cw);
                     auto in = [&](const UiRect& a) {
-                        return i.at.x >= a.x && i.at.x + i.at.w <= a.x + a.w && i.at.y >= a.y && i.at.y + i.at.h <= a.y + a.h;
+                        return i.at.x >= a.x && i.at.x + i.at.w <= a.x + a.w && i.at.y >= a.y &&
+                            i.at.y + i.at.h <= a.y + a.h;
                     };
                     check(i.kind == UiItem::Text || in(l) || in(r), what + ": outside its group: " + i.name);
                 }
@@ -288,7 +292,8 @@ void lists() {
     t.armed = 1;
     list.clear();
     addPad(list, 1920, t, 0, measure);
-    check(isAt(find(list, "armed"), 20, 950, 100, 116) && find(list, "disc-red") && find(list, "icon-01"), "pad: armed");
+    check(isAt(find(list, "armed"), 20, 950, 100, 116) && find(list, "disc-red") && find(list, "icon-01"),
+          "pad: armed");
 
     list.clear();
     const UiRect round = addBracket(list, 1000, 600, false);
@@ -323,7 +328,8 @@ void mouse() {
                 const int column = int(std::floor((x + 0.4) / 5)), row = int(std::floor(y / 6));
                 const bool there = l.fromOriginalX(gameX) == column && gameY == row;
                 under &= s.reached == there;
-                const bool across = world ? (column >= 5 && column < 64) || (column >= l.viewX && column <= l.viewX + 245)
+                const bool across = world ? (column >= 5 && column < 64) ||
+                                                (column >= l.viewX && column <= l.viewX + 245)
                                           : column >= l.pictureX + 5 && column <= l.pictureX + 309;
                 reach &= s.reached == (across && row >= 1 && row <= 185);
                 if (world && column >= 64 && column < l.viewX) nearest &= gameX == 64;
@@ -351,8 +357,10 @@ void mouse() {
         const std::string what = "pointer " + std::to_string(k);
         check(!(c.arrow && c.hand != C::None), what + ": never two");
         check(c.arrow || c.hand != C::None || s.padInUse, what + ": never none, but with the pad");
-        check(s.handArt || (c.hand != C::AtGame && c.hand != C::AtMouse), what + ": a hand of ours only if we have one");
-        check(c.hand != C::Game || (s.gameHand && !s.handArt && !s.ourWindow), what + ": the game's only if it is to be seen");
+        check(s.handArt || (c.hand != C::AtGame && c.hand != C::AtMouse),
+              what + ": a hand of ours only if we have one");
+        check(c.hand != C::Game || (s.gameHand && !s.handArt && !s.ourWindow),
+              what + ": the game's only if it is to be seen");
         if (!s.focused || s.loading) {
             check(c.arrow, what + ": no keyboard, or loading: the arrow");
             continue;
@@ -404,7 +412,8 @@ struct BothWays {
         if (hidden && width == W && now.liveView())
             for (int k = 0; k < W * H; ++k)
                 if (k % W < 64) a[size_t(k)] = b[size_t(k)] = 0;
-        check(a == b, "the pointer lifted and put back changes nothing in the classic picture, " + std::to_string(width) + " wide");
+        check(a == b, "the pointer lifted and put back changes nothing in the classic picture, " +
+              std::to_string(width) + " wide");
     }
 };
 
@@ -459,7 +468,8 @@ void play(const char* data) {
         const auto& snap = m.viewSnapshot();
         int same = 0;
         for (int y = 0; y < 176; y += 2)
-            for (int x = 0; x < 256; x += 2) same += screen[size_t((y + 16) * W + x + 64)] == snap.buffer[size_t(y * 256 + x)];
+            for (int x = 0; x < 256; x += 2)
+                same += screen[size_t((y + 16) * W + x + 64)] == snap.buffer[size_t(y * 256 + x)];
         const bool isLive = snap.serial > 0 && same * 2 >= 88 * 128 && m.ds8(0x6708) == 0;
         auto& mouse = m.mouse();
         if (isLive) {
@@ -486,14 +496,16 @@ void play(const char* data) {
             for (int y = 0; y < H; ++y) std::copy_n(&art.pixels[size_t(y * W)], 64, &panel[size_t(y * 64)]);
             auto differs = [&](int x0, int y0, int w, int h) {
                 for (int y = y0; y < y0 + h; ++y)
-                    if (!std::equal(&panel[size_t(y * 64 + x0)], &panel[size_t(y * 64 + x0)] + w, &screen[size_t(y * W + x0)]))
+                    if (!std::equal(&panel[size_t(y * 64 + x0)], &panel[size_t(y * 64 + x0)] + w,
+                                    &screen[size_t(y * W + x0)]))
                         return true;
                 return false;
             };
             bool iconsDiffer = false;
             for (int i = 0; i < 19; ++i) {
                 const uint8_t* const sprite = sprites + (s.icon[i] * 20 + i) * 256;
-                for (int y = 0; y < 16; ++y) std::copy_n(sprite + y * 16, 16, &panel[size_t((s.y[i] + y) * 64 + s.x[i])]);
+                for (int y = 0; y < 16; ++y)
+                    std::copy_n(sprite + y * 16, 16, &panel[size_t((s.y[i] + y) * 64 + s.x[i])]);
                 iconsDiffer |= differs(s.x[i], s.y[i], 16, 16);
             }
             icons.see(iconsDiffer);
@@ -516,7 +528,8 @@ void play(const char* data) {
                 for (int y = 0; y < 8; ++y)
                     std::copy_n(font + words[k] * 32 + y * 4, 4, &panel[size_t((188 + y) * 64 + 25 + 4 * k)]);
             coins.see(differs(25, 188, 12, 8));
-            for (int y = 0; y < 8; ++y) std::copy_n(&screen[size_t((188 + y) * W + 25)], 12, &panel[size_t((188 + y) * 64 + 25)]);
+            for (int y = 0; y < 8; ++y)
+                std::copy_n(&screen[size_t((188 + y) * W + 25)], 12, &panel[size_t((188 + y) * 64 + 25)]);
             const bool strange = differs(0, 0, 64, H) && !iconsDiffer && !barDiffers;
             foreign.see(strange);
         }
@@ -566,13 +579,14 @@ void play(const char* data) {
     };
     Machine machine(dir, "panel_test_saves", 'E', frontend, options);
     machine.run();
-    std::printf("%d live frames, icons work from %d; pointer away in %d, %d at a stretch; green in %d, armed in %d\n", live,
-                freeAt, away, awayWorst, greens, armeds);
+    std::printf("%d live frames, icons work from %d; pointer away in %d, %d at a stretch; green in %d, armed in %d\n",
+                live, freeAt, away, awayWorst, greens, armeds);
     std::printf("the game's pointer was drawn where the mouse was a frame ago in %d of %d frames\n", sent - late, sent);
     check(sent > 5000 && late * 100 < sent, "the game's pointer is a frame behind the mouse, not more");
-    std::printf("behind the screen for (frames at a stretch, in all): icons %d %d, bar %d %d, its colour %d %d, coins %d %d, "
-                "view %d %d, anything else %d %d\n", icons.worst, icons.all, bar.worst, bar.all, colour.worst, colour.all,
-                coins.worst, coins.all, view.worst, view.all, foreign.worst, foreign.all);
+    std::printf("behind the screen for (frames at a stretch, in all): icons %d %d, bar %d %d, "
+                "its colour %d %d, coins %d %d, "
+                "view %d %d, anything else %d %d\n", icons.worst, icons.all, bar.worst, bar.all, colour.worst,
+                colour.all, coins.worst, coins.all, view.worst, view.all, foreign.worst, foreign.all);
     for (int s = 0; s < 4; ++s) {
         std::printf("state %d:", s);
         for (int i = 0; i < 19; ++i) std::printf(" %d", states[i][s]);
@@ -586,16 +600,19 @@ void play(const char* data) {
     check(bar.worst <= 2 && colour.worst <= 2, "the bar is as high as was read, and its colour the way it moved");
     check(coins.worst <= 2, "the coins are those on the panel");
     check(view.worst <= 2 && foreign.worst <= 2, "there is nothing else on the panel or in the view");
-    check(awayWorst <= 2 && greens > 0 && greens == armeds, "a green hand while an icon waits for a target, and only then");
+    check(awayWorst <= 2 && greens > 0 && greens == armeds,
+          "a green hand while an icon waits for a target, and only then");
     for (int i = 0; i < 18; ++i)
         check(states[i][0] > 0 && states[i][2] > 0, "seen hidden and ready: " + icon(i));
-    for (const auto& shape : shapes) check(shape->compared > 100, "the picture with the pointer lifted and put back was compared");
+    for (const auto& shape : shapes)
+        check(shape->compared > 100, "the picture with the pointer lifted and put back was compared");
     int reds = 0, greys = 0;
     for (const auto& of : states) {
         greys += of[1] > 0;
         reds += of[3] > 0;
     }
-    check(reds >= 6 && greys >= 1 && levels[0] > 0 && levels[24] > 0, "pressed and recovering ones, and the bar at both ends");
+    check(reds >= 6 && greys >= 1 && levels[0] > 0 && levels[24] > 0,
+          "pressed and recovering ones, and the bar at both ends");
 }
 
 // The hand on its way through the real game, as original.cpp does it, from the first
@@ -608,7 +625,8 @@ void handInGame(const char* data) {
     int mapFrames = 0, blinks = 0, lost = 0, swept = 0, sweptWrong = 0, beyond = 0;
     for (const bool ours : {true, false})
         for (int start = 0; start < 2; ++start) {
-            const std::string what = std::string(ours ? "our hand" : "the game's hand") + (start ? ", restarted: " : ": ");
+            const std::string what = std::string(ours ? "our hand" : "the game's hand") +
+                (start ? ", restarted: " : ": ");
             const bool whole = start == 1 && ours;  // on to the map; the others only to the live view
             SimClock clock;
             recomp::MachineOptions options;
@@ -697,7 +715,8 @@ void handInGame(const char* data) {
                 if (pad) {
                     check(!c.arrow && c.hand != PointerChoice::AtMouse, what + "with the pad");
                 } else if (sweep) {  // in every single frame, however long it moves
-                    const bool right = ours ? c.hand == PointerChoice::AtMouse && hand.tipX() == int(x) && hand.tipY() == int(y)
+                    const bool right = ours ? c.hand == PointerChoice::AtMouse && hand.tipX() == int(x) &&
+                                                  hand.tipY() == int(y)
                                             : spot.reached ? c.hand == PointerChoice::Game : c.arrow;
                     swept += p.shown && right;
                     sweptWrong += p.shown && !right;
@@ -705,8 +724,10 @@ void handInGame(const char* data) {
                 }
                 if (pad || sweep) {
                 } else if (holds) {
-                    if (live == 280) check(c.hand == (ours ? PointerChoice::AtGame : PointerChoice::Game), what + "held");
-                    if (live == 280 && ours) check(hand.tipX() / 5 == layout.fromOriginalX(p.x + 5), what + "held: where it is");
+                    if (live == 280)
+                        check(c.hand == (ours ? PointerChoice::AtGame : PointerChoice::Game), what + "held");
+                    if (live == 280 && ours)
+                        check(hand.tipX() / 5 == layout.fromOriginalX(p.x + 5), what + "held: where it is");
                 } else {
                     wrongRun = p.shown && !good ? wrongRun + 1 : 0;
                     wrong += p.shown && !good;
@@ -729,9 +750,12 @@ void handInGame(const char* data) {
             check(worst <= 3, what + "at the mouse");
             lost += wrong;
         }
-    std::printf("hand: %d frames on the map, not at the mouse in %d, %d flashes of the arrow\n", mapFrames, lost, blinks);
-    std::printf("the mouse on the move: right in %d frames, wrong in %d, beyond the game's reach in %d\n", swept, sweptWrong, beyond);
-    check(swept > 500 && beyond > 100 && sweptWrong == 0, "on the move the hand is at the mouse in every frame, or the arrow shows");
+    std::printf("hand: %d frames on the map, not at the mouse in %d, %d flashes of the arrow\n", mapFrames, lost,
+                blinks);
+    std::printf("the mouse on the move: right in %d frames, wrong in %d, beyond the game's reach in %d\n", swept,
+                sweptWrong, beyond);
+    check(swept > 500 && beyond > 100 && sweptWrong == 0,
+          "on the move the hand is at the mouse in every frame, or the arrow shows");
     check(mapFrames > 600, "the map was reached");
     check(blinks == 0, "the arrow doesn't flash between two hands");
 }
@@ -776,7 +800,8 @@ void handAlone(Machine& m) {
         check(hand.choose(m, l, none, f).arrow, what + "away for good: the arrow");
         check(!hand.choose(m, l, p, f).arrow, what + "and there again");
         f.padInUse = f.padView = true;
-        check(!hand.choose(m, l, none, f).arrow && hand.choose(m, l, none, f).hand == C::None, what + "the pad: neither");
+        check(!hand.choose(m, l, none, f).arrow && hand.choose(m, l, none, f).hand == C::None,
+              what + "the pad: neither");
         f.padInUse = f.padView = false;
         // It trails: each frame the game is where the mouse was in the one before.
         bool follows = true;
@@ -800,7 +825,8 @@ void handAlone(Machine& m) {
         }
         check(follows, what + "a little longer isn't either");
         hand.send(m, l, f.canvasX, f.canvasY);
-        if (m.takesMouse() && ours) check(after12 == shown && hand.choose(m, l, late, f).hand == C::AtGame, what + "but then it is");
+        if (m.takesMouse() && ours)
+            check(after12 == shown && hand.choose(m, l, late, f).hand == C::AtGame, what + "but then it is");
         take();
         hand.send(m, l, f.canvasX, f.canvasY);
         check(hand.choose(m, l, p, f).hand == shown, what + "let go again");
@@ -809,7 +835,8 @@ void handAlone(Machine& m) {
         C c;
         for (int k = 0; k < 20; ++k) c = hand.choose(m, l, p, f);
         if (m.takesMouse()) check(c.hand == (ours ? C::AtGame : C::Game), what + "held");
-        else check(ours ? c.hand == C::AtMouse : c.arrow, what + "the game hasn't asked for the mouse yet: it isn't held");
+        else check(ours ? c.hand == C::AtMouse : c.arrow,
+                   what + "the game hasn't asked for the mouse yet: it isn't held");
         hand.setInUse(false);
         check(!hand.send(m, l, 0, 0) && hand.choose(m, l, p, f).hand == (ours ? C::AtGame : C::Game),
               what + "the pad or a script has it: where the game has it");

@@ -49,7 +49,8 @@ public:
     static bool usable(bool saveTab, int slot, const SlotMeta& m) {
         return selectable(saveTab, slot) && (saveTab || (m.used && !m.damaged));
     }
-    std::string question() const { return std::string("Overwrite ") + SaveStore::label(sel_) + "?"; }  // while confirming
+    // while confirming
+    std::string question() const { return std::string("Overwrite ") + SaveStore::label(sel_) + "?"; }
     void draw(uint8_t* frame, int width, const Palette& pal, const SlotList& slots) const;
 
     // Where a row is drawn, for mouse hits and tests.

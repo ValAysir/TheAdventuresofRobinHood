@@ -28,14 +28,17 @@ UiRect answerKey(int canvasW, Answer answer) {
     return {canvasW / 2 + (answer == Answer::Yes ? -220 : 20), KEY_Y, KEY_W, KEY_H};
 }
 
-void addSheet(UiList& list, const UiRect& r) { list.push_back(uiPlate("window", {r.x - 16, r.y - 16, r.w + 32, r.h + 32})); }
+void addSheet(UiList& list, const UiRect& r) {
+    list.push_back(uiPlate("window", {r.x - 16, r.y - 16, r.w + 32, r.h + 32}));
+}
 
 void addCentred(UiList& list, const std::string& words, int middle, int baseline, int size, UiColour ink,
                 const UiMeasure& measure) {
     list.push_back(uiText(words, middle - measure(words, size) / 2, baseline, size, ink));
 }
 
-void addKey(UiList& list, const UiRect& r, const char* words, bool on, int size, UiColour ink, const UiMeasure& measure) {
+void addKey(UiList& list, const UiRect& r, const char* words, bool on, int size, UiColour ink,
+            const UiMeasure& measure) {
     list.push_back(uiPlate(on ? "key-on" : "key", r));
     addCentred(list, words, r.x + r.w / 2, r.y + r.h / 2 + size * 29 / 100, size, ink, measure);
 }

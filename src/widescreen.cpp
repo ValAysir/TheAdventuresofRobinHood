@@ -295,7 +295,8 @@ bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen, f
 // A row of the screen from column 64 on, as it is when the view has just been copied.
 const uint8_t* Widescreen::expectedRow(const recomp::Machine& m, int y) const {
     const int vy = y - VIEW_SCREEN_Y;
-    return vy >= 0 && vy < VH ? m.viewSnapshot().buffer.data() + vy * VW : frame_.pixels.data() + y * 320 + VIEW_SCREEN_X;
+    return vy >= 0 && vy < VH ? m.viewSnapshot().buffer.data() + vy * VW
+                              : frame_.pixels.data() + y * 320 + VIEW_SCREEN_X;
 }
 
 // The game's view as it would be with nobody speaking.
@@ -372,9 +373,11 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
             if (live_ && hidePanel_ && p.at % 320 < VIEW_SCREEN_X) continue;
             // Of the same colour as the game's view there: as ever, our view shows,
             // which may be a little further on.
-            if (L.world && p.at % 320 >= VIEW_SCREEN_X && expectedRow(m, p.at / 320)[p.at % 320 - VIEW_SCREEN_X] == p.colour)
+            if (L.world && p.at % 320 >= VIEW_SCREEN_X &&
+                expectedRow(m, p.at / 320)[p.at % 320 - VIEW_SCREEN_X] == p.colour)
                 continue;
-            if (const int x = L.fromOriginalX(p.at % 320); x >= 0) top_.pointer.push_back({p.at / 320 * width + x, p.colour});
+            if (const int x = L.fromOriginalX(p.at % 320); x >= 0)
+                top_.pointer.push_back({p.at / 320 * width + x, p.colour});
         }
     };
     if (width == 320 || !live_) {

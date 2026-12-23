@@ -84,7 +84,9 @@ public:
     // Paint the frame of the last prepare, with the same screen320. Without the
     // panel the world shows there (world mode only).
     void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out, Without without);
-    void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out) { paint(m, screen320, out, Without()); }
+    void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out) {
+        paint(m, screen320, out, Without());
+    }
     // Only what lies over the world (world mode): the original panel, if
     // shown, the game's overlays and its pointer. Leaves every other pixel alone.
     void paintOverlays(uint8_t* out, const uint8_t* screen320, Without without) const;
@@ -132,7 +134,8 @@ private:
     void findExtras(const recomp::Machine& m);
     bool worldVisible(const recomp::Machine& m, const uint8_t* screen320, float dt);
     const uint8_t* expectedRow(const recomp::Machine& m, int y) const;
-    void findOverlays(const recomp::Machine& m, const uint8_t* screen320, int shift, const std::vector<int16_t>& speech);
+    void findOverlays(const recomp::Machine& m, const uint8_t* screen320, int shift,
+                      const std::vector<int16_t>& speech);
     const std::vector<uint8_t>& viewWithoutBeam(const recomp::Machine& m);
 
     const Picture& frame_;

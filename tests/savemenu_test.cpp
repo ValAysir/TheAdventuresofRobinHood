@@ -131,7 +131,8 @@ static void test_click_on_row_selects_and_confirms() {
 static void test_prompt_answers_are_where_they_are_drawn() {
     const char* const question = "Start a new game?";
     Palette pal;
-    for (int i = 0; i < 256; ++i) pal.rgb[size_t(i * 3)] = pal.rgb[size_t(i * 3 + 1)] = pal.rgb[size_t(i * 3 + 2)] = uint8_t(i);
+    for (int i = 0; i < 256; ++i)
+        pal.rgb[size_t(i * 3)] = pal.rgb[size_t(i * 3 + 1)] = pal.rgb[size_t(i * 3 + 2)] = uint8_t(i);
     for (const int W : {320, 384, 426, 640}) {
         std::vector<uint8_t> frame(size_t(W) * 200, 0);
         drawPrompt(frame.data(), W, pal, question);

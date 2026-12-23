@@ -251,7 +251,8 @@ Script commands for tests: `press X Y` and `rpress X Y` click there in the windo
 own windows; `mouse X Y` moves the mouse there in the window (`click` and `move` put the game's
 pointer somewhere instead); `hkey F5` presses a key the port handles; `state` also prints `status=`,
 `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE` the scene canvas
-(widescreen live view only), `devicereset` acts as if the graphics device had lost its textures, and
+(of the widescreen live view; with the pack's interface on also at 4:3, on the status screen and
+on the map), `devicereset` acts as if the graphics device had lost its textures, and
 `targetsreset` as if it had lost only the canvas, which Direct3D 9 does whenever the window changes
 size. `frames` lists every change from one character frame to another so far, as `AAA-BBB`, how
 often it happened, and `Robin` if it was his, then `side`, `up` or `down` if he walked straight: the

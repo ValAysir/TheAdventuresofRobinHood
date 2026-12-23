@@ -160,7 +160,8 @@ std::string slotDetail(const SlotMeta& m, int gap) {
     d.year = m.year;
     d.season = m.season;
     d.day = m.day;
-    return m.day > 0 ? formatDate(d, gap) : "Year " + std::to_string(m.year) + std::string(size_t(gap), ' ') + seasonName(m.season);
+    return m.day > 0 ? formatDate(d, gap)
+                     : "Year " + std::to_string(m.year) + std::string(size_t(gap), ' ') + seasonName(m.season);
 }
 
 std::string slotWhen(const SlotMeta& m) {
