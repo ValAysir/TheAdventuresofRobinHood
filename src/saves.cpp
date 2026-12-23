@@ -5,8 +5,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <system_error>
+
+#include "artpack.h"
 
 namespace fs = std::filesystem;
 
@@ -17,6 +20,26 @@ constexpr char META_MAGIC[4] = {'R', 'H', 'S', 'M'};
 // Version 1: season was the CUBESn digit. Version 2: the timekeeper's season,
 // plus year and day.
 constexpr uint8_t META_VERSION = 2;
+
+// The picture: this, a version, its size, the checksums of the save it was taken
+// for and of the pixels, then the pixels, three bytes each.
+constexpr char VIEW_MAGIC[4] = {'R', 'H', 'S', 'V'};
+constexpr uint8_t VIEW_VERSION = 1;
+constexpr size_t VIEW_PIXELS = size_t(PICTURE_W) * PICTURE_H;
+
+uint32_t crc32(const uint8_t* p, size_t n) {
+    static const std::vector<uint32_t> table = [] {
+        std::vector<uint32_t> t(256);
+        for (uint32_t i = 0; i < 256; ++i) {
+            t[i] = i;
+            for (int k = 0; k < 8; ++k) t[i] = t[i] >> 1 ^ (t[i] & 1 ? 0xEDB88320u : 0);
+        }
+        return t;
+    }();
+    uint32_t c = ~0u;
+    for (; n > 0; --n) c = c >> 8 ^ table[(c ^ *p++) & 0xFF];
+    return ~c;
+}
 
 int64_t fileTime(const fs::path& p) {
     std::error_code ec;
@@ -97,7 +120,7 @@ SlotMeta SaveStore::meta(int slot) const {
     return m;
 }
 
-bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m) {
+bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m, const Image* picture) {
     if (slot < 0 || slot >= SLOT_COUNT || status.size() != STATUS_SIZE) return false;
     std::error_code ec;
     fs::create_directories(dir_, ec);
@@ -115,7 +138,49 @@ bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMe
     if (hasThumb) o.write(reinterpret_cast<const char*>(m.thumb.data()), std::streamsize(m.thumb.size()));
     o.write(reinterpret_cast<const char*>(m.pal.data()), 768);
     const std::string bytes = o.str();
+    // An old one can't be taken for this save's, whenever writing is cut short: the checksum tells.
+    if (picture && picture->w == PICTURE_W && picture->h == PICTURE_H && picture->rgba.size() == VIEW_PIXELS * 4) {
+        std::vector<uint8_t> rgb(VIEW_PIXELS * 3);
+        for (size_t k = 0; k < VIEW_PIXELS; ++k)
+            for (size_t c = 0; c < 3; ++c) rgb[k * 3 + c] = picture->rgba[k * 4 + c];
+        std::ostringstream v;
+        v.write(VIEW_MAGIC, 4);
+        put(v, VIEW_VERSION);
+        put(v, uint16_t(PICTURE_W));
+        put(v, uint16_t(PICTURE_H));
+        put(v, crc32(status.data(), status.size()));
+        put(v, crc32(rgb.data(), rgb.size()));
+        v.write(reinterpret_cast<const char*>(rgb.data()), std::streamsize(rgb.size()));
+        const std::string file = v.str();
+        writeFile(path(slot) + ".view", file.data(), file.size());
+    } else {
+        fs::remove(path(slot) + ".view", ec);
+    }
     return writeFile(path(slot) + ".meta", bytes.data(), bytes.size());
+}
+
+std::shared_ptr<const Image> SaveStore::picture(int slot) const {
+    if (slot < 0 || slot >= SLOT_COUNT) return nullptr;
+    std::ifstream f(path(slot) + ".view", std::ios::binary);
+    std::vector<uint8_t> rgb(VIEW_PIXELS * 3);
+    char magic[4];
+    uint8_t version = 0;
+    uint16_t w = 0, h = 0;
+    uint32_t save = 0, pixels = 0;
+    if (!f.read(magic, 4) || std::memcmp(magic, VIEW_MAGIC, 4) != 0 || !get(f, version) || version != VIEW_VERSION ||
+        !get(f, w) || !get(f, h) || w != PICTURE_W || h != PICTURE_H || !get(f, save) || !get(f, pixels) ||
+        !f.read(reinterpret_cast<char*>(rgb.data()), std::streamsize(rgb.size())) || f.get() != std::ifstream::traits_type::eof() ||
+        crc32(rgb.data(), rgb.size()) != pixels)
+        return nullptr;
+    std::vector<uint8_t> status;
+    if (!read(slot, status) || crc32(status.data(), status.size()) != save) return nullptr;
+    auto img = std::make_shared<Image>();
+    img->w = PICTURE_W;
+    img->h = PICTURE_H;
+    img->rgba.assign(VIEW_PIXELS * 4, 255);
+    for (size_t k = 0; k < VIEW_PIXELS; ++k)
+        for (size_t c = 0; c < 3; ++c) img->rgba[k * 4 + c] = rgb[k * 3 + c];
+    return img;
 }
 
 bool SaveStore::read(int slot, std::vector<uint8_t>& status) const {

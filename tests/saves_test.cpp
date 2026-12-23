@@ -2,9 +2,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "artpack.h"
 #include "saves.h"
 
 using namespace rh;
@@ -168,7 +170,89 @@ static void test_version1_meta_season_converted_from_cubes_digit() {
     CHECK(r.year == 1 && r.day == 0);
 }
 
+static Image view(uint8_t seed) {
+    Image img;
+    img.w = PICTURE_W;
+    img.h = PICTURE_H;
+    for (int k = 0; k < img.w * img.h; ++k)
+        for (const int c : {k * 3 + seed, k / 7, seed * 9, 255}) img.rgba.push_back(uint8_t(c));
+    return img;
+}
+
+static std::vector<char> bytesOf(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+static void put(const std::string& path, const std::vector<char>& b) {
+    std::ofstream f(path, std::ios::binary);
+    f.write(b.data(), std::streamsize(b.size()));
+}
+
+static void test_picture_roundtrips_in_a_file_of_its_own() {
+    SaveStore s(freshDir("picture"));
+    SlotMeta m;
+    m.savedAt = 9;
+    CHECK(!s.picture(SLOT1));
+    CHECK(s.write(SLOT1, statusBytes(1), m));
+    const auto before = bytesOf(s.path(SLOT1)), metaBefore = bytesOf(s.path(SLOT1) + ".meta");
+    CHECK(!s.picture(SLOT1));  // as a save of an older build
+    const Image img = view(3);
+    CHECK(s.write(SLOT1, statusBytes(1), m, &img));
+    const auto back = s.picture(SLOT1);
+    CHECK(back && back->w == PICTURE_W && back->h == PICTURE_H && back->rgba == img.rgba);
+    // What older builds read is byte for byte what it was.
+    CHECK(bytesOf(s.path(SLOT1)) == before && bytesOf(s.path(SLOT1) + ".meta") == metaBefore);
+    CHECK(!s.picture(SLOT1 + 1) && !s.picture(-1) && !s.picture(SLOT_COUNT));
+}
+
+static void test_picture_of_another_save_is_not_shown() {
+    SaveStore s(freshDir("stale"));
+    SlotMeta m;
+    const Image img = view(3);
+    CHECK(s.write(QUICK, statusBytes(1), m, &img));
+    const auto picture = bytesOf(s.path(QUICK) + ".view");
+    // An older build writes the two files it knows, the clock says the same.
+    CHECK(s.write(QUICK, statusBytes(2), m));
+    CHECK(!fs::exists(s.path(QUICK) + ".view"));  // ours tidies up
+    put(s.path(QUICK) + ".view", picture);
+    CHECK(!s.picture(QUICK));
+    CHECK(s.write(QUICK, statusBytes(1), m));  // the save it belongs to is back, say from a copy
+    put(s.path(QUICK) + ".view", picture);
+    CHECK(s.picture(QUICK));
+}
+
+static void test_damaged_pictures_are_not_shown() {
+    SaveStore s(freshDir("badpicture"));
+    const Image img = view(3);
+    CHECK(s.write(SLOT1, statusBytes(1), SlotMeta(), &img));
+    const std::string path = s.path(SLOT1) + ".view";
+    const auto good = bytesOf(path);
+    for (const size_t at : {size_t(0), size_t(4), size_t(5), size_t(7), size_t(10), size_t(14), size_t(18), good.size() / 2, good.size() - 1}) {
+        auto bad = good;
+        bad[at] = char(bad[at] ^ 0x10);
+        put(path, bad);
+        CHECK(!s.picture(SLOT1));
+    }
+    for (const size_t n : {size_t(0), size_t(3), size_t(12), good.size() / 2, good.size() - 1}) {
+        put(path, {good.begin(), good.begin() + std::ptrdiff_t(n)});
+        CHECK(!s.picture(SLOT1));
+    }
+    auto longer = good;
+    longer.push_back(0);
+    put(path, longer);
+    CHECK(!s.picture(SLOT1));
+    CHECK(s.meta(SLOT1).used && !s.meta(SLOT1).damaged);  // the save itself is fine
+    put(path, good);
+    CHECK(s.picture(SLOT1));
+    Image small = img;  // not the size there is room for
+    small.w = 10;
+    CHECK(s.write(SLOT1, statusBytes(1), SlotMeta(), &small) && !s.picture(SLOT1));
+}
+
 int main() {
+    test_picture_roundtrips_in_a_file_of_its_own();
+    test_picture_of_another_save_is_not_shown();
+    test_damaged_pictures_are_not_shown();
     test_year_and_day_roundtrip();
     test_version1_meta_season_converted_from_cubes_digit();
     test_write_then_read_roundtrips_data_and_meta();
