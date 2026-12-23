@@ -260,6 +260,9 @@ void Machine::runMouseHandler() {
     cpu_.push(cpu_.cs);
     cpu_.push(0xFFFF);
     cpu_.cs = CODE_SEG;
+    // A driver calls it with the direction flag clear. The game may be drawing a mirrored
+    // character, backwards; it gets its own flag back with the rest.
+    cpu_.df = false;
     dispatch(cpu_, mouseHandlerOff_);  // far routine, ends in RETF
     inIsr_ = false;
     cpu_ = saved;

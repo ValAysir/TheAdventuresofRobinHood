@@ -130,21 +130,23 @@ void placed() {
 
 struct SimClock : recomp::Clock {
     uint64_t t = 1000000;
-    uint64_t now() override { return t += 5; }
+    uint64_t look = 5;  // what asking for the time takes
+    uint64_t now() override { return t += look; }
     uint64_t frequency() override { return 1000000; }
     void sleep(uint32_t) override { t += 1060; }
 };
 
 // Robin's portrait over and over, with other values each time and the mouse everywhere.
-void play(const char* data) {
+void play(const char* data, unsigned seed, uint64_t look) {
     const DataDir dir(data);
     const Picture pause = loadPicture(dir, "PAUSE.GFX");
     SimClock clock;
+    clock.look = look;
     recomp::MachineOptions options;
     options.sound = false;
     options.clock = &clock;
     PointerLifter lifter;
-    std::mt19937 dice(5);
+    std::mt19937 dice(seed);
     // Rule 17: the character and attribute of each bar, and what of it fills the 70 columns.
     struct Source { int who, attribute, whole; };
     static const Source sources[BARS] = {{3, 14, 255}, {3, 21, 40}, {3, 13, 200}, {3, 20, 255}, {3, 16, 255},
@@ -245,7 +247,12 @@ void play(const char* data) {
 int main(int argc, char** argv) {
     madeUp();
     placed();
-    if (argc > 1) play(argv[1]);
+    if (argc > 1) {
+        play(argv[1], 5, 5);
+        // The mouse is told of while a mirrored character is drawn, backwards: that once
+        // turned the save of the pixels under the pointer round, over the pointer's shape.
+        play(argv[1], 15, 11);
+    }
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }
