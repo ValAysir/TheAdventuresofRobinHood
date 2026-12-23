@@ -51,6 +51,8 @@ public:
     // Characters in the last draw() with the game's art, though the pack has a
     // picture of them that isn't loaded yet.
     int waiting() const { return waiting_; }
+    // The last draw() had all the pack has for it, the ground and the walls too.
+    bool complete() const { return waiting_ == 0 && tilesWaiting_ == 0; }
 
     // Draw one frame. extras is Widescreen::viewExtras(). ui and uiMask are
     // layout.width x 200: palette colours, and non-zero where the UI covers the
@@ -126,7 +128,7 @@ private:
     std::vector<Change> changes_;  // the pack's, by view, from, then to
     ArtCache cache_;
     size_t artLimit_ = size_t(256) << 20;
-    int waiting_ = 0;
+    int waiting_ = 0, tilesWaiting_ = 0;
     bool betweensFailed_ = false;  // the driver refused one: load no more of them
     ArtPack *pack_ = nullptr, *hdFrom_ = nullptr;  // hdFrom_: the pack hd_ was loaded from
     int season_ = -1;                              // the n of the CUBESn.GFX in art_

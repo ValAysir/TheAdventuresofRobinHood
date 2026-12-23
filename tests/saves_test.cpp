@@ -1,4 +1,9 @@
 // Unit tests for the save slot files (src/saves.h).
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -197,7 +202,7 @@ static void test_picture_roundtrips_in_a_file_of_its_own() {
     const auto before = bytesOf(s.path(SLOT1)), metaBefore = bytesOf(s.path(SLOT1) + ".meta");
     CHECK(!s.picture(SLOT1));  // as a save of an older build
     const Image img = view(3);
-    CHECK(s.write(SLOT1, statusBytes(1), m, &img));
+    CHECK(s.write(SLOT1, statusBytes(1), m) && s.writePicture(SLOT1, statusBytes(1), img));
     const auto back = s.picture(SLOT1);
     CHECK(back && back->w == PICTURE_W && back->h == PICTURE_H && back->rgba == img.rgba);
     // What older builds read is byte for byte what it was.
@@ -209,7 +214,7 @@ static void test_picture_of_another_save_is_not_shown() {
     SaveStore s(freshDir("stale"));
     SlotMeta m;
     const Image img = view(3);
-    CHECK(s.write(QUICK, statusBytes(1), m, &img));
+    CHECK(s.write(QUICK, statusBytes(1), m) && s.writePicture(QUICK, statusBytes(1), img));
     const auto picture = bytesOf(s.path(QUICK) + ".view");
     // An older build writes the two files it knows, the clock says the same.
     CHECK(s.write(QUICK, statusBytes(2), m));
@@ -224,7 +229,7 @@ static void test_picture_of_another_save_is_not_shown() {
 static void test_damaged_pictures_are_not_shown() {
     SaveStore s(freshDir("badpicture"));
     const Image img = view(3);
-    CHECK(s.write(SLOT1, statusBytes(1), SlotMeta(), &img));
+    CHECK(s.write(SLOT1, statusBytes(1), SlotMeta()) && s.writePicture(SLOT1, statusBytes(1), img));
     const std::string path = s.path(SLOT1) + ".view";
     const auto good = bytesOf(path);
     for (const size_t at : {size_t(0), size_t(4), size_t(5), size_t(7), size_t(10), size_t(14), size_t(18), good.size() / 2, good.size() - 1}) {
@@ -246,13 +251,129 @@ static void test_damaged_pictures_are_not_shown() {
     CHECK(s.picture(SLOT1));
     Image small = img;  // not the size there is room for
     small.w = 10;
-    CHECK(s.write(SLOT1, statusBytes(1), SlotMeta(), &small) && !s.picture(SLOT1));
+    CHECK(!s.writePicture(SLOT1, statusBytes(1), small));
+    CHECK(!s.writePicture(-1, statusBytes(1), img) && !s.writePicture(SLOT_COUNT, statusBytes(1), img));
 }
+
+// ---- a save is worth more than its picture ----
+
+static int tmpFiles(const std::string& dir) {
+    int n = 0;
+    for (const auto& e : fs::directory_iterator(dir)) n += e.is_regular_file() && e.path().extension() == ".tmp";
+    return n;
+}
+
+static void test_a_picture_that_cannot_be_written_does_no_harm() {
+    const std::string dir = freshDir("nopicture");
+    SaveStore s(dir);
+    SlotMeta m;
+    m.savedAt = 1;
+    const Image img = view(3);
+    CHECK(s.write(SLOT1, statusBytes(1), m) && s.writePicture(SLOT1, statusBytes(1), img));
+    fs::create_directories(s.path(SLOT1) + ".view.tmp/in the way");
+    m.savedAt = 2;
+    CHECK(s.write(SLOT1, statusBytes(2), m));
+    CHECK(!s.writePicture(SLOT1, statusBytes(2), img));
+    std::vector<uint8_t> back;
+    CHECK(s.read(SLOT1, back) && back == statusBytes(2) && s.meta(SLOT1).savedAt == 2 && s.newest() == SLOT1);
+    CHECK(!s.picture(SLOT1) && tmpFiles(dir) == 0);
+}
+
+static void test_failed_writes_leave_nothing_behind() {
+    const std::string dir = freshDir("leftovers");
+    SaveStore s(dir);
+    const Image img = view(3);
+    SlotMeta m;
+    m.savedAt = 1;
+    CHECK(s.write(SLOT1, statusBytes(1), m));
+    fs::create_directories(s.path(SLOT1) + ".view/in the way");  // written, but can't be put in its place
+    CHECK(!s.writePicture(SLOT1, statusBytes(1), img) && tmpFiles(dir) == 0);
+    fs::create_directories(s.path(SLOT1 + 1) + "/in the way");
+    CHECK(!s.write(SLOT1 + 1, statusBytes(1), m) && tmpFiles(dir) == 0);
+    fs::create_directories(s.path(SLOT1 + 2) + ".meta/in the way");
+    CHECK(!s.write(SLOT1 + 2, statusBytes(1), m) && tmpFiles(dir) == 0);
+}
+
+// No room, say: the pictures go, and the save is tried once more.
+static void test_pictures_make_way_for_a_save() {
+    for (const char* const file : {".tmp", ".meta.tmp"}) {
+        const std::string dir = freshDir("retry");
+        SaveStore s(dir);
+        const Image img = view(3);
+        SlotMeta m;
+        for (const int slot : {int(QUICK), int(SLOT1)}) {
+            m.savedAt = slot;
+            CHECK(s.write(slot, statusBytes(uint8_t(slot)), m) && s.writePicture(slot, statusBytes(uint8_t(slot)), img));
+        }
+        m.savedAt = 50;
+        CHECK(s.write(AUTO, statusBytes(9), m) && s.picture(QUICK) && s.picture(SLOT1));  // no need: they stay
+        fs::create_directories(s.path(SLOT1) + file);  // in the way at first; an empty folder goes with the pictures
+        m.savedAt = 60;
+        CHECK(s.write(SLOT1, statusBytes(7), m));
+        std::vector<uint8_t> back;
+        CHECK(s.read(SLOT1, back) && back == statusBytes(7) && s.meta(SLOT1).savedAt == 60 && s.newest() == SLOT1);
+        CHECK(!fs::exists(s.path(QUICK) + ".view") && !fs::exists(s.path(SLOT1) + ".view") && tmpFiles(dir) == 0);
+        CHECK(s.read(QUICK, back) && back == statusBytes(QUICK));
+    }
+}
+
+// A small file is still in the stream's buffer when all is written: no room shows only as it is closed.
+static void test_the_last_flush_counts() {
+    if (!fs::exists("/dev/full")) return;  // Linux: writing to it always fails so
+    const std::string dir = freshDir("flush");
+    SaveStore s(dir);
+    SlotMeta m;
+    m.savedAt = 1;
+    CHECK(s.write(SLOT1, statusBytes(1), m));
+    fs::create_symlink("/dev/full", s.path(SLOT1) + ".meta.tmp");
+    m.savedAt = 2;
+    CHECK(s.write(SLOT1, statusBytes(2), m));  // once that is out of the way
+    CHECK(s.meta(SLOT1).savedAt == 2 && !fs::is_symlink(s.path(SLOT1) + ".meta") && tmpFiles(dir) == 0);
+}
+
+#ifndef _WIN32
+// The file system stops a file half way: neither half a picture nor half a save.
+static void test_short_files_are_failures() {
+    const std::string dir = freshDir("short");
+    SaveStore s(dir);
+    const Image img = view(3);
+    SlotMeta m;
+    m.savedAt = 1;
+    CHECK(s.write(SLOT1, statusBytes(1), m));
+    std::signal(SIGXFSZ, SIG_IGN);
+    rlimit was{};
+    getrlimit(RLIMIT_FSIZE, &was);
+    rlimit now = was;
+    auto limit = [&](rlim_t n) {
+        now.rlim_cur = n;
+        setrlimit(RLIMIT_FSIZE, &now);
+    };
+    limit(100000);
+    m.savedAt = 2;
+    CHECK(s.write(SLOT1, statusBytes(2), m) && !s.writePicture(SLOT1, statusBytes(2), img));
+    CHECK(tmpFiles(dir) == 0 && !fs::exists(s.path(SLOT1) + ".view"));
+    m.savedAt = 3;
+    for (const size_t missing : {size_t(1), size_t(100), size_t(5000)}) {
+        limit(rlim_t(STATUS_SIZE - missing));
+        CHECK(!s.write(SLOT1, statusBytes(3), m));
+    }
+    limit(was.rlim_cur);
+    std::vector<uint8_t> back;
+    CHECK(s.read(SLOT1, back) && back == statusBytes(2) && s.meta(SLOT1).savedAt == 2 && tmpFiles(dir) == 0);
+}
+#endif
 
 int main() {
     test_picture_roundtrips_in_a_file_of_its_own();
     test_picture_of_another_save_is_not_shown();
     test_damaged_pictures_are_not_shown();
+    test_a_picture_that_cannot_be_written_does_no_harm();
+    test_failed_writes_leave_nothing_behind();
+    test_pictures_make_way_for_a_save();
+    test_the_last_flush_counts();
+#ifndef _WIN32
+    test_short_files_are_failures();
+#endif
     test_year_and_day_roundtrip();
     test_version1_meta_season_converted_from_cubes_digit();
     test_write_then_read_roundtrips_data_and_meta();

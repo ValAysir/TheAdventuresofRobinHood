@@ -169,12 +169,12 @@ Moving the mouse brings back the original icon panel.
 | Save window | Start, then A on the floppy | portrait, then F1 or click the floppy |
 | New game | Start, then A on the bin | portrait, then F2 or click the bin |
 
-The save window has **Save** and **Load** tabs (LB/RB, Tab or click) over Quicksave,
-Autosave and Slots 1–5, each with a picture, the season and when it was saved. Saving over
-a used slot asks first. "Start a new game?" is answered with its Yes and No (or A / Enter and B / Escape). The game autosaves whenever the season changes. On launch it
-resumes the newest save; `--new-game` starts fresh. Saves are kept in the port's save folder
-(`%APPDATA%\RobinHoodPort\RobinHood` on Windows, `~/.local/share/RobinHoodPort/RobinHood`
-on Linux) in the original `STATUS.DTA` format.
+The save window has **Save** and **Load** tabs (LB/RB, Tab or click) over Quicksave, Autosave and
+Slots 1–5, each with a picture, the season and when it was saved. Saving over a used slot asks
+first. "Start a new game?" is answered with its Yes and No (or A / Enter and B / Escape). The game
+autosaves whenever the season changes. On launch it resumes the newest save; `--new-game` starts
+fresh. Saves are kept in the port's save folder (`%APPDATA%\RobinHoodPort\RobinHood` on Windows,
+`~/.local/share/RobinHoodPort/RobinHood` on Linux) in the original `STATUS.DTA` format.
 
 Details and the original UI's internals are in `docs/CONTROLS.md`.
 

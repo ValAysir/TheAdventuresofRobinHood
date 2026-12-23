@@ -56,14 +56,15 @@ template <class T> bool get(std::istream& i, T& v) { return bool(i.read(reinterp
 
 bool writeFile(const fs::path& p, const void* data, size_t n) {
     const fs::path tmp = p.string() + ".tmp";
+    std::error_code ec, ignored;
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
         f.write(static_cast<const char*>(data), std::streamsize(n));
-        if (!f) return false;
+        f.close();  // the last of it is only written here: a full disk may show no sooner
+        if (!f) ec = std::make_error_code(std::errc::io_error);
     }
-    std::error_code ec;
-    fs::rename(tmp, p, ec);  // replaces in one step, so a crash never leaves half a save
+    if (!ec) fs::rename(tmp, p, ec);  // replaces in one step, so a crash never leaves half a save
+    if (ec) fs::remove(tmp, ignored);
     return !ec;
 }
 }  // namespace
@@ -120,11 +121,10 @@ SlotMeta SaveStore::meta(int slot) const {
     return m;
 }
 
-bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m, const Image* picture) {
+bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m) {
     if (slot < 0 || slot >= SLOT_COUNT || status.size() != STATUS_SIZE) return false;
     std::error_code ec;
     fs::create_directories(dir_, ec);
-    if (!writeFile(path(slot), status.data(), status.size())) return false;
     std::ostringstream o;
     o.write(META_MAGIC, 4);
     put(o, META_VERSION);
@@ -138,25 +138,42 @@ bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMe
     if (hasThumb) o.write(reinterpret_cast<const char*>(m.thumb.data()), std::streamsize(m.thumb.size()));
     o.write(reinterpret_cast<const char*>(m.pal.data()), 768);
     const std::string bytes = o.str();
-    // An old one can't be taken for this save's, whenever writing is cut short: the checksum tells.
-    if (picture && picture->w == PICTURE_W && picture->h == PICTURE_H && picture->rgba.size() == VIEW_PIXELS * 4) {
-        std::vector<uint8_t> rgb(VIEW_PIXELS * 3);
-        for (size_t k = 0; k < VIEW_PIXELS; ++k)
-            for (size_t c = 0; c < 3; ++c) rgb[k * 3 + c] = picture->rgba[k * 4 + c];
-        std::ostringstream v;
-        v.write(VIEW_MAGIC, 4);
-        put(v, VIEW_VERSION);
-        put(v, uint16_t(PICTURE_W));
-        put(v, uint16_t(PICTURE_H));
-        put(v, crc32(status.data(), status.size()));
-        put(v, crc32(rgb.data(), rgb.size()));
-        v.write(reinterpret_cast<const char*>(rgb.data()), std::streamsize(rgb.size()));
-        const std::string file = v.str();
-        writeFile(path(slot) + ".view", file.data(), file.size());
-    } else {
-        fs::remove(path(slot) + ".view", ec);
+    auto writeBoth = [&] {
+        return writeFile(path(slot), status.data(), status.size()) &&
+               writeFile(path(slot) + ".meta", bytes.data(), bytes.size());
+    };
+    if (!writeBoth()) {
+        dropPictures();
+        if (!writeBoth()) return false;
     }
-    return writeFile(path(slot) + ".meta", bytes.data(), bytes.size());
+    fs::remove(path(slot) + ".view", ec);  // of the save before; its checksum would give it away too
+    return true;
+}
+
+bool SaveStore::writePicture(int slot, const std::vector<uint8_t>& status, const Image& picture) {
+    if (slot < 0 || slot >= SLOT_COUNT || picture.w != PICTURE_W || picture.h != PICTURE_H ||
+        picture.rgba.size() != VIEW_PIXELS * 4)
+        return false;
+    std::vector<uint8_t> rgb(VIEW_PIXELS * 3);
+    for (size_t k = 0; k < VIEW_PIXELS; ++k)
+        for (size_t c = 0; c < 3; ++c) rgb[k * 3 + c] = picture.rgba[k * 4 + c];
+    std::ostringstream o;
+    o.write(VIEW_MAGIC, 4);
+    put(o, VIEW_VERSION);
+    put(o, uint16_t(PICTURE_W));
+    put(o, uint16_t(PICTURE_H));
+    put(o, crc32(status.data(), status.size()));
+    put(o, crc32(rgb.data(), rgb.size()));
+    o.write(reinterpret_cast<const char*>(rgb.data()), std::streamsize(rgb.size()));
+    const std::string bytes = o.str();
+    return writeFile(path(slot) + ".view", bytes.data(), bytes.size());
+}
+
+// To make room: a save is worth more than any picture. What a crash left half written goes too.
+void SaveStore::dropPictures() {
+    std::error_code ec;
+    for (int slot = 0; slot < SLOT_COUNT; ++slot)
+        for (const char* const end : {".view", ".view.tmp", ".meta.tmp", ".tmp"}) fs::remove(path(slot) + end, ec);
 }
 
 std::shared_ptr<const Image> SaveStore::picture(int slot) const {

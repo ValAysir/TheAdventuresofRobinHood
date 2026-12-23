@@ -451,8 +451,15 @@ private:
         stage_->machineRestarted();
         const Pixels other = drawBare(m, pal, pieces);
         check(other != spring, "after a restart into another season the old tiles are gone");
+        stage_->devicesReset();
+        std::vector<Piece> two = pieces;  // one more tile
+        two.push_back(*std::find_if(pieces.begin(), pieces.end(), [](const Piece& p) { return p.art == Art::Cube; }));
+        two.back().index = 6;
+        drawBare(m, pal, two);
+        check(!stage_->complete(), "it knows there are more to come");
         stage_->setArtBudget(1e9);
         check(drawBare(m, pal, pieces) == summer, "and the new season's come");
+        check(stage_->complete(), "it knows that was all");
         openCubes(m, 0);
         newView(m);
         check(drawBare(m, pal, pieces) == spring, "spring once more");

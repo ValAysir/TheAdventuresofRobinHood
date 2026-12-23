@@ -92,6 +92,11 @@ public:
     // What the game drew into its view that isn't map or characters (smoke):
     // 256x176 at the view's origin, -1 = nothing. Valid after a world prepare.
     const std::vector<int16_t>& viewExtras() const { return extras_; }
+    // The same of the machine's view as it is now, which may be newer than the last prepare's.
+    const std::vector<int16_t>& viewExtras(const recomp::Machine& m) {
+        if (m.viewSnapshot().serial != extrasSerial_) findExtras(m);
+        return extras_;
+    }
     void setCentreSprites(bool on) { centre_ = on; serial_ = ~0u; }
     void setSmoothScroll(bool on) { smooth_ = on; }
     // Look around (the right stick, -1..1): the view shifts toward it by up

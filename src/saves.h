@@ -37,9 +37,11 @@ public:
     explicit SaveStore(std::string dir);
     std::string path(int slot) const;
     SlotMeta meta(int slot) const;
-    // picture: of the view, PICTURE_W x PICTURE_H, if there is one. The save is good
-    // whether that could be written or not.
-    bool write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m, const Image* picture = nullptr);
+    // True once the save and its .meta are there. If there is no room for them, the
+    // pictures of all slots are given up for it.
+    bool write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m);
+    // After that, and only for show: the view, PICTURE_W x PICTURE_H, of the save with this status.
+    bool writePicture(int slot, const std::vector<uint8_t>& status, const Image& picture);
     // The one stored with this very save: nullptr without one, with a damaged one,
     // or if an older build has saved over the slot since.
     std::shared_ptr<const Image> picture(int slot) const;
@@ -49,6 +51,7 @@ public:
     static const char* label(int slot);
 
 private:
+    void dropPictures();
     std::string dir_;
 };
 

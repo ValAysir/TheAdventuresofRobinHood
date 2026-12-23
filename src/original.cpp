@@ -352,6 +352,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     std::vector<uint8_t> liveThumb, livePicture;
     double thumbAge = 0;  // seconds of play since it was taken
     std::array<uint8_t, 768> liveThumbPal{};
+    // A save whose picture is still to be taken: a season's first view, which is when
+    // the game saves by itself, has the original's art until the pack's is loaded.
+    struct { int slot = -1; std::vector<uint8_t> status; double age = 0; } pictureDue;
+    constexpr double PICTURE_WAITS = 3;  // seconds of play, at most
     // How the canvas last showed the game in play, to draw that again for a save.
     struct { bool any = false; Widescreen::Layout layout; std::vector<CharPose> poses; uint32_t serial = 0; } lastPlay;
     uint32_t seenSeasonChanges = 0;
@@ -386,7 +390,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                          pieces.end());
             // Round the middle of the game's view.
             const int left = std::clamp(at.viewX + recomp::ViewSnapshot::VW / 2 - PICTURE_W / 2, 0, at.width - PICTURE_W);
-            if (stage->draw(m, pieces, at, wide.viewExtras(), screenArt, screenArt.palette, nullptr, nullptr) &&
+            const bool drawn = stage->draw(m, pieces, at, wide.viewExtras(m), screenArt, screenArt.palette, nullptr, nullptr);
+            if (drawn && !stage->complete() && pictureDue.age < PICTURE_WAITS) return false;
+            if (drawn &&
                 stage->shrunk({left * SX, 0, PICTURE_W * SX, PICTURE_H * SY}, PICTURE_W, PICTURE_H, out))
                 return true;
         }
@@ -399,6 +405,22 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             out.rgba.push_back(255);
         }
         return true;
+    };
+    // Leaves it due if there is more art to come.
+    auto takePictureDue = [&](recomp::Machine& m) {
+        const Uint64 began = SDL_GetPerformanceCounter();
+        Image picture;
+        const bool taken = takePicture(m, picture);
+        if (!taken && stage && stage->ok() && !stage->complete() && pictureDue.age < PICTURE_WAITS) return;
+        const Uint64 drawn = SDL_GetPerformanceCounter();
+        const bool stored = taken && store.writePicture(pictureDue.slot, pictureDue.status, picture);
+        if (std::getenv("RH_WATCH_SAVE")) {  // diagnostics: what a save costs
+            const double ms = 1000.0 / double(SDL_GetPerformanceFrequency());
+            std::fprintf(stderr, "[save] slot %d: picture %.1f ms, its file %.1f ms%s, after %.2f s\n", pictureDue.slot,
+                         double(drawn - began) * ms, double(SDL_GetPerformanceCounter() - drawn) * ms,
+                         stored ? "" : " (none)", pictureDue.age);
+        }
+        pictureDue.slot = -1;
     };
     auto takeSave = [&](recomp::Machine& m, int slot) {
         SlotMeta meta;
@@ -413,18 +435,23 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             meta.thumb = liveThumb;
             meta.pal = liveThumbPal;
         }
+        const std::vector<uint8_t> data = m.statusBlock();
         const Uint64 began = SDL_GetPerformanceCounter();
-        Image picture;
-        const bool taken = takePicture(m, picture);
-        const Uint64 drawn = SDL_GetPerformanceCounter();
-        const bool saved = store.write(slot, m.statusBlock(), meta, taken ? &picture : nullptr);
-        if (std::getenv("RH_WATCH_SAVE")) {  // diagnostics: what a save costs
-            const double ms = 1000.0 / double(SDL_GetPerformanceFrequency());
-            std::fprintf(stderr, "[save] slot %d: picture %.1f ms, files %.1f ms\n", slot, double(drawn - began) * ms,
-                         double(SDL_GetPerformanceCounter() - drawn) * ms);
+        if (!store.write(slot, data, meta)) {
+            std::fprintf(stderr, "Couldn't write %s\n", store.path(slot).c_str());
+            return;
         }
-        if (saved) toastLeft = 1.5f;
-        else std::fprintf(stderr, "Couldn't write %s\n", store.path(slot).c_str());
+        toastLeft = 1.5f;
+        if (std::getenv("RH_WATCH_SAVE"))
+            std::fprintf(stderr, "[save] slot %d: files %.1f ms\n", slot, double(SDL_GetPerformanceCounter() - began) * 1000.0 /
+                                                                              double(SDL_GetPerformanceFrequency()));
+        // The save is safe now, whatever becomes of its picture.
+        if (pictureDue.slot >= 0 && pictureDue.slot != slot) {  // the last save's now or never
+            pictureDue.age = PICTURE_WAITS;
+            takePictureDue(m);
+        }
+        pictureDue = {slot, data, 0};
+        takePictureDue(m);
     };
 
     // Keys the port handles itself (never passed to the game). True if used.
@@ -627,7 +654,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             return stage->drawFrame(flat.data(), video.width(), m.palette());
         });
     };
-    auto takeThumb = [&](recomp::Machine& m) {
+    auto takeThumb = [&] {
         const int fw = video.width(), x0 = std::max(0, (fw - 320) / 2);
         liveThumb.resize(80 * 50);
         for (int y = 0; y < 50; ++y)
@@ -635,7 +662,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         livePicture.resize(size_t(PICTURE_W) * PICTURE_H);
         for (int y = 0; y < PICTURE_H; ++y)
             std::copy_n(video.pixels() + y * fw + x0, PICTURE_W, livePicture.data() + y * PICTURE_W);
-        liveThumbPal = m.palette().rgb;
+        liveThumbPal = screenArt.palette.rgb;  // the view's own: it may be fading at this moment
         thumbAge = 0;
     };
     // Draw and present one frame. The classic frame is painted when the canvas can't
@@ -646,13 +673,14 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const bool staged = onStage(statusShown);
         const bool canThumb = inPlay && wide.liveView() && !statusShown;
         if (canThumb) thumbAge += cdt;
+        if (canThumb && !staged) lastPlay.any = false;  // play goes on without the canvas: what that had is old
         const bool thumbDue = canThumb && (liveThumb.empty() || thumbAge >= 0.5);
         statusUp = statusShown;
         if (!menu.isOpen()) slotPictures = {};
         pickPointer(&m);
         bool classic = thumbDue || !opt.shot.empty();
         if (classic) paintFrame(m, video.pixels());
-        if (thumbDue) takeThumb(m);
+        if (thumbDue) takeThumb();
         SDL_Texture* canvas = nullptr;
         if (staged) {
             const std::vector<CharPose>& poses = posesNow(m, cdt);
@@ -675,6 +703,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (canvas) video.presentCanvas(canvas);
         else if (!opt.headless) video.present();
         else video.skipPresent();
+        if (canThumb && pictureDue.slot >= 0) {
+            pictureDue.age += cdt;
+            if (!staged || stage->complete() || pictureDue.age >= PICTURE_WAITS) takePictureDue(m);
+        }
     };
     auto handleMenu = [&](const MenuResult& r) {
         if (r.kind == MenuResult::Save) {
@@ -1253,6 +1285,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             liveThumb.clear();
             livePicture.clear();
             lastPlay.any = false;
+            pictureDue.slot = -1;
         }
     } catch (const std::exception& ex) {
         SDL_ShowCursor(SDL_ENABLE);
