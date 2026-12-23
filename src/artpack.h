@@ -7,6 +7,7 @@
 //   characters/side|up|down/...: the same two, for walking straight that way;
 //     numbered by the frames facing us, side facing right
 //   backdrop.png   1280 x 1200
+//   ui/*.png, ui/font.ttf   the interface: its pieces and their sizes are in uiart.cpp
 // Upper and lower case are the same (of two files that differ only in that, the
 // first by name). Any file may be missing. One that can't be used is skipped,
 // with one line in the log. No SDL here.
@@ -49,6 +50,12 @@ public:
     struct Change { int from, to, count; View view = View::Own; };
     const std::vector<Change>& changes() const { return changes_; }
     const Image* between(int from, int to, int n, View view = View::Own);  // 1..count
+    // The interface's (src/uiart.h). name: of the file in ui/, in lower case, without ".png".
+    bool hasUi() const;  // there is any of it
+    bool hasUi(const std::string& name) const { return files_.count("ui/" + name + ".png") > 0; }
+    const Image* ui(const std::string& name, int w, int h) { return get("ui/" + name + ".png", w, h); }
+    bool hasUiFont() const { return files_.count("ui/font.ttf") > 0; }
+    std::vector<uint8_t> uiFont();  // the file as it is; empty if it can't be read
     // Forget the decoded pictures. Asked for again, they are read again.
     void freeImages();
 
@@ -64,6 +71,7 @@ private:
     bool addFolder(const std::filesystem::path& folder, const std::string& key);
     void findChanges();
     const Image* get(const std::string& key, int w, int h);
+    void reject(File& file, const std::string& key, const std::string& why);
 
     std::map<std::string, File> files_;  // by lower-case name in the pack, "tiles/spring/07.png"
     std::vector<Change> changes_;

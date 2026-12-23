@@ -15,6 +15,6 @@ struct GameDate {
 
 GameDate gameDate(int year, int seasonByte, int countByte);
 const char* seasonName(int season);
-std::string formatDate(const GameDate& d);
+std::string formatDate(const GameDate& d, int gap = 2);  // spaces between its parts
 
 }  // namespace rh

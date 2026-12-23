@@ -127,6 +127,10 @@ add_executable(robinhood
   src/scenedraw.cpp
   src/artpack.cpp
   src/artcache.cpp
+  src/uifont.cpp
+  src/uiart.cpp
+  src/uilist.cpp
+  src/uidraw.cpp
   src/report.cpp)
 if(TARGET SDL2::SDL2main)
   target_link_libraries(robinhood PRIVATE SDL2::SDL2main)
@@ -180,6 +184,25 @@ if(NOT MSVC)
   target_compile_options(artpack_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME artpack COMMAND artpack_test)
+
+add_executable(ui_test tests/ui_test.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uidraw.cpp src/artpack.cpp
+  src/calendar.cpp)
+target_include_directories(ui_test PRIVATE src)
+target_link_libraries(ui_test PRIVATE ${RH_SDL2})
+if(NOT MSVC)
+  target_compile_options(ui_test PRIVATE -Wall -Wextra)
+endif()
+# The typeface isn't in the repository. The checks that need it are skipped without
+# one: put it in a pack beside this folder, or set RH_UI_FONT to a TrueType file.
+set(RH_UI_FONT "" CACHE FILEPATH "TrueType font for ui_test (default: the art pack's, or the mock-ups')")
+set(RH_TEST_FONT "${RH_UI_FONT}")
+foreach(font "${CMAKE_SOURCE_DIR}/../hd/ui/font.ttf" "${CMAKE_SOURCE_DIR}/../hd-ui/source/grenze-latin-600-normal.ttf")
+  if(NOT RH_TEST_FONT AND EXISTS "${font}")
+    set(RH_TEST_FONT "${font}")
+  endif()
+endforeach()
+add_test(NAME ui COMMAND ui_test "${RH_TEST_FONT}")
+set_tests_properties(ui PROPERTIES TIMEOUT 60)
 
 add_executable(artcache_test tests/artcache_test.cpp src/artcache.cpp src/scene.cpp src/widescreen.cpp src/assets.cpp)
 target_include_directories(artcache_test PRIVATE src src/generated)

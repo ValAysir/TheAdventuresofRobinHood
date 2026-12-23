@@ -121,6 +121,29 @@ bool isBetween(const std::string& key) {
     return isBetween(key, change);
 }
 
+bool endsWith(const std::string& s, const std::string& end) {
+    return s.size() > end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
+}
+
+// The file's bytes; empty, and why, if it can't be read.
+std::vector<uint8_t> readFile(const fs::path& path, std::string& why) {
+    try {
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        const std::streamoff size = in ? std::streamoff(in.tellg()) : -1;
+        if (size < 0 || size > std::streamoff(MAX_ALLOC)) {
+            why = size < 0 ? "can't be opened" : "too large";
+            return {};
+        }
+        std::vector<uint8_t> bytes(static_cast<size_t>(size));
+        in.seekg(0);
+        if (in.read(reinterpret_cast<char*>(bytes.data()), size)) return bytes;
+        why = "can't be read";
+    } catch (const std::exception& ex) {
+        why = ex.what();
+    }
+    return {};
+}
+
 // The name of one of the pieces in artpack.h.
 bool isPiece(const std::string& key) {
     auto oneOf = [&](const std::string& folder, int count, int digits) {
@@ -134,6 +157,7 @@ bool isPiece(const std::string& key) {
         if (oneOf(std::string("tiles/") + season, 60, 2)) return true;
     for (const View view : {View::Side, View::Up, View::Down})
         if (oneOf(std::string("characters/") + viewName(view), 480, 3)) return true;
+    if (key.compare(0, 3, "ui/") == 0) return key == "ui/font.ttf" || endsWith(key, ".png");
     return key == "backdrop.png" || oneOf("characters", 480, 3) || oneOf("icons", 100, 2) || isBetween(key);
 }
 
@@ -198,7 +222,7 @@ bool ArtPack::addFolder(const fs::path& folder, const std::string& key) {
         // The only folders with pieces in them.
         int from = 0, to = 0;
         const bool characters = key == "characters/" || (viewIn(key) != View::Own && key == viewFolder(viewIn(key)));
-        if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons"
+        if (isFolder && (key.empty() ? name == "tiles" || name == "characters" || name == "icons" || name == "ui"
                                      : key == "tiles/" || (characters && parseChange(name, from, to)) ||
                                            (key == "characters/" && folderView(name) != View::Own)))
             addFolder(path, key + name + "/");
@@ -240,31 +264,38 @@ const Image* ArtPack::get(const std::string& key, int w, int h) {
     File& file = found->second;
     if (file.image) return file.image.get();
     std::string why;
+    const std::vector<uint8_t> bytes = readFile(file.path, why);
     try {
-        std::ifstream in(file.path, std::ios::binary | std::ios::ate);
-        const std::streamoff size = in ? std::streamoff(in.tellg()) : -1;
-        if (size < 0 || size > std::streamoff(MAX_ALLOC)) {
-            why = size < 0 ? "can't be opened" : "too large";
-        } else {
-            std::vector<uint8_t> bytes(static_cast<size_t>(size));
-            in.seekg(0);
-            if (in.read(reinterpret_cast<char*>(bytes.data()), size)) file.image = decode(bytes, w, h, why);
-            else why = "can't be read";
-        }
+        if (why.empty()) file.image = decode(bytes, w, h, why);
     } catch (const std::exception& ex) {
         why = ex.what();
     }
-    if (file.image) {
-        decoded_.push_back(&file);
-    } else {
-        file.rejected = true;
-        ++problems_;
-        logLine(("Art pack: " + key + ": " + why +
-                 (isBetween(key)               ? ", showing the nearest frame"
-                  : viewIn(key) != View::Own ? ", using the ordinary frame"
-                                             : ", using the original")).c_str());
-    }
+    if (file.image) decoded_.push_back(&file);
+    else reject(file, key, why);
     return file.image.get();
+}
+
+void ArtPack::reject(File& file, const std::string& key, const std::string& why) {
+    file.rejected = true;
+    ++problems_;
+    logLine(("Art pack: " + key + ": " + why +
+             (isBetween(key)               ? ", showing the nearest frame"
+              : viewIn(key) != View::Own ? ", using the ordinary frame"
+                                         : ", using the original")).c_str());
+}
+
+bool ArtPack::hasUi() const {
+    const auto first = files_.lower_bound("ui/");
+    return first != files_.end() && first->first.compare(0, 3, "ui/") == 0;
+}
+
+std::vector<uint8_t> ArtPack::uiFont() {
+    const auto found = files_.find("ui/font.ttf");
+    if (found == files_.end() || found->second.rejected) return {};
+    std::string why;
+    std::vector<uint8_t> bytes = readFile(found->second.path, why);
+    if (!why.empty()) reject(found->second, found->first, why);
+    return bytes;
 }
 
 const Image* ArtPack::cube(int cubesFile, int index) {

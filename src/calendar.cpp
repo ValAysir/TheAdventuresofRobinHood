@@ -26,8 +26,9 @@ const char* seasonName(int season) {
     return season >= 0 && season < 4 ? n[season] : "";
 }
 
-std::string formatDate(const GameDate& d) {
-    return "Year " + std::to_string(d.year) + "  " + seasonName(d.season) + "  Day " + std::to_string(d.day);
+std::string formatDate(const GameDate& d, int gap) {
+    const std::string space(size_t(std::max(1, gap)), ' ');
+    return "Year " + std::to_string(d.year) + space + seasonName(d.season) + space + "Day " + std::to_string(d.day);
 }
 
 }  // namespace rh
