@@ -97,13 +97,14 @@ so it is apart from the speech and the rest (`OnTop` in `src/widescreen.h`); it 
 (5, 1) from the sprite's top left (`3F8A`), and the sprite stays within 0..304 x 0..184 (`3F39`).
 
 * **The mouse** is translated so that this pixel is the one under it (`mouseSpot`). Between the panel and the game's
-  view, and beyond the view, there is nothing to click: there the hand stops at the nearest pixel it can reach.
-* **With the pack's `pointer` group** the hand is drawn at the mouse itself, to the canvas pixel, in the same frame; the game's
-  own comes a frame later. Its shape, and whether it shows, are the game's. If the game doesn't take the mouse's
+  view, and beyond the view, the game has nothing: a click there counts for the nearest pixel it has.
+* **With the pack's `pointer` group** the hand is drawn at the mouse itself, all over the picture, to the canvas pixel and in the
+  same frame; the game's own comes a frame later. Its shape, and whether it shows, are the game's. If the game doesn't take the mouse's
   place, or the pad moves the pointer (the map), our hand is where the game's is.
-* **The system's arrow** (`choosePointer`) is hidden while a hand shows, the game's or ours. It shows while loading, when the
-  window hasn't the keyboard, over the save window and the new-game question if there is no `pointer` group,
-  and wherever else the game shows no hand. With the pad in use there is neither, until the mouse moves.
+* **The system's arrow** (`choosePointer`) shows when no hand does, never beside one: while loading, when the window hasn't the
+  keyboard, with the mouse beside the picture, and wherever the game shows no hand. Without the `pointer` group also
+  over the save window and the new-game question, and where the game's hand can't go (the gap, the margins); its
+  hand is left out of the picture then. With the pad in use there is neither, until the mouse moves.
 
 ### Hidden items and debug codes
 

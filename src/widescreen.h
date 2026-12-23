@@ -95,6 +95,7 @@ public:
     // (the controller HUD is drawn over it instead).
     void setHidePanel(bool on) { hidePanel_ = on; }
     const OnTop& onTop() const { return top_; }  // of the last prepare
+    void dropPointer() { top_.pointer.clear(); }  // this frame has another one, or none
     // The last prepare saw the game's live view (gameplay), at any width.
     bool liveView() const { return live_; }
 

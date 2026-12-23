@@ -425,9 +425,19 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                          !(hudShown(*m) && wide.liveView() && tipX < 64);
             s.handArt = stage && stage->ok() && uiLayer && uiLayer->on(UiGroup::Pointer);
             s.gameFollows = follower.see(m->ds16(0x52C4), m->ds16(0x52C6), sentX, sentY) && mouseAt.used;
+            if (mouseAt.used) {
+                double cx, cy;
+                video.windowToCanvas(mouseAt.wx, mouseAt.wy, cx, cy);
+                const MouseSpot spot = mouseSpot(layout, cx, cy);
+                const bool inWindow = opt.headless || (SDL_GetWindowFlags(video.window()) & SDL_WINDOW_MOUSE_FOCUS) != 0;
+                s.inPicture = inWindow && spot.inPicture;
+                s.reached = spot.reached;
+            } else {
+                s.inPicture = !s.ourWindow;  // nobody knows where it is
+            }
         }
         hand = choosePointer(s);
-        if (hand.hand == PointerChoice::Free && !mouseAt.used) hand = PointerChoice();
+        if (hand.arrow) wide.dropPointer();
         const int arrow = hand.arrow ? SDL_ENABLE : SDL_DISABLE;
         if (SDL_ShowCursor(SDL_QUERY) != arrow) SDL_ShowCursor(arrow);
     };
@@ -456,18 +466,16 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 }
             }
         }
-        state.pointer.shown = hand.hand != PointerChoice::None;
-        state.pointer.green = pointer.green && hand.hand != PointerChoice::Free;
+        state.pointer.shown = hand.hand == PointerChoice::AtGame || hand.hand == PointerChoice::AtMouse;
+        state.pointer.green = pointer.green && !menu.isOpen() && !newGamePrompt;
         if (hand.hand == PointerChoice::AtGame) {
             state.pointer.x = layout.fromOriginalX(pointer.x + GamePointer::TIP_X) * SX;
             state.pointer.y = (pointer.y + GamePointer::TIP_Y) * SY;
         } else if (state.pointer.shown) {
             double cx, cy;
             video.windowToCanvas(mouseAt.wx, mouseAt.wy, cx, cy);
-            const MouseSpot spot = mouseSpot(layout, cx, cy);
-            const bool free = hand.hand == PointerChoice::Free;
-            state.pointer.x = free ? std::clamp(int(cx), 0, video.width() * SX - 1) : spot.tipX;
-            state.pointer.y = free ? std::clamp(int(cy), 0, Video::H * SY - 1) : spot.tipY;
+            state.pointer.x = int(cx);
+            state.pointer.y = int(cy);
         }
         if (opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
             !ControllerScheme::mapMode(m))
@@ -836,8 +844,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                         std::fprintf(stderr, "%d@(%d,%d) ", c, m.ds8(uint16_t(0x59C3 + c)), m.ds8(uint16_t(0x59EB + c)));
                 std::fprintf(stderr, " bar=%d%s coins=%d hand=%s(%d,%d)", panel.level, panel.rising ? "up" : "down", panel.coins,
                              !pointer.shown ? "none" : pointer.green ? "green" : "plain", pointer.x, pointer.y);
-                static const char* const ours[] = {"none", "at-game", "at-mouse", "free"};
-                std::fprintf(stderr, " ours=%s arrow=%d", ours[hand.hand], SDL_ShowCursor(SDL_QUERY));
+                static const char* const names[] = {"none", "the-game's", "at-game", "at-mouse"};
+                std::fprintf(stderr, " shown=%s arrow=%d", names[hand.hand], SDL_ShowCursor(SDL_QUERY));
                 std::fprintf(stderr, " season=%d left=%d status=%d menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE), m.ds8(0x0FFF), statusUp ? 1 : 0,
                              menu.isOpen() ? (menu.saveTab() ? "save" : "load") : "closed", newGamePrompt ? 1 : 0,
                              menu.selected());
@@ -858,6 +866,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 scriptedPad = true;
             } else if (s.cmd == "shot") {
                 prepareFrame(m, true);
+                pickPointer(&m);
                 paintFrame(m, video.pixels());
                 drawUi(m, video.pixels());
                 video.saveBMP(s.a);

@@ -2,6 +2,7 @@
 // ones are drawn: first with made-up memory, then with the real game playing on a
 // simulated clock, where all that is read is compared with the game's own screen.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -301,8 +302,8 @@ void lists() {
           "the fingertip where it points");
 }
 
-// The hand for the mouse: always in the pixel the game's click counts for, and at
-// the mouse itself wherever a click can be.
+// Where the mouse is for the game: a click counts for the pixel under it wherever
+// the game has one, and for the nearest elsewhere.
 void mouse() {
     for (int width = 320; width <= 640; width += 2)
         for (const bool world : {false, true}) {
@@ -313,25 +314,29 @@ void mouse() {
             l.viewX = 64 + (width - 320) / 2;
             l.pictureX = (width - 320) / 2;
             const std::string what = std::to_string(width) + (world ? " wide" : " wide, a picture");
-            bool inPixel = true, atMouse = true, whole = true;
+            bool whole = true, under = true, reach = true, nearest = true, picture = true;
             for (int x = -40; x < width * 5 + 40; ++x) {
                 const double y = x * 0.7;
                 const MouseSpot s = mouseSpot(l, x + 0.4, y);
                 const int gameX = s.gameX + 5, gameY = s.gameY + 1;  // 0080:3F8A
                 whole &= s.gameX >= 0 && s.gameX <= 304 && s.gameY >= 0 && s.gameY <= 184;
-                inPixel &= s.tipX / 5 == l.fromOriginalX(gameX) && s.tipY / 6 == gameY;
-                const int column = x < 0 ? -1 : x / 5;
-                const bool reached = world ? (column >= 5 && column < 64) || (column >= l.viewX && column <= l.viewX + 245)
-                                           : column >= l.pictureX + 5 && column <= l.pictureX + 309;
-                atMouse &= (s.tipX == x) == reached;
-                atMouse &= (s.tipY == int(y)) == (y >= 6 && y < 186 * 6);
+                const int column = int(std::floor((x + 0.4) / 5)), row = int(std::floor(y / 6));
+                const bool there = l.fromOriginalX(gameX) == column && gameY == row;
+                under &= s.reached == there;
+                const bool across = world ? (column >= 5 && column < 64) || (column >= l.viewX && column <= l.viewX + 245)
+                                          : column >= l.pictureX + 5 && column <= l.pictureX + 309;
+                reach &= s.reached == (across && row >= 1 && row <= 185);
+                if (world && column >= 64 && column < l.viewX) nearest &= gameX == 64;
+                if (column > (world ? l.viewX + 245 : l.pictureX + 309)) nearest &= gameX == 309;
+                picture &= s.inPicture == (x >= 0 && x < width * 5 && y >= 0 && y < 1200);
             }
             check(whole, what + ": where the game can have its hand");
-            check(inPixel, what + ": the fingertip is where a click counts");
-            check(atMouse, what + ": and at the mouse wherever it can be");
+            check(under && reach, what + ": a click counts for the pixel under the mouse wherever it can");
+            check(nearest, what + ": and for the nearest in the gap and the margin");
+            check(picture, what + ": on the picture or beside it");
         }
     using C = PointerChoice;
-    for (int k = 0; k < 128; ++k) {
+    for (int k = 0; k < 512; ++k) {
         PointerScene s;
         s.focused = k & 1;
         s.loading = k & 2;
@@ -340,21 +345,28 @@ void mouse() {
         s.gameHand = k & 16;
         s.handArt = k & 32;
         s.gameFollows = k & 64;
+        s.inPicture = k & 128;
+        s.reached = k & 256;
         const C c = choosePointer(s);
         const std::string what = "pointer " + std::to_string(k);
-        const bool seen = c.arrow || c.hand != C::None || (s.gameHand && !s.handArt && !s.ourWindow && !s.loading);
-        check(seen || s.padInUse, what + ": there is one");
-        check(!s.focused || !c.arrow || c.hand == C::None, what + ": never two");
-        check(s.focused || c.arrow, what + ": the arrow when we haven't the keyboard");
-        check(s.handArt || c.hand == C::None, what + ": a hand of ours only if we have one");
-        if (!s.focused) continue;
-        if (s.loading) check(c.arrow, what + ": loading, the arrow");
-        else if (s.ourWindow)
-            check(c.arrow == (!s.padInUse && !s.handArt) && (c.hand == C::Free) == (!s.padInUse && s.handArt), what + ": our window");
-        else if (s.gameHand)
-            check(!c.arrow && (c.hand == C::AtMouse) == (s.handArt && !s.padInUse && s.gameFollows) &&
-                  (c.hand == C::AtGame) == (s.handArt && (s.padInUse || !s.gameFollows)), what + ": in the game");
-        else check(c.arrow == !s.padInUse, what + ": no hand of the game's");
+        check(!(c.arrow && c.hand != C::None), what + ": never two");
+        check(c.arrow || c.hand != C::None || s.padInUse, what + ": never none, but with the pad");
+        check(s.handArt || (c.hand != C::AtGame && c.hand != C::AtMouse), what + ": a hand of ours only if we have one");
+        check(c.hand != C::Game || (s.gameHand && !s.handArt && !s.ourWindow), what + ": the game's only if it is to be seen");
+        if (!s.focused || s.loading) {
+            check(c.arrow, what + ": no keyboard, or loading: the arrow");
+            continue;
+        }
+        if (s.padInUse) {
+            check(!c.arrow && c.hand != C::AtMouse, what + ": the pad: never at the mouse");
+            continue;
+        }
+        const bool held = !s.ourWindow && s.gameHand && !s.gameFollows;
+        if (held) check(c.hand == (s.handArt ? C::AtGame : C::Game), what + ": the game holds its pointer");
+        else if (s.handArt && (s.ourWindow || s.gameHand))  // reached or not: the margins too
+            check((c.hand == C::AtMouse) == s.inPicture, what + ": ours is at the mouse all over the picture");
+        else if (s.ourWindow || !s.gameHand) check(c.arrow, what + ": nobody's hand to be seen");
+        else check((c.hand == C::Game) == (s.inPicture && s.reached), what + ": the arrow where the game's can't go");
     }
     PointerFollower f;
     bool follows = f.see(1, 1, 1, 1);
