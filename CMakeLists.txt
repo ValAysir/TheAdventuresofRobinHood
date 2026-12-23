@@ -137,6 +137,7 @@ add_executable(robinhood
   src/speech.cpp
   src/uispeech.cpp
   src/uiwindows.cpp
+  src/uistatus.cpp
   src/uidraw.cpp
   src/uilayer.cpp
   src/report.cpp)
@@ -212,7 +213,7 @@ endforeach()
 add_test(NAME ui COMMAND ui_test "${RH_TEST_FONT}")
 set_tests_properties(ui PROPERTIES TIMEOUT 60)
 
-add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uiwindows.cpp src/saves.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uipanel.cpp
+add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uiwindows.cpp src/saves.cpp src/uistatus.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uipanel.cpp
   src/uispeech.cpp
   src/uidraw.cpp src/artpack.cpp src/artcache.cpp src/calendar.cpp src/savemenu.cpp src/scenedraw.cpp src/glide.cpp
   src/scene.cpp src/widescreen.cpp src/video.cpp src/padmap.cpp)
@@ -268,6 +269,15 @@ set_tests_properties(panel PROPERTIES TIMEOUT 120)
 add_executable(saves_test tests/saves_test.cpp src/saves.cpp)
 target_include_directories(saves_test PRIVATE src)
 add_test(NAME saves COMMAND saves_test)
+
+# The status screen, read off the game's: made up, then in the real game.
+add_executable(uistatus_test tests/uistatus_test.cpp src/uistatus.cpp src/uilist.cpp src/calendar.cpp src/gamepointer.cpp)
+target_link_libraries(uistatus_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(uistatus_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME uistatus COMMAND uistatus_test "${RH_TEST_DATA}")
+set_tests_properties(uistatus PROPERTIES TIMEOUT 120)
 
 # What is said, as read from the game's memory, against its own printer; and on the scroll.
 add_executable(speech_test tests/speech_test.cpp src/speech.cpp src/uispeech.cpp src/uilist.cpp src/uifont.cpp

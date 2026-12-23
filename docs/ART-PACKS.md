@@ -230,7 +230,7 @@ when a new game starts; the game can change the map as the story goes on.
 The folder `ui` holds a typeface and pictures for the interface, in groups. A group is used only if
 **all** its files are there and good; otherwise that part of the interface looks as in the original,
 and the log says which file was the first one wrong. Every group but the pointer needs the base
-group too. So far the game draws all of them but **status**.
+group too. The game draws all of them.
 
 Pictures are 32-bit PNGs at exactly these sizes, in canvas pixels: the whole screen is 1200 high, and
 1920 wide in a 16:10 window. A **plate** is stretched to the size needed: its corners stay as drawn,
@@ -263,9 +263,9 @@ its edges are stretched along and its middle both ways. The border is how far th
 | windows | `row.png`, `row-on.png`, `row-dim.png`: a save, the chosen one, one that can't be used | 200 x 120 | 20 |
 | windows | `frame.png`: round a save's picture, clear in the middle | 100 x 100 | 12 |
 | windows | `key.png`, `key-on.png`: tabs and buttons, the open tab or the button under the hand | 160 x 80 | 16 |
-| status | `status.png` | 1600 x 1200 | |
-| status | `status-bar.png` | 60 x 40 | 6 |
-| status | `status-on.png` | 100 x 100 | 16 |
+| status | `status.png`: the whole screen with empty bars, words and buttons, everything where the original has it; black behind it | 1600 x 1200 | |
+| status | `status-bar.png`: the bars' filling | 60 x 40 | 6 |
+| status | `status-on.png`: round the button the pad would use | 100 x 100 | 16 |
 
 Speech is written in letters of size 56. In Grenze their capitals are 34 pixels tall, about four fifths of the
 original's 42. A text gets up to three lines, and smaller letters only if it doesn't fit in those; with Grenze every

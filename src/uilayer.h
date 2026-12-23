@@ -18,6 +18,7 @@
 #include "uilist.h"
 #include "uipanel.h"
 #include "uispeech.h"
+#include "uistatus.h"
 #include "uiwindows.h"
 
 namespace rh {
@@ -42,6 +43,7 @@ struct UiState {
         uint32_t serial = 0;  // Speech::serial
         SpeechTip tip;  // canvas pixels
     } speech;
+    StatusScreen status;
     SaveWindow saves;
     Question newGame;
 };

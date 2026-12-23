@@ -50,8 +50,8 @@ png::Bytes solid(int w, int h, uint8_t green = 0, int clear = 9999) {
 }
 constexpr uint32_t HD = 0xFFFA00FA, HAND = 0xFFFA32FA, STRIP = 0xFFFA64FA;  // the pointer 50 green, panel.png 100
 constexpr uint8_t SCROLL_GREEN = 150, TAIL_GREEN = 220;
-constexpr uint8_t WINDOW_GREEN = 180;
-constexpr uint32_t WINDOW = 0xFFFAB4FA;
+constexpr uint8_t WINDOW_GREEN = 180, STATUS_GREEN = 30, BAR_GREEN = 60, MARK_GREEN = 80;
+constexpr uint32_t WINDOW = 0xFFFAB4FA, STATUS = 0xFFFA1EFA, BAR = 0xFFFA3CFA, MARK = 0xFFFA50FA;
 constexpr uint32_t SCROLL = 0xFFFA96FA, TAIL = 0xFFFADCFA;
 
 // The game around it, as original.cpp has it for a frame without a scene.
@@ -498,6 +498,67 @@ std::shared_ptr<const Image> plain(uint8_t green) {
     return std::make_shared<const Image>(std::move(img));
 }
 
+// The status screen: the game's, with nothing of it left, the windows over it, and the way back.
+void statusScreen(const fs::path& dir) {
+    Game g(dir / "all");
+    for (uint8_t& c : g.world) c = uint8_t(c % 200);
+    UiState s;
+    s.status.shown = true;
+    s.status.bars = {{{124, 70}, {124, 1}, {124, 14}, {159, 35}, {124, 35}, {0, 0}}};
+    s.status.chosen = 1;
+    check(g.layer.shows(s) && g.layer.showsAll(s), "status: shown here");
+    const Pixels px = g.show(s);
+    const int left = (CW - 1600) / 2;
+    bool black = true;
+    for (int y = 0; y < CH; ++y)
+        for (int x = 0; x < CW; ++x)
+            if (x < left || x >= left + 1600) black &= px[size_t(y * CW + x)] == 0xFF000000;
+    check(black, "status: nothing beside it");
+    check(count(px, BAR) == (350 + 5 + 70 + 175 + 175) * 36 && count(px, MARK) == 135 * 298 &&
+              count(px, STATUS) + count(px, BAR) + count(px, MARK) == 1600 * 1200, "status: sheet, bars and mark, and nothing of the old one");
+    hand(g, s, 150, 100);
+    const Pixels with = g.show(s);
+    check(count(with, HAND) == 80 * 96 && count(with, argbColours(g.pal)[Game::OLD_HAND]) == 0, "status: the hand on top");
+    // A window over it.
+    SlotList slots{};
+    SaveMenu menu;
+    menu.open(true);
+    UiState covered = s;
+    covered.status.chosen = -1;
+    covered.saves = saveWindow(menu, slots, {});
+    Pixels over = g.show(covered);
+    check(count(over, WINDOW) > 20000 && count(over, STATUS) == 0 && count(over, HAND) == 80 * 96, "status: the save window over it, itself darker");
+    covered.saves = SaveWindow();
+    covered.newGame = {true, "Start a new game?", Answer::None};
+    over = g.show(covered);
+    check(count(over, WINDOW) > 20000 && count(over, STATUS) == 0, "status: and the question");
+    check(g.show(s) == with, "status: closed again, as before");
+    // F8, resets, a driver that refuses.
+    const Pixels classic = g.enlarged(g.classic(s, nullptr));
+    g.layer.switchOn(false);
+    check(g.show(s) == classic, "status: switched off, the old way");
+    g.layer.switchOn(true);
+    check(g.show(s) == with, "status: and on again");
+    g.layer.devicesReset();
+    g.stage.devicesReset();
+    check(g.show(s) == with, "status: the same after a reset");
+    g.stage.targetsReset();
+    g.layer.retry();
+    check(g.show(s) == with, "status: and when only the canvas was lost");
+    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 8, 8);
+    check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic, "status: painting fails, the old one");
+    SDL_DestroyTexture(noTarget);
+    // The group off alone: the old one, with our window over it.
+    Game without(dir / "nostatus");
+    without.world = g.world;
+    logged.clear();
+    covered.newGame.shown = covered.pointer.shown = false;
+    check(without.show(covered) == without.enlarged(g.world) && !without.layer.showsAll(covered) && logged.size() == 1, "no status-bar.png: the old one");
+    covered.newGame.shown = true;
+    check(count(without.show(covered), WINDOW) > 20000, "no status-bar.png: the question over it");
+    logged.clear();
+}
+
 // A save's picture: part of the canvas made small, every pixel of it counted.
 void shrunk(const fs::path& dir) {
     Game g(dir / "none");
@@ -668,18 +729,18 @@ int main(int argc, char** argv) {
             png::save(dir / name / "ui/scroll.png", solid(400, 100, SCROLL_GREEN));
             png::save(dir / name / "ui/tail.png", solid(40, 200, TAIL_GREEN));
         }
-        for (const char* name : {"all", "nopanel", "nopad", "nopointer", "nospeech", "nowindows"}) {
+        for (const char* name : {"all", "nopanel", "nopad", "nopointer", "nospeech", "nowindows", "nostatus"}) {
             png::save(dir / name / "ui/font.ttf", font);
             const std::string off = name;
             for (const UiPiece& p : uiPieces()) {
                 const auto in = [&](UiGroup g) { return std::find(p.groups.begin(), p.groups.end(), g) != p.groups.end(); };
-                if (in(UiGroup::Status)) continue;
                 if ((off == "nopanel" && p.name == "panel") || (off == "nopad" && p.name == "tab-on") ||
                     (off == "nopointer" && p.name == "pointer-green") || (off == "nospeech" && p.name == "scroll") ||
-                    (off == "nowindows" && p.name == "row-dim"))
+                    (off == "nowindows" && p.name == "row-dim") || (off == "nostatus" && p.name == "status-bar"))
                     continue;
                 const uint8_t green = in(UiGroup::Pointer) ? 50 : p.name == "panel" ? 100 : p.name == "scroll" ? SCROLL_GREEN
-                                    : p.name == "tail" ? TAIL_GREEN : p.name == "window" ? WINDOW_GREEN : 0;
+                                    : p.name == "tail" ? TAIL_GREEN : p.name == "window" ? WINDOW_GREEN : p.name == "status" ? STATUS_GREEN
+                                    : p.name == "status-bar" ? BAR_GREEN : p.name == "status-on" ? MARK_GREEN : 0;
                 png::save(dir / name / ("ui/" + p.name + ".png"), solid(p.w, p.h, green, p.name == "panel" ? 285 : p.name == "frame" ? 0 : 9999));
             }
         }
@@ -689,6 +750,7 @@ int main(int argc, char** argv) {
         oneOff(dir);
         speech(dir);
         windows(dir);
+        statusScreen(dir);
     }
     fs::remove_all(dir);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);

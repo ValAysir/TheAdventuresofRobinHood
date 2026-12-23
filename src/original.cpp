@@ -35,6 +35,7 @@
 #include "saves.h"
 #include "speech.h"
 #include "uilayer.h"
+#include "uistatus.h"
 #include "uiwindows.h"
 
 namespace rh {
@@ -241,6 +242,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     SpeechWatch speechWatch;
     Speech speech;
     PanelState panel;
+    StatusScreen status;
     // With the pad in use, the button HUD replaces the icon panel.
     auto hudShown = [&](const recomp::Machine& m) { return scheme.active() && !ControllerScheme::mapMode(m); };
     // Work out the next frame: what it shows, its width and scrolling. With
@@ -259,6 +261,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         pointer = lifter.lift(ds, icons ? m.memory() + icons : nullptr, screen320.data());
         panel = panelWatch.read(ds, screen320.data());
         speech = speechWatch.look(m.memory(), screen320.data());
+        status = readStatus(ds, screen320.data(), pauseArt);
         int w = Video::W;
         if (opt.widescreen) w = opt.width > 0 ? opt.width : (opt.headless ? 426 : video.widthForWindow());
         video.setWidth(w);
@@ -329,9 +332,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     int loadingFrames = 0;
     bool backPrev = false;
     // Status screen (Robin's portrait): its floppy opens the save window, its
-    // bin offers a new game. Boxes in the game's 320x200 screen.
-    struct Box { int x0, y0, x1, y1; };
-    static const Box kStatusBox[3] = {{118, 4, 146, 52}, {149, 4, 176, 52}, {180, 4, 202, 52}};  // floppy bin ear
+    // bin offers a new game (STATUS_BUTTONS in uistatus.h).
     int statusSel = 0;
     bool newGamePrompt = false;
     SaveMenu menu;
@@ -364,7 +365,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     int lastSeasonByte = -1;
     auto statusScreenShown = [&](const uint8_t* screen) {
         if (pauseArt.pixels.size() != 64000) return false;
-        const Box& b = kStatusBox[0];
+        const StatusButton& b = STATUS_BUTTONS[0];
         int same = 0, all = 0;
         for (int y = b.y0; y < b.y1; ++y)
             for (int x = b.x0; x < b.x1; ++x, ++all) same += screen[y * 320 + x] == pauseArt.pixels[size_t(y * 320 + x)];
@@ -481,7 +482,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
 
     // Yellow box over the status screen icon the pad would use.
     auto drawStatusHighlight = [&](recomp::Machine& m, uint8_t* px) {
-        const Box& b = kStatusBox[statusSel];
+        const StatusButton& b = STATUS_BUTTONS[statusSel];
         const uint8_t yellow = nearestColour(m.palette(), 255, 230, 40);
         const int ox = layout.world ? 0 : layout.pictureX, W = video.width();
         const int x0 = ox + b.x0 - 2, x1 = ox + b.x1 + 1, y0 = std::max(0, b.y0 - 2), y1 = b.y1 + 1;
@@ -559,6 +560,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             !ControllerScheme::mapMode(m))
             state.date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
         state.saved = toastLeft > 0;
+        state.status = status;
+        if (scheme.active() && !menu.isOpen() && !newGamePrompt) state.status.chosen = statusSel;
         state.saves = saveWindow(menu, slots, slotPictures);
         state.newGame.shown = newGamePrompt;
         state.newGame.words = NEW_GAME;
@@ -576,7 +579,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     // Leaves out what `without` draws. Only writes to `out`, and changes nothing
     // else: drawScene runs it twice.
     auto drawUi = [&](recomp::Machine& m, uint8_t* out, UiLayer* without = nullptr) {
-        if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m, out);
+        const bool newStatus = status.shown && without && without->on(UiGroup::Status);
+        if (statusUp && !newStatus && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m, out);
         if (!(without && without->on(UiGroup::Windows))) {
             if (menu.isOpen()) menu.draw(out, video.width(), m.palette(), slots);
             if (newGamePrompt) drawPrompt(out, video.width(), m.palette(), NEW_GAME);
@@ -779,7 +783,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (statusUp && button == SDL_BUTTON_LEFT) {
             const int ox = layout.toOriginalX(fx);
             for (int i = 0; i < 2; ++i) {
-                const Box& b = kStatusBox[i];
+                const StatusButton& b = STATUS_BUTTONS[i];
                 if (ox >= b.x0 && ox < b.x1 && fy >= b.y0 && fy < b.y1) {
                     if (down) statusUse(i, nullptr);
                     return true;
@@ -966,7 +970,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                              !pointer.shown ? "none" : pointer.green ? "green" : "plain", pointer.x, pointer.y);
                 static const char* const names[] = {"none", "the-game's", "at-game", "at-mouse"};
                 std::fprintf(stderr, " shown=%s arrow=%d", names[hand.hand], SDL_ShowCursor(SDL_QUERY));
-                std::fprintf(stderr, " season=%d left=%d status=%d menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE), m.ds8(0x0FFF), statusUp ? 1 : 0,
+                std::fprintf(stderr, " season=%d left=%d status=%d%s menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE), m.ds8(0x0FFF), statusUp ? 1 : 0, status.shown ? "" : "*",
                              menu.isOpen() ? (menu.saveTab() ? "save" : "load") : "closed", newGamePrompt ? 1 : 0,
                              menu.selected());
             } else if (s.cmd == "pad") {

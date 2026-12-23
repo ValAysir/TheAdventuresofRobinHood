@@ -181,9 +181,10 @@ nothing without a pack. The world's art shows only on the widescreen live view, 
 (`ui/`) at 4:3 and on the status screen too. The interface is a list of items in canvas pixels
 (`src/uilist.h`), painted over the finished canvas (`src/uidraw.h`), a group at a time
 (`src/uiart.h`): the panel or the pad's view, the target's bracket, calendar, notices and speech
-(docs/RECOMP.md). What else the game drew itself is then put back over them (its speech bubble too,
-if the speech group is off), then come the save window and the new-game question, and the pointer
-last of all. `src/uilayer.h` fits that together with the 8-bit drawing of the parts that are off.
+(docs/RECOMP.md), or the status screen. What else the game drew itself is then put back over them
+(its speech bubble too, if the speech group is off), then come the save window and the new-game
+question, and the pointer last of all. `src/uilayer.h` fits that together with the 8-bit drawing of
+the parts that are off.
 
 ## Saving (`src/saves.cpp`, `src/savemenu.cpp`, `src/original.cpp`)
 
@@ -225,6 +226,16 @@ written beside the old one and renamed.
   Yes; No: B, Escape, a click on No or the right button; a click elsewhere does nothing, in the
   8-bit box too, where the words are the buttons); the ear is passed on. On the pad, left/right
   moves a highlight and B closes the screen (Escape).
+* **Its bars** (`src/uistatus.h`): the rule of icon 18 loads PAUSE.GFX (action 83) and then draws
+  each bar once with action 87 (`0080:7E4D`, `57A3`): an attribute (`DS:0FD1` + 32 x character +
+  attribute) as part of 70 columns, 4 rows of colour 2, at least one column. Heart: Robin's 14 of
+  255; strength 21 of 40; money 13 of 200, which can run on beyond the frame; cowardly to brave 20,
+  pessimistic to optimistic 16, and villain to hero character #1's 20, of 255, from column 159 to
+  the right or from 158 to the left. The parchment reads them off the game's screen, since later
+  changes to the attributes aren't drawn. It shows only while `DS:2209` is 1 (a picture is up) and
+  every pixel but the pointer and the fillings is PAUSE.GFX's: with anything else on it the game's
+  own screen shows. The ear (action 97) switches the sound and leaves the screen; nothing on it
+  changes.
 * **Quick save** F5 or pad Back, **quick load** F9; ignored while loading or while the
   window, the prompt or the status screen is up.
 * **Autosave** when the season changes: the machine counts opens of `CUBES0..3.GFX` with a

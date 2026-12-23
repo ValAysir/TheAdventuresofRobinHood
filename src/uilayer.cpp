@@ -53,7 +53,7 @@ void UiLayer::prepare() {
     if (!on_) return;
     for (const UiGroup group :
          {UiGroup::Base, UiGroup::Calendar, UiGroup::Panel, UiGroup::Pad, UiGroup::Pointer, UiGroup::Speech,
-          UiGroup::Windows})
+          UiGroup::Windows, UiGroup::Status})
         draw_.ready(group);
 }
 
@@ -91,6 +91,7 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
     Made made;
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
     const int canvasW = width * SX;
+    if (state.status.shown && on(UiGroup::Status)) addStatus(made.list, canvasW, state.status);
     if (state.view == UiState::View::Panel && on(UiGroup::Panel)) {
         addPanel(made.list, state.panel, measure);  // left of anything in overlays()
     } else if (state.view == UiState::View::Pad && on(UiGroup::Pad)) {
@@ -143,7 +144,7 @@ bool UiLayer::showsAll(const UiState& state) {
            (!state.bracket.shown || on(UiGroup::Pad)) && (!state.date.valid() || on(UiGroup::Calendar)) &&
            (!state.saved || on(UiGroup::Base)) &&
            ((!state.speech.shown && !state.speech.traces) || on(UiGroup::Speech)) &&
-           ((!state.saves.shown && !state.newGame.shown) || on(UiGroup::Windows)) &&
+           (!state.status.shown || on(UiGroup::Status)) && ((!state.saves.shown && !state.newGame.shown) || on(UiGroup::Windows)) &&
            (!state.pointer.shown || on(UiGroup::Pointer));
 }
 
