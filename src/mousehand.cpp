@@ -31,4 +31,52 @@ PointerChoice choosePointer(const PointerScene& s) {
     return s.inPicture && s.reached ? PointerChoice{false, PointerChoice::Game} : arrow;
 }
 
+namespace {
+constexpr uint16_t POINTER_X = 0x52C4, POINTER_Y = 0x52C6;  // where the game wants its pointer
+}
+
+bool MouseHand::send(recomp::Machine& m, const Widescreen::Layout& layout, double canvasX, double canvasY) {
+    if (!inUse_) return false;
+    const MouseSpot spot = mouseSpot(layout, canvasX, canvasY);
+    recomp::MouseState& mouse = m.mouse();
+    const bool changed = spot.gameX != mouse.x || spot.gameY != mouse.y;
+    mouse.x = spot.gameX;
+    mouse.y = spot.gameY;
+    sentX_ = spot.gameX;
+    sentY_ = spot.gameY;
+    // Again until it is there: before the game has asked for the mouse, it is told in vain.
+    return changed || m.ds16(POINTER_X) != sentX_ || m.ds16(POINTER_Y) != sentY_;
+}
+
+PointerChoice MouseHand::choose(const recomp::Machine& m, const Widescreen::Layout& layout, const GamePointer& pointer,
+                                const Frame& f) {
+    behind_ = m.ds16(POINTER_X) == sentX_ && m.ds16(POINTER_Y) == sentY_ ? 0 : behind_ + 1;
+    away_ = pointer.shown ? 0 : std::min(away_ + 1, BLINK + 1);
+    const int tipX = pointer.x + GamePointer::TIP_X, frameX = layout.fromOriginalX(tipX);
+    PointerScene s;
+    s.focused = f.focused;
+    s.ourWindow = f.ourWindow;
+    s.padInUse = f.padInUse;
+    s.handArt = f.handArt;
+    s.gameHand = away_ <= BLINK && frameX >= 0 && !(f.padView && tipX < 64);
+    s.gameFollows = inUse_ && (behind_ <= PATIENCE || !m.takesMouse());
+    if (inUse_) {
+        const MouseSpot spot = mouseSpot(layout, f.canvasX, f.canvasY);
+        s.inPicture = f.inWindow && spot.inPicture;
+        s.reached = spot.reached && m.takesMouse();
+    } else {
+        s.inPicture = !f.ourWindow;  // nobody knows where it is
+    }
+    const PointerChoice c = choosePointer(s);
+    if (pointer.shown) green_ = pointer.green;
+    if (c.hand == PointerChoice::AtGame) {
+        tipX_ = frameX * SX;
+        tipY_ = (pointer.y + GamePointer::TIP_Y) * SY;
+    } else if (c.hand == PointerChoice::AtMouse) {
+        tipX_ = int(f.canvasX);
+        tipY_ = int(f.canvasY);
+    }
+    return c;
+}
+
 }  // namespace rh

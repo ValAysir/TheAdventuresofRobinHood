@@ -115,6 +115,7 @@ public:
     // Input from the frontend (PC set-1 scancodes; release = code | 0x80)
     void keyEvent(uint8_t scancode, bool down);
     MouseState& mouse() { return mouse_; }
+    bool takesMouse() const { return mouseMask_ != 0; }  // it has asked for the mouse's events
     // Call after changing mouse(): delivers the driver callback (INT 33h/0Ch).
     void mouseChanged(bool moved, bool leftDown, bool leftUp, bool rightDown, bool rightUp);
 

@@ -41,20 +41,49 @@ struct PointerChoice {
 // has only to move.
 PointerChoice choosePointer(const PointerScene& s);
 
-// Whether the game's pointer goes where the mouse was sent. It normally does by the next
-// frame; if it doesn't for a while, the game holds it.
-class PointerFollower {
+// The mouse on its way to the game, and the hand that shows for it, frame by frame.
+// Each frame: send(), let the game go on, look at its screen, choose().
+class MouseHand {
 public:
-    // Once per frame. At: where the game has its pointer; sent: where the mouse was sent
-    // before this frame.
-    bool see(int atX, int atY, int sentX, int sentY) {
-        behind_ = atX == sentX && atY == sentY ? 0 : behind_ + 1;
-        return behind_ <= PATIENCE;
-    }
+    // The mouse was used last (true), or the pad or a test's script has the game's pointer.
+    void setInUse(bool on) { inUse_ = on; }
+    bool inUse() const { return inUse_; }
+    void restarted() { *this = MouseHand(inUse_); }  // another machine; the mouse is where it was
+
+    // Tell the game where the mouse is now, at a point of the canvas, also when only
+    // the picture under it has changed. True if it has to be told: pass that on to
+    // Machine::mouseChanged. Nothing while the mouse isn't in use.
+    bool send(recomp::Machine& m, const Widescreen::Layout& layout, double canvasX, double canvasY);
+
+    struct Frame {
+        bool focused = true, ourWindow = false, padInUse = false, handArt = false;  // as in PointerScene
+        bool padView = false;   // instead of the panel: the game's pointer is parked where that was
+        bool inWindow = true;   // the mouse is
+        double canvasX = 0, canvasY = 0;  // and there
+    };
+    PointerChoice choose(const recomp::Machine& m, const Widescreen::Layout& layout, const GamePointer& pointer,
+                         const Frame& f);
+    // Of the hand of ours that was chosen: its fingertip, canvas pixels, and its colour.
+    int tipX() const { return tipX_; }
+    int tipY() const { return tipY_; }
+    bool green() const { return green_; }
 
 private:
-    static constexpr int PATIENCE = 12;  // a fifth of a second
-    int behind_ = 0;
+    // The game puts its pointer where the mouse is by the next frame. If it doesn't for a
+    // fifth of a second, it is holding it, unless it hasn't asked for the mouse yet.
+    static constexpr int PATIENCE = 12;
+    // It takes its pointer away for a moment while it draws; that is no reason to change.
+    static constexpr int BLINK = 3;
+    explicit MouseHand(bool inUse) : inUse_(inUse) {}
+
+    bool inUse_ = false;
+    int sentX_ = 160, sentY_ = 100, behind_ = 0;  // the last place sent; frames since the game went along
+    int away_ = BLINK + 1;                        // frames without the game's pointer
+    int tipX_ = 0, tipY_ = 0;
+    bool green_ = false;
+
+public:
+    MouseHand() = default;
 };
 
 }  // namespace rh

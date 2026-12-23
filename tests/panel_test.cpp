@@ -368,10 +368,6 @@ void mouse() {
         else if (s.ourWindow || !s.gameHand) check(c.arrow, what + ": nobody's hand to be seen");
         else check((c.hand == C::Game) == (s.inPicture && s.reached), what + ": the arrow where the game's can't go");
     }
-    PointerFollower f;
-    bool follows = f.see(1, 1, 1, 1);
-    for (int k = 0; k < 12; ++k) follows &= f.see(1, 1, 2 + k, 1);  // it trails a little
-    check(follows && !f.see(1, 1, 20, 1) && f.see(20, 1, 20, 1), "held by the game, and let go again");
 }
 
 // ---- the real game ----
@@ -384,7 +380,8 @@ struct SimClock : recomp::Clock {
 };
 
 // A frame of any shape, drawn from the game's screen with its pointer on it and from
-// the one without it plus what was lifted off: the same, or F8 would show it.
+// the one without it plus what was lifted off: both must be the same. (Both by today's
+// code: this doesn't compare with the pictures of older builds.)
 struct BothWays {
     int width;
     bool hidden;  // the panel, for the pad's view
@@ -407,7 +404,7 @@ struct BothWays {
         if (hidden && width == W && now.liveView())
             for (int k = 0; k < W * H; ++k)
                 if (k % W < 64) a[size_t(k)] = b[size_t(k)] = 0;
-        check(a == b, "the classic picture is as it always was, " + std::to_string(width) + " wide");
+        check(a == b, "the pointer lifted and put back changes nothing in the classic picture, " + std::to_string(width) + " wide");
     }
 };
 
@@ -592,13 +589,176 @@ void play(const char* data) {
     check(awayWorst <= 2 && greens > 0 && greens == armeds, "a green hand while an icon waits for a target, and only then");
     for (int i = 0; i < 18; ++i)
         check(states[i][0] > 0 && states[i][2] > 0, "seen hidden and ready: " + icon(i));
-    for (const auto& shape : shapes) check(shape->compared > 100, "the classic picture was compared");
+    for (const auto& shape : shapes) check(shape->compared > 100, "the picture with the pointer lifted and put back was compared");
     int reds = 0, greys = 0;
     for (const auto& of : states) {
         greys += of[1] > 0;
         reds += of[3] > 0;
     }
     check(reds >= 6 && greys >= 1 && levels[0] > 0 && levels[24] > 0, "pressed and recovering ones, and the bar at both ends");
+}
+
+// The hand on its way through the real game, as original.cpp does it, from the first
+// frame of a new game, again after a restart, on to the live view and the map. The mouse
+// is moved once, in the first frame, and later on now and then.
+void handInGame(const char* data) {
+    const DataDir dir(data);
+    const Picture art = loadPicture(dir, "SCREEN.GFX");
+    MouseHand hand;
+    int mapFrames = 0, blinks = 0, lost = 0;
+    for (const bool ours : {true, false})
+        for (int start = 0; start < 2; ++start) {
+            const std::string what = std::string(ours ? "our hand" : "the game's hand") + (start ? ", restarted: " : ": ");
+            const bool whole = start == 1 && ours;  // on to the map; the others only to the live view
+            SimClock clock;
+            recomp::MachineOptions options;
+            options.sound = false;
+            options.clock = &clock;
+            PointerLifter lifter;
+            PanelWatch watch;
+            Widescreen wide(art);
+            Widescreen::Layout layout;
+            const int W2 = 384;
+            double x = 700, y = 500;  // canvas: over the view, or a picture in the middle
+            if (start) hand.restarted();
+            else hand = MouseHand();
+            int frame = 0, live = 0, freeAt = -1, wrong = 0, wrongRun = 0, worst = 0, arrows = 0, seen = 0;
+            bool handBefore = false, pressed = false;
+            auto frontend = [&](Machine& m) {
+                ++frame;
+                if (!start && frame == 1) hand.setInUse(true);
+                if (freeAt > 0 && frame % 400 == 0) {
+                    x = 550 + frame % 900;
+                    y = 100 + frame % 700;
+                }
+                const bool holds = !whole && live > 200;  // its handler is busy, and won't hear of the mouse
+                if (holds) {
+                    m.setByte(0x3EFF, 1);
+                    x = 900;
+                }
+                const bool moved = hand.send(m, layout, x, y);
+                bool press = false, release = false;
+                if (!wide.liveView() && m.ds8(0x6708) == 0) press = frame % 60 == 0;  // through the title
+                if (freeAt > 0 && frame == freeAt + 60) m.keyEvent(0x38, true);  // Alt 4 7 2: every icon
+                for (int k = 0; k < 3; ++k)
+                    if (freeAt > 0 && frame == freeAt + 90 + 30 * k) {
+                        static const uint8_t codes[] = {0x05, 0x08, 0x03};
+                        m.keyEvent(codes[k], true);
+                        m.keyEvent(codes[k], false);
+                    }
+                if (freeAt > 0 && frame == freeAt + 180) m.keyEvent(0x38, false);
+                if (freeAt > 0 && frame > freeAt + 300 && frame % 300 == 0 && m.ds8(0x6708) == 0) {
+                    m.queueClick(44, 120, true);  // the crystal ball
+                    m.queueClick(44, 120, false);
+                }
+                if (pressed && !press) release = true;
+                pressed = press;
+                m.mouse().left = press;
+                if (moved || press || release) m.mouseChanged(moved, press, release, false, false);
+
+                const uint8_t* const ds = m.memory() + Machine::CODE_SEG * 16;
+                const uint32_t at = uint32_t(m.ds16(0x2174)) * 16 + m.ds16(0x2172);
+                Bytes8 screen(m.vram(), m.vram() + W * H);
+                const GamePointer p = lifter.lift(ds, at ? m.memory() + at : nullptr, screen.data());
+                const PanelState s = watch.read(ds, screen.data());
+                layout = wide.prepare(m, screen.data(), W2, 1.0f / 60, lifter.lifted());
+                MouseHand::Frame f;
+                f.handArt = ours;
+                f.canvasX = x;
+                f.canvasY = y;
+                const PointerChoice c = hand.choose(m, layout, p, f);
+                if (wide.liveView()) ++live;
+                if (freeAt < 0 && live > 0 && s.icon[17] == PanelState::Ready) freeAt = frame;
+                mapFrames += whole && m.ds8(0x6708) == 1 && p.shown;
+                // Whenever the game has shown its pointer for a while, a hand is at the mouse.
+                // (From one frame to the next it trails, and for a few the picture is changing.)
+                seen += p.shown;
+                const MouseSpot spot = mouseSpot(layout, x, y);
+                // Before the game asks for the mouse, its hand is somewhere and the arrow shows.
+                const bool good = ours ? c.hand == PointerChoice::AtMouse && !c.arrow
+                                       : c.arrow || (p.x == spot.gameX && p.y == spot.gameY);
+                if (holds) {
+                    if (live == 280) check(c.hand == (ours ? PointerChoice::AtGame : PointerChoice::Game), what + "held");
+                    if (live == 280 && ours) check(hand.tipX() / 5 == layout.fromOriginalX(p.x + 5), what + "held: where it is");
+                } else {
+                    wrongRun = p.shown && !good ? wrongRun + 1 : 0;
+                    wrong += p.shown && !good;
+                }
+                worst = std::max(worst, wrongRun);
+                // And the arrow doesn't come for a moment between two hands.
+                if (c.arrow) {
+                    ++arrows;
+                } else {
+                    if (handBefore && arrows > 0 && arrows < 4) ++blinks;
+                    arrows = 0;
+                    handBefore = true;
+                }
+                if (whole ? mapFrames > 600 || frame > 12000 : live > 300 || frame > 6000) m.requestQuit();
+            };
+            Machine machine(dir, "panel_test_saves", 'E', frontend, options);
+            machine.run();
+            if (worst > 3) std::printf("%s%d frames, %d at a stretch, of %d\n", what.c_str(), wrong, worst, seen);
+            check(seen > 300 && live > 0, what + "it was seen");
+            check(worst <= 3, what + "at the mouse");
+            lost += wrong;
+        }
+    std::printf("hand: %d frames on the map, not at the mouse in %d, %d flashes of the arrow\n", mapFrames, lost, blinks);
+    check(mapFrames > 600, "the map was reached");
+    check(blinks == 0, "the arrow doesn't flash between two hands");
+}
+
+// What can't be had from the game at will: it takes its pointer away for a moment or for good.
+void handAlone(Machine& m) {
+    auto word = [&](uint16_t at, int v) { m.setByte(at, uint8_t(v)); m.setByte(uint16_t(at + 1), uint8_t(v >> 8)); };
+    Widescreen::Layout l;
+    l.world = true;
+    l.width = 384;
+    l.viewX = 96;
+    using C = PointerChoice;
+    for (const bool ours : {true, false}) {
+        const std::string what = ours ? "our hand: " : "the game's hand: ";
+        word(0x52C4, 1);
+        word(0x52C6, 1);
+        MouseHand hand;
+        hand.setInUse(true);
+        MouseHand::Frame f;
+        f.handArt = ours;
+        f.canvasX = 1000;
+        f.canvasY = 600;
+        GamePointer p;
+        p.shown = p.green = true;
+        const C::Hand shown = ours ? C::AtMouse : C::Game;
+        check(hand.send(m, l, f.canvasX, f.canvasY), what + "sent");
+        const MouseSpot spot = mouseSpot(l, f.canvasX, f.canvasY);
+        auto take = [&] { word(0x52C4, p.x = m.mouse().x); word(0x52C6, p.y = m.mouse().y); };
+        check(hand.send(m, l, f.canvasX, f.canvasY), what + "sent again while the game hasn't taken it");
+        take();
+        check(p.x == spot.gameX && !hand.send(m, l, f.canvasX, f.canvasY), what + "and no more once it has");
+        if (!m.takesMouse() && !ours) {
+            check(hand.choose(m, l, p, f).arrow, what + "not listening: the arrow");
+            continue;
+        }
+        check(hand.choose(m, l, p, f).hand == shown && hand.green(), what + "there");
+        const GamePointer none;
+        for (int k = 0; k < 3; ++k) {
+            const C c = hand.choose(m, l, none, f);
+            check(!c.arrow && c.hand == shown && hand.green(), what + "away for a moment: no arrow, the same colour");
+        }
+        check(hand.choose(m, l, none, f).arrow, what + "away for good: the arrow");
+        check(!hand.choose(m, l, p, f).arrow, what + "and there again");
+        f.padInUse = f.padView = true;
+        check(!hand.choose(m, l, none, f).arrow && hand.choose(m, l, none, f).hand == C::None, what + "the pad: neither");
+        f.padInUse = f.padView = false;
+        word(0x52C4, p.x = 200);
+        C c;
+        for (int k = 0; k < 20; ++k) c = hand.choose(m, l, p, f);
+        if (m.takesMouse()) check(c.hand == (ours ? C::AtGame : C::Game), what + "held");
+        else check(ours ? c.hand == C::AtMouse : c.arrow, what + "the game hasn't asked for the mouse yet: it isn't held");
+        hand.setInUse(false);
+        check(!hand.send(m, l, 0, 0) && hand.choose(m, l, p, f).hand == (ours ? C::AtGame : C::Game),
+              what + "the pad or a script has it: where the game has it");
+        if (ours) check(hand.tipX() == (200 + 5 - 64 + 96) * 5 && hand.tipY() == (p.y + 1) * 6, what + "its fingertip");
+    }
 }
 
 }  // namespace
@@ -608,7 +768,23 @@ int main(int argc, char** argv) {
     panelState();
     lists();
     mouse();
-    if (argc > 1) play(argv[1]);
+    if (argc > 1) {
+        SimClock clock;
+        recomp::MachineOptions options;
+        options.sound = false;
+        options.clock = &clock;
+        int before = 0, after = 0;
+        Machine machine(DataDir(argv[1]), "panel_test_saves", 'E', [&](Machine& m) {
+            if (m.takesMouse() ? after : before) return;
+            ++(m.takesMouse() ? after : before);
+            handAlone(m);
+            if (after) m.requestQuit();
+        }, options);
+        machine.run();
+        check(before && after, "looked at before and after the game asks for the mouse");
+        handInGame(argv[1]);
+        play(argv[1]);
+    }
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

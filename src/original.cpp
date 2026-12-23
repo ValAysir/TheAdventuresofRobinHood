@@ -230,11 +230,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     std::vector<uint8_t> uiOnBlack, uiOnWhite, uiMask;  // the UI layer, see drawStage
     bool statusUp = false;  // the status screen (Robin's portrait) is showing
     std::vector<uint8_t> screen320(Video::W * Video::H);  // the game's screen, without its pointer
-    // The mouse, while it was used last. Tests' scripts put the game's pointer somewhere without it.
-    struct { bool used = false; int wx = 0, wy = 0; } mouseAt;
-    int sentX = 160, sentY = 100;  // where the game was told its pointer is, before this frame
-    PointerFollower follower;
-    PointerChoice hand;            // of this frame
+    MouseHand mouseHand;
+    SDL_Point mouseAt{0, 0};  // in the window
+    PointerChoice hand;       // of this frame
     PointerLifter lifter;
     GamePointer pointer;
     PanelWatch panelWatch;
@@ -413,30 +411,20 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     // Which pointer this frame has, and the system's arrow with it.
     auto pickPointer = [&](const recomp::Machine* m) {
-        PointerScene s;
-        s.focused = opt.headless || (SDL_GetWindowFlags(video.window()) & SDL_WINDOW_INPUT_FOCUS) != 0;
-        s.loading = loading || !m;
+        hand = PointerChoice();  // the arrow, while loading
         if (m) {
-            s.ourWindow = menu.isOpen() || newGamePrompt;
-            s.padInUse = scheme.active();
-            // With the pad's view it is parked where the panel was.
-            const int tipX = pointer.x + GamePointer::TIP_X;
-            s.gameHand = pointer.shown && layout.fromOriginalX(tipX) >= 0 &&
-                         !(hudShown(*m) && wide.liveView() && tipX < 64);
-            s.handArt = stage && stage->ok() && uiLayer && uiLayer->on(UiGroup::Pointer);
-            s.gameFollows = follower.see(m->ds16(0x52C4), m->ds16(0x52C6), sentX, sentY) && mouseAt.used;
-            if (mouseAt.used) {
-                double cx, cy;
-                video.windowToCanvas(mouseAt.wx, mouseAt.wy, cx, cy);
-                const MouseSpot spot = mouseSpot(layout, cx, cy);
-                const bool inWindow = opt.headless || (SDL_GetWindowFlags(video.window()) & SDL_WINDOW_MOUSE_FOCUS) != 0;
-                s.inPicture = inWindow && spot.inPicture;
-                s.reached = spot.reached;
-            } else {
-                s.inPicture = !s.ourWindow;  // nobody knows where it is
-            }
+            MouseHand::Frame f;
+            const Uint32 flags = opt.headless ? SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS
+                                              : SDL_GetWindowFlags(video.window());
+            f.focused = (flags & SDL_WINDOW_INPUT_FOCUS) != 0;
+            f.inWindow = (flags & SDL_WINDOW_MOUSE_FOCUS) != 0;
+            f.ourWindow = menu.isOpen() || newGamePrompt;
+            f.padInUse = scheme.active();
+            f.padView = hudShown(*m) && wide.liveView();
+            f.handArt = stage && stage->ok() && uiLayer && uiLayer->on(UiGroup::Pointer);
+            video.windowToCanvas(mouseAt.x, mouseAt.y, f.canvasX, f.canvasY);
+            hand = mouseHand.choose(*m, layout, pointer, f);
         }
-        hand = choosePointer(s);
         if (hand.arrow) wide.dropPointer();
         const int arrow = hand.arrow ? SDL_ENABLE : SDL_DISABLE;
         if (SDL_ShowCursor(SDL_QUERY) != arrow) SDL_ShowCursor(arrow);
@@ -467,16 +455,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             }
         }
         state.pointer.shown = hand.hand == PointerChoice::AtGame || hand.hand == PointerChoice::AtMouse;
-        state.pointer.green = pointer.green && !menu.isOpen() && !newGamePrompt;
-        if (hand.hand == PointerChoice::AtGame) {
-            state.pointer.x = layout.fromOriginalX(pointer.x + GamePointer::TIP_X) * SX;
-            state.pointer.y = (pointer.y + GamePointer::TIP_Y) * SY;
-        } else if (state.pointer.shown) {
-            double cx, cy;
-            video.windowToCanvas(mouseAt.wx, mouseAt.wy, cx, cy);
-            state.pointer.x = int(cx);
-            state.pointer.y = int(cy);
-        }
+        state.pointer.green = mouseHand.green() && !menu.isOpen() && !newGamePrompt;
+        state.pointer.x = mouseHand.tipX();
+        state.pointer.y = mouseHand.tipY();
         if (opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
             !ControllerScheme::mapMode(m))
             state.date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
@@ -686,7 +667,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
 
     // The mouse is at this point of the window, and was used last.
     auto mouseMoved = [&](int wx, int wy) {
-        mouseAt = {true, wx, wy};
+        mouseAt = {wx, wy};
+        mouseHand.setInUse(true);
         scheme.mouseUsed();
         pad.parked = false;
     };
@@ -729,8 +711,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                     break;
                 }
                 case SDL_MOUSEMOTION: {
-                    if (loading) mouseAt = {true, e.motion.x, e.motion.y};
-                    else mouseMoved(e.motion.x, e.motion.y);
+                    mouseMoved(e.motion.x, e.motion.y);  // the game hears of it once it has loaded
                     break;
                 }
                 case SDL_MOUSEBUTTONDOWN:
@@ -765,19 +746,14 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             if (s.frame == frameNo && s.cmd == "mouse") mouseMoved(std::atoi(s.a.c_str()), std::atoi(s.b.c_str()));
         // Tell the game where the mouse is now, also when the picture under it has
         // changed: window -> canvas -> the game's 320x200 screen.
-        sentX = std::clamp(mouse.x, 0, 304);
-        sentY = std::clamp(mouse.y, 0, 184);
-        if (mouseAt.used && !loading) {
+        if (!loading) {
             double cx, cy;
-            video.windowToCanvas(mouseAt.wx, mouseAt.wy, cx, cy);
-            const MouseSpot spot = mouseSpot(layout, cx, cy);
-            if (spot.gameX != mouse.x || spot.gameY != mouse.y) {
-                mouse.x = spot.gameX;
-                mouse.y = spot.gameY;
-                moved = true;
+            video.windowToCanvas(mouseAt.x, mouseAt.y, cx, cy);
+            moved = mouseHand.send(m, layout, cx, cy) || moved;
+            if (mouseHand.inUse()) {
+                pad.fx = float(mouse.x);
+                pad.fy = float(mouse.y);
             }
-            pad.fx = float(mouse.x);
-            pad.fy = float(mouse.y);
         }
         static const bool watchRobin = std::getenv("RH_WATCH_ROBIN") != nullptr;
         if (watchRobin) {  // diagnostics: Robin's facing/position/animation whenever they change
@@ -809,7 +785,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 pad.fx = float(mouse.x);
                 pad.fy = float(mouse.y);
                 moved = true;
-                mouseAt.used = false;
+                mouseHand.setInUse(false);
                 scheme.mouseUsed();
                 pad.parked = false;
                 if (s.cmd == "click") { mouse.left = true; ld = true; pendingUps.push_back({frameNo + 4, 1}); }
@@ -1054,7 +1030,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             // Crystal-ball map: the left stick moves the game's pointer, A picks
             // the place, B leaves (the game leaves on any key).
             const float vx = shape(ps.lx) * 220.f, vy = shape(ps.ly) * 160.f;
-            if (!pad.inMap && mouseAt.used) {  // the mouse is where it is
+            if (!pad.inMap && mouseHand.inUse()) {  // the mouse is where it is
                 pad.inMap = true;
             } else if (!pad.inMap) {  // start in the middle of the map
                 pad.fx = 128;
@@ -1065,6 +1041,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 pad.inMap = true;
             }
             if (vx != 0 || vy != 0) {
+                mouseHand.setInUse(false);  // however gently the stick is pushed
                 pad.fx = std::clamp(pad.fx + vx * dt, 0.f, 319.f);
                 pad.fy = std::clamp(pad.fy + vy * dt, 0.f, 199.f);
                 if (int(pad.fx) != mouse.x || int(pad.fy) != mouse.y) {
@@ -1099,7 +1076,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (ps.back && !backPrev && canQuickSave()) saveRequest = QUICK;
         backPrev = ps.back;
         scheme.update(m, ps, dt);
-        if (scheme.active()) mouseAt.used = false;
+        if (scheme.active()) mouseHand.setInUse(false);
         if (moved || ld || lu || rd || ru) m.mouseChanged(moved, ld, lu, rd, ru);
 
         showFrame(m, true);
@@ -1152,6 +1129,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 uiLayer->prepare();
             }
             lifter.reset();
+            mouseHand.restarted();
             panelWatch.reset();
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);

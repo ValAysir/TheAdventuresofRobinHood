@@ -63,11 +63,11 @@ public:
     // In place of draw(), for what has no scene (4:3, the status screen, pictures):
     // a finished frame, width x 200 palette colours, on the same kind of canvas.
     SDL_Texture* drawFrame(const uint8_t* frame, int width, const Palette& pal);
-    // What the game drew itself (Widescreen::overlays) once more over a part of
+    // What the game drew itself (Widescreen::onTop) once more over a part of
     // the last canvas, after something else was drawn there. part: original pixels.
     // False if the driver failed: the canvas is gone.
     bool drawOver(const SDL_Rect& part, const std::vector<int16_t>& overlays, const Palette& pal);
-    // The same for a few pixels of the frame (Widescreen::pointer).
+    // The same for a few pixels of the frame (the pointer's, Widescreen::onTop).
     bool drawPixels(const std::vector<ScreenPixel>& pixels, const Palette& pal);
     // How bright each channel of the palette is beside the usual one, 255 = as bright
     // or brighter. The game fades by its palette, which full-colour art doesn't use.
