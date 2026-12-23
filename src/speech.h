@@ -15,7 +15,7 @@ struct Speech {
     std::string words;               // the whole message, also what the game cut off; UTF-8
     std::vector<std::string> lines;  // as the game shows it: at most two
     int speaker = -1;                // a character; -1 is nobody, as under a story picture
-    uint32_t serial = 0;             // another one each time something is said, the same words too
+    uint32_t serial = 0;             // another one for other words, or for the same after a gap
 };
 
 // The game's letters (one of its 4x8 glyphs per byte) in UTF-8. Bytes that no message has give '?'.

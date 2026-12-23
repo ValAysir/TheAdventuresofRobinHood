@@ -175,11 +175,39 @@ private:
     bool walked_ = false;
 };
 
+// The controller's choice of target: the nearest, also with somebody absurdly far away.
+void nearest(const DataDir& dir) {
+    SimClock clock;
+    recomp::MachineOptions options;
+    options.sound = false;
+    options.clock = &clock;
+    Machine m(dir, "opening_test_saves", 'E', [](Machine&) {}, options);
+    auto word = [&](int at, int value) {
+        m.setByte(uint16_t(at), uint8_t(value));
+        m.setByte(uint16_t(at + 1), uint8_t(value >> 8));
+    };
+    word(0x0007, 3);
+    word(0x0004, 0);
+    m.setByte(0x6708, 0);  // not on the map
+    const int places[3] = {0, 60000, 100};
+    for (int who = 0; who < 3; ++who) {
+        word(0x0009 + 2 * who, places[who]);
+        word(0x0059 + 2 * who, places[who]);
+        word(0x0261 + 2 * who, 1);
+        m.setByte(uint16_t(0x5973 + who), 1);
+        m.setByte(uint16_t(0x59C3 + who), uint8_t(10 * who));
+    }
+    ControllerScheme scheme;
+    scheme.update(m, PadState(), 0.01f);
+    check(scheme.target() == 2, "the nearest target, not " + std::to_string(scheme.target()));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) { std::puts("usage: opening_test DATA_DIR"); return 2; }
     const DataDir dir(argv[1]);
+    nearest(dir);
     const double RATE = 50.0 / 11;  // updates a second
 
     auto make = [](const char* name) { Plan p; p.name = name; return p; };

@@ -114,9 +114,10 @@ int ControllerScheme::nearestTarget(const recomp::Machine& m) const {
     if (t.empty()) return -1;
     const int p = m.ds16(PLAYER);
     const int px = m.ds16(uint16_t(CHAR_X + 2 * p)), py = m.ds16(uint16_t(CHAR_Y + 2 * p));
-    int best = t[0], bestD = 1 << 30;
+    int best = t[0];
+    int64_t bestD = INT64_MAX;
     for (int c : t) {
-        const int dx = m.ds16(uint16_t(CHAR_X + 2 * c)) - px, dy = m.ds16(uint16_t(CHAR_Y + 2 * c)) - py;
+        const int64_t dx = m.ds16(uint16_t(CHAR_X + 2 * c)) - px, dy = m.ds16(uint16_t(CHAR_Y + 2 * c)) - py;
         if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = c; }
     }
     return best;

@@ -49,7 +49,8 @@ void madeUp() {
     check(!readStatus(ds.data(), screen.data(), pause).shown, "no picture is up");
     ds[0x2209] = 1;
     StatusScreen s = readStatus(ds.data(), screen.data(), pause);
-    check(s.shown && std::all_of(s.bars.begin(), s.bars.end(), [](const auto& b) { return b.width == 0; }), "up, without bars yet");
+    check(s.shown && std::all_of(s.bars.begin(), s.bars.end(), [](const auto& b) { return b.width == 0; }),
+          "up, without bars yet");
     check(!readStatus(ds.data(), screen.data(), Picture()).shown, "PAUSE.GFX is missing");
     for (const int n : {0, 1, 2, 34, 35, 36, 37, 69, 70}) {
         screen.assign(pause.pixels.begin(), pause.pixels.end());
@@ -63,7 +64,8 @@ void madeUp() {
     for (const auto& [x, y] : {std::pair{0, 0}, {319, 199}, {130, 71}, {130, 76}, {123, 72}, {200, 100}}) {
         Screen other = screen;
         other[size_t(y * W + x)] = 2;
-        check(!readStatus(ds.data(), other.data(), pause).shown, "something else is on it, at " + std::to_string(x) + ", " + std::to_string(y));
+        check(!readStatus(ds.data(), other.data(), pause).shown,
+              "something else is on it, at " + std::to_string(x) + ", " + std::to_string(y));
     }
     screen[size_t(TOPS[2] * W + 130)] = 3;
     check(!readStatus(ds.data(), screen.data(), pause).shown, "or in a bar");
@@ -82,22 +84,26 @@ void placed() {
             }
             UiList list;
             addStatus(list, canvasW, s);
-            check(list.size() == 2 + BARS && list[0].kind == UiItem::Fill && list[0].opacity == 1 && list[0].at.w == canvasW &&
-                      list[0].at.h == 1200, at + "black behind it, everywhere");
-            check(list[1].name == "status" && list[1].at.x == left && list[1].at.y == 0 && list[1].at.w == 1600 && list[1].at.h == 1200,
+            check(list.size() == 2 + BARS && list[0].kind == UiItem::Fill && list[0].opacity == 1 &&
+                  list[0].at.w == canvasW && list[0].at.h == 1200, at + "black behind it, everywhere");
+            check(list[1].name == "status" && list[1].at.x == left && list[1].at.y == 0 && list[1].at.w == 1600 &&
+                  list[1].at.h == 1200,
                   at + "the sheet where the game has its screen");
             for (int i = 0; i < BARS; ++i) {
                 const UiItem& item = list[size_t(2 + i)];
                 const std::string what = at + "bar " + std::to_string(i + 1) + " of " + std::to_string(n);
                 const int x = item.at.x - left, end = x + item.at.w, top = 426 + 138 * i;
-                check(item.name == "status-bar" && item.kind == UiItem::Plate && item.at.y == top && item.at.h == 36, what + ": its row");
+                check(item.name == "status-bar" && item.kind == UiItem::Plate && item.at.y == top && item.at.h == 36,
+                      what + ": its row");
                 check(x >= 620 && end <= 975, what + ": inside its frame");
                 const Bar b = drawnBar(i, i < 3 ? n : std::min(n, 70));
                 check(item.at.w == std::min(b.width * 5, 355), what + ": as long as the game's");
                 if (i < 3) check(x == 620, what + ": from the left");
                 else check(n >= 35 ? x == 797 : end == 797, what + ": from the middle, the right way");
                 // No more than a pixel and a half of the game's away from it.
-                if (n <= 70) check(std::abs(x - b.from * 5) <= 7 && std::abs(end - (b.from + b.width) * 5) <= 7, what + ": where the game has it");
+                if (n <= 70)
+                    check(std::abs(x - b.from * 5) <= 7 && std::abs(end - (b.from + b.width) * 5) <= 7,
+                          what + ": where the game has it");
             }
         }
         for (int k = 0; k < 3; ++k) {
@@ -110,13 +116,15 @@ void placed() {
             const StatusButton& b = STATUS_BUTTONS[k];
             check(list.size() == 3 && list.back().name == "status-on", at + "no bars yet, one button marked");
             check(std::abs(mark.x - left - b.x0 * 5) <= 10 && std::abs(mark.x + mark.w - left - b.x1 * 5) <= 10 &&
-                      std::abs(mark.y - b.y0 * 6) <= 10 && std::abs(mark.y + mark.h - b.y1 * 6) <= 10, at + "round what a click reaches");
+                      std::abs(mark.y - b.y0 * 6) <= 10 && std::abs(mark.y + mark.h - b.y1 * 6) <= 10,
+                      at + "round what a click reaches");
         }
     }
     const int areas[3][4] = {{118, 4, 146, 52}, {149, 4, 176, 52}, {180, 4, 202, 52}};
     for (int k = 0; k < 3; ++k) {
         const StatusButton& b = STATUS_BUTTONS[k];
-        check(b.x0 == areas[k][0] && b.y0 == areas[k][1] && b.x1 == areas[k][2] && b.y1 == areas[k][3], "the click areas are as ever");
+        check(b.x0 == areas[k][0] && b.y0 == areas[k][1] && b.x1 == areas[k][2] && b.y1 == areas[k][3],
+              "the click areas are as ever");
     }
 }
 
@@ -139,13 +147,18 @@ void play(const char* data) {
     std::mt19937 dice(5);
     // Rule 17: the character and attribute of each bar, and what of it fills the 70 columns.
     struct Source { int who, attribute, whole; };
-    static const Source sources[BARS] = {{3, 14, 255}, {3, 21, 40}, {3, 13, 200}, {3, 20, 255}, {3, 16, 255}, {1, 20, 255}};
+    static const Source sources[BARS] = {{3, 14, 255}, {3, 21, 40}, {3, 13, 200}, {3, 20, 255}, {3, 16, 255},
+                                         {1, 20, 255}};
     static const int values[] = {0, 1, 3, 4, 126, 127, 128, 129, 131, 132, 200, 251, 254, 255};
-    int frame = 0, freeAt = -1, screens = 0, seen = 0, wrong = 0, emptyNow = 0, emptyWorst = 0, late = 0, lateNow = 0, lateWorst = 0, false_ = 0;
-    int want[BARS] = {};
-    bool wasShown = false;
+    int frame = 0, freeAt = -1, screens = 0, seen = 0, wrong = 0, emptyNow = 0, emptyWorst = 0, late = 0, lateNow = 0,
+        lateWorst = 0, false_ = 0, gaps = 0;
+    // As it was before the screen, and as its bars appear: Robin's heart can change in between.
+    int want[BARS] = {}, drawn[BARS] = {};
+    bool known[BARS] = {};  // drawn is
+    bool wasShown = false, openedUp = false;
     auto key = [](Machine& m, uint8_t code) { m.keyEvent(code, true); m.keyEvent(code, false); };
     auto address = [](const Source& s) { return uint16_t(0x0FD1 + 32 * s.who + s.attribute); };
+    auto attribute = [&](const uint8_t* ds, const Source& s) { return ds[address(s)] * 70 / s.whole; };
     auto frontend = [&](Machine& m) {
         ++frame;
         const uint8_t* const ds = m.memory() + Machine::CODE_SEG * 16;
@@ -162,15 +175,23 @@ void play(const char* data) {
         false_ += s.shown && !up;
         lateNow = up && !s.shown ? lateNow + 1 : 0;
         late += lateNow > 0;
+        // Only until it is first shown, or in the dark.
+        openedUp = up && (openedUp || s.shown);
+        const Palette pal = m.palette();
+        const bool dark = std::all_of(pal.rgb.begin(), pal.rgb.end(), [](uint8_t c) { return c == 0; });
+        gaps += openedUp && !s.shown && !dark;
         lateWorst = std::max(lateWorst, lateNow);
         if (s.shown) {
             ++seen;
             bool good = true, empty = false;
             for (int i = 0; i < BARS; ++i) {
-                const Bar b2 = drawnBar(i, want[i]);
                 const StatusScreen::Bar& bar = s.bars[size_t(i)];
                 empty |= bar.width == 0;  // the game fades the screen in before it draws them
-                good &= bar.width == 0 || (bar.from == b2.from && bar.width == b2.width);
+                if (bar.width == 0) continue;
+                if (!known[i]) drawn[i] = attribute(ds, sources[i]);
+                known[i] = true;
+                const auto is = [&](Bar b2) { return bar.from == b2.from && bar.width == b2.width; };
+                good &= is(drawnBar(i, want[i])) || is(drawnBar(i, drawn[i]));
             }
             emptyNow = empty ? emptyNow + 1 : 0;
             emptyWorst = std::max(emptyWorst, emptyNow);
@@ -202,19 +223,21 @@ void play(const char* data) {
                 key(m, 0x19);  // P
             }
             if (!s.shown)  // the game reads them as it opens the screen
-                for (int i = 0; i < BARS; ++i) want[i] = ds[address(sources[i])] * 70 / sources[i].whole;
+                for (int i = 0; i < BARS; ++i) want[i] = attribute(ds, sources[i]), known[i] = false;
         }
         if (screens >= 80 || (freeAt >= 0 ? frame > freeAt + 40000 : frame > 20000)) m.requestQuit();
     };
     Machine machine(dir, "uistatus_test_saves", 'E', frontend, options);
     machine.run();
-    std::printf("%d screens in %d frames, %d of them with other bars than memory has; up but not whole for %d frames, %d at a stretch\n",
+    std::printf("%d screens in %d frames, %d of them with other bars than memory has; "
+                "up but not whole for %d frames, %d at a stretch\n",
                 screens, seen, wrong, late, lateWorst);
     check(screens >= 80 && seen > 1000, "the screen was opened often enough");
     check(emptyWorst <= 2, "and they are there at once");
     check(wrong == 0, "the bars are what the rules make of the attributes");
     check(false_ == 0, "never taken for up when it isn't");
     check(lateWorst <= 1, "there as soon as the buttons are, whatever the pointer does");
+    check(gaps == 0, "and from then on until it is dark");
 }
 
 }  // namespace

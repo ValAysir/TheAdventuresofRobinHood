@@ -1,6 +1,7 @@
 #include "speech.h"
 
 #include <algorithm>
+#include <cstddef>
 
 namespace rh {
 
@@ -9,6 +10,7 @@ namespace {
 constexpr uint32_t DS = 0x800;  // the game's data segment, linear
 constexpr uint32_t MEMORY = 0x110000;  // the machine's, all a far pointer can reach
 // A sound file has at most 386 messages of 7 wordings of 134 letters: more is damaged data.
+// LONGEST is of the letters, and of the bytes read for them: words can be empty.
 constexpr size_t LONGEST = 1024;
 constexpr int MOST_WORDINGS = 32, MOST_MESSAGES = 1024;
 constexpr int FONT_SIZE = 256 * 32;
@@ -36,7 +38,7 @@ void unpack(const uint8_t* mem, uint8_t value, std::string& out) {
     }
     // FF is the first of a list of words and pieces of words, with '|' after each.
     const uint8_t* p = mem + DS + word(mem, WORDS);
-    const uint8_t* const end = mem + DS + 0xFFFF;
+    const uint8_t* const end = p + std::min<ptrdiff_t>(LONGEST, mem + DS + 0xFFFF - p);  // the list has 404 bytes
     for (int skip = 0xFF - value; skip > 0 && p < end; --skip)
         while (p < end && *p++ != speechformat::BREAK) {}
     while (p < end && *p != speechformat::BREAK && out.size() < LONGEST) out += char(*p++);
@@ -148,13 +150,14 @@ std::vector<std::string> wordings(const uint8_t* mem, int message) {
     more = std::min(more, MOST_WORDINGS - 1);
     for (; more >= 0 && p < end; --more) {
         std::string glyphs;
-        while (p < end && *p && *p != ']' && glyphs.size() < LONGEST) {
+        const uint8_t* const stop = p + std::min<ptrdiff_t>(LONGEST, end - p);
+        while (p < stop && *p && *p != ']' && glyphs.size() < LONGEST) {
             if (*p != '@') {
                 unpack(mem, *p++, glyphs);
                 continue;
             }
             // "@#" is a number, "@" with anything else is left out. No message has either.
-            if (++p == end) break;
+            if (++p == stop) break;
             if (*p == '#') glyphs += std::to_string(mem[DS + NUMBER]);
             if (*p) ++p;
         }
