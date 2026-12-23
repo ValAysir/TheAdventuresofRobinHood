@@ -138,7 +138,10 @@ position, the armed flag, icon states, map mode, the target and the characters i
 ## Art packs
 
 F8 switches between the pack's art and the original while playing (`docs/ART-PACKS.md`). It does
-nothing without a pack, and the pack shows only on the widescreen live view.
+nothing without a pack. The world's art shows only on the widescreen live view, the interface's (`ui/`)
+at 4:3 and on the status screen too. The interface is a list of items in canvas pixels (`src/uilist.h`),
+painted over the finished canvas (`src/uidraw.h`), a group at a time (`src/uiart.h`); what the game drew itself
+(speech, pointer) is then put back over the calendar and notices (`SceneDraw::drawOver`).
 
 ## Saving (`src/saves.cpp`, `src/savemenu.cpp`, `src/original.cpp`)
 

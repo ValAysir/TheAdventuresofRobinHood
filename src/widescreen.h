@@ -75,6 +75,8 @@ public:
     // drew over the view or its frame) inside a rectangle of `out`, after the
     // port drew something there: the game's messages stay on top.
     void restoreOverlays(uint8_t* out, int x0, int y0, int w, int h) const;
+    // The same pixels: width x 200 of the last prepare, -1 = the game drew nothing there.
+    const std::vector<int16_t>& overlays() const { return overlay_; }
     // The last prepare saw the game's live view (gameplay), at any width.
     bool liveView() const { return live_; }
 

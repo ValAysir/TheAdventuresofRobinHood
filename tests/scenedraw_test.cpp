@@ -119,6 +119,7 @@ public:
             inBetweens(m);
             headings(m);
             asking(m);
+            flatFrames(m);
             m.requestQuit();
         }
     }
@@ -201,6 +202,39 @@ private:
     }
 
     using Pixels = std::vector<uint32_t>;
+
+    // A finished 8-bit frame on the canvas, and the game's own overlays once more over a part of it.
+    void flatFrames(Machine& m) {
+        const Palette pal = m.palette();
+        const auto argb = argbColours(pal);
+        for (const int w : {320, 640, WIDTH}) {
+            std::vector<uint8_t> frame(size_t(w) * H);
+            for (size_t k = 0; k < frame.size(); ++k) frame[k] = uint8_t(k * 7 + k / size_t(w));
+            std::vector<int16_t> overlays(frame.size(), -1);
+            for (size_t k = 0; k < frame.size(); k += 3) overlays[k] = int16_t(255 - k % 256);
+            auto differ = [&](const Pixels& got, const SDL_Rect& part) {
+                int diff = got.empty();
+                for (int y = 0; y < CANVAS_H && !got.empty(); ++y)
+                    for (int x = 0; x < w * SX; ++x) {
+                        const SDL_Point p{x / SX, y / SY};
+                        const size_t k = size_t(p.y * w + p.x);
+                        const bool over = SDL_PointInRect(&p, &part) && overlays[k] >= 0;
+                        diff += got[size_t(y * w * SX + x)] != argb[over ? size_t(overlays[k]) : frame[k]];
+                    }
+                return diff;
+            };
+            auto flat = [&] { return stage_->drawFrame(frame.data(), w, pal); };
+            check(differ(readCanvas(renderer_.get(), flat(), w * SX), {}) == 0, "a finished frame on the canvas");
+            for (const SDL_Rect part : {SDL_Rect{w - 100, 3, 95, 15}, SDL_Rect{w - 20, -5, 50, 30}}) {
+                SDL_Texture* const canvas = flat();
+                check(stage_->drawOver(part, overlays, pal), "the overlays are drawn");
+                check(differ(readCanvas(renderer_.get(), canvas, w * SX), part) == 0, "overlays in their part only");
+            }
+            stage_->devicesReset();
+        }
+        check(!stage_->drawOver({0, 0, 9, 9}, {}, pal), "no canvas, nothing to draw over");
+        check(!draw(m, pal).empty(), "and the scene again after it");
+    }
 
     // The pieces alone on the backdrop: no UI, nothing the game drew itself.
     Pixels drawBare(Machine& m, const Palette& pal, const std::vector<Piece>& pieces) {

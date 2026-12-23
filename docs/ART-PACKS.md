@@ -28,8 +28,9 @@ say where it is:
 robinhood --art-pack "path/to/my pack"
 ```
 
-The art shows in the widescreen view only. The window starts wide enough for it; a window
-dragged to the old 4:3 shape, or `--no-widescreen`, keeps the old drawing. F11 (or Alt+Enter)
+The world's art shows in the widescreen view only. The window starts wide enough for it; a window
+dragged to the old 4:3 shape keeps the old drawing of the world, but shows the interface's art
+(section 8). `--no-widescreen` keeps all of the old drawing. F11 (or Alt+Enter)
 fills the screen. While playing, **F8** switches between your art and the original.
 
 The game keeps the pictures it has read, so a changed file may not show until you close the
@@ -46,12 +47,12 @@ game and start it again.
 | `characters/side/`, `up/`, `down/` | 80 x 96 | the same two for walking straight (section 5); not in the template |
 | `icons/00.png` .. `99.png` | 80 x 96 | small pictures; used only where the game shows one in the world |
 | `backdrop.png` | 1280 x 1200 | the leafy surround behind the world |
+| `ui/` | see section 8 | the interface; not in the template |
 
 Save them as 32-bit PNGs (colour with transparency), at exactly these sizes. The names must
 keep their leading zeros. Numbers with nothing in them have no file in the template.
 
-Menus, speech, the pointer, the panel and HUD buttons, the title and other full-screen
-pictures, the map and the status screen always use the original art.
+The title and other full-screen pictures and the map always use the original art.
 
 ## 4. Painting
 
@@ -122,7 +123,7 @@ To see which changes the game really makes, let it write a list after a while of
 robinhood --script "7200:frames"
 ```
 
-The log (section 8) then has a line for each change, the most frequent first, such as
+The log (section 9) then has a line for each change, the most frequent first, such as
 `[frames] 001-002 57 Robin`: seen 57 times, and it was Robin. After his name comes `side`, `up` or
 `down` if he was walking straight, or standing after it; the numbers are still the game's own, so
 take 40 from those from behind (`041-042` is `up/001-002`). Lines without a name are everybody
@@ -224,7 +225,51 @@ when a new game starts; the game can change the map as the story goes on.
 | 58 | ground |  |
 | 59 | middle |  |
 
-## 8. When something is wrong
+## 8. The interface
+
+The folder `ui` holds a typeface and pictures for the interface, in groups. A group is used only if
+**all** its files are there and good; otherwise that part of the interface looks as in the original,
+and the log says which file was the first one wrong. Every group but the pointer needs the base
+group too. So far the game draws the **base** and **calendar** groups; it doesn't use the others yet.
+
+Pictures are 32-bit PNGs at exactly these sizes, in canvas pixels: the whole screen is 1200 high, and
+1920 wide in a 16:10 window. A **plate** is stretched to the size needed: its corners stay as drawn,
+its edges are stretched along and its middle both ways. The border is how far the corners reach.
+
+| Group | Files | Size | Plate border |
+|-------|-------|------|--------------|
+| base | `font.ttf` | TrueType | |
+| base | `slip.png`: notices, with a 10 pixel margin for the shadow | 240 x 60 | 24 |
+| calendar | `season-0.png` .. `season-3.png`: spring, summer, autumn, winter | 44 x 44 | |
+| panel | `panel.png`: the whole strip, clear where the world shows | 320 x 1200 | |
+| panel, pad | `icon-00.png` .. `icon-17.png`, the same with `-grey` and with `-red` | 80 x 96 | |
+| panel, pad | `armed.png` | 100 x 116 | |
+| panel, pad | `bar-blue.png`, `bar-red.png`: the filling, bottom to top | 24 x 600 | |
+| panel, pad | `tip-blue.png`, `tip-red.png` | 28 x 24 | |
+| panel, pad | `portrait.png`, `portrait-red.png` | 120 x 120 | |
+| panel, pad | `purse.png` | 70 x 90 | |
+| pad | `disc.png`, `disc-red.png` | 116 x 116 | |
+| pad | `button-a.png`, `button-b.png`, `button-x.png`, `button-y.png` | 48 x 48 | |
+| pad | `tab.png`, `tab-on.png` | 66 x 48 | |
+| pad | `coins.png` | 76 x 54 | |
+| pad | `bar-pad.png` | 160 x 28 | |
+| pad | `bracket.png`, `bracket-armed.png` | 120 x 140 | |
+| pointer | `pointer.png`, `pointer-green.png`: fingertip at (24, 4) | 80 x 96 | |
+| speech | `scroll.png` | 400 x 100 | 60 left and right, 24 top and bottom |
+| speech | `tail.png`: stretched downwards | 40 x 200 | |
+| windows | `window.png` | 400 x 400 | 48 |
+| windows | `row.png`, `row-on.png`, `row-dim.png` | 200 x 120 | 20 |
+| windows | `frame.png` | 100 x 100 | 12 |
+| windows | `key.png`, `key-on.png` | 160 x 80 | 16 |
+| status | `status.png` | 1600 x 1200 | |
+| status | `status-bar.png` | 60 x 40 | 6 |
+| status | `status-on.png` | 100 x 100 | 16 |
+
+The typeface may be any TrueType font (not OpenType with PostScript outlines); keep its licence beside
+it, as `font-licence.txt`. Its lining figures (feature `lnum`) are used if it has them. The game checks
+the file for damage, but use only fonts from a source you trust.
+
+## 9. When something is wrong
 
 The game never stops because of a pack.
 
@@ -235,7 +280,7 @@ soon after they come near the view.
 With `--classic-graphics`, `--no-widescreen` or no graphics acceleration the pack isn't opened
 at all.
 
-* A file that is missing shows the original.
+* A file that is missing shows the original. In `ui/`, its whole group does.
 * A file of the wrong size, or one that can't be read, shows the original, and the log gets
   one line, for example `Art pack: characters/010.png: 81x96 instead of 80x96, using the
   original`. In place of a bad in-between, the nearer of its two frames shows.

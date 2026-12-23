@@ -60,6 +60,17 @@ public:
                       const std::vector<int16_t>& extras, const Picture& frameArt, const Palette& pal,
                       const uint8_t* ui, const uint8_t* uiMask);
 
+    // In place of draw(), for what has no scene (4:3, the status screen, pictures):
+    // a finished frame, width x 200 palette colours, on the same kind of canvas.
+    SDL_Texture* drawFrame(const uint8_t* frame, int width, const Palette& pal);
+    // What the game drew itself (Widescreen::overlays) once more over a part of
+    // the last canvas, after something else was drawn there. part: original pixels.
+    // False if the driver failed: the canvas is gone.
+    bool drawOver(const SDL_Rect& part, const std::vector<int16_t>& overlays, const Palette& pal);
+    // How bright each channel of the palette is beside the usual one, 255 = as bright
+    // or brighter. The game fades by its palette, which full-colour art doesn't use.
+    static SDL_Color dimming(const Palette& pal, const Palette& usual);
+
     // Where the game's view-buffer origin lands on the canvas, scrolling included.
     static SDL_Point viewOrigin(const Widescreen::Layout& layout);
 
@@ -73,7 +84,7 @@ private:
     bool resize(int width);
     bool updateArt(const recomp::Machine& m, const std::vector<int16_t>& extras, const Picture& frameArt,
                    const Palette& pal);
-    bool updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* uiMask);
+    bool updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* uiMask);  // uiMask nullptr: all of it
     void dropHd(size_t from, size_t count);
     void startCache();
     void loadHd(const std::vector<Piece>& pieces);
@@ -92,8 +103,8 @@ private:
 
     SDL_Renderer* renderer_;
     bool supported_ = false, ok_ = false;
-    Texture canvas_, ui_;
-    int width_ = 0;                      // of both, original pixels
+    Texture canvas_, ui_, over_;         // over_: of drawOver, made when first needed
+    int width_ = 0;                      // of all three, original pixels
     Texture atlas_, backdrop_, extras_;  // made from the game's art with artPal_
     std::vector<uint8_t> art_;           // the game's bytes in atlas_
     Palette artPal_;

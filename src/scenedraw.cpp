@@ -88,10 +88,14 @@ std::vector<uint32_t> argbPixels(const Image& img) {
     }
     return px;
 }
+}  // namespace
 
-// How bright each channel of the palette is beside the usual one, 255 = as
-// bright or brighter. The game fades by its palette, which HD art doesn't use.
-SDL_Color dimming(const Palette& pal, const Palette& usual) {
+SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer), hd_(HD_SLOTS) {
+    ok_ = supported_ = renderer_ && SDL_RenderTargetSupported(renderer_);
+    if (!ok_) logLine("Graphics: the driver has no render targets, using the classic renderer");
+}
+
+SDL_Color SceneDraw::dimming(const Palette& pal, const Palette& usual) {
     uint32_t now[3] = {}, full[3] = {};
     for (size_t i = 0; i < pal.rgb.size(); ++i) {
         now[i % 3] += pal.rgb[i];
@@ -102,16 +106,11 @@ SDL_Color dimming(const Palette& pal, const Palette& usual) {
     };
     return {ratio(0), ratio(1), ratio(2), 255};
 }
-}  // namespace
-
-SceneDraw::SceneDraw(SDL_Renderer* renderer) : renderer_(renderer), hd_(HD_SLOTS) {
-    ok_ = supported_ = renderer_ && SDL_RenderTargetSupported(renderer_);
-    if (!ok_) logLine("Graphics: the driver has no render targets, using the classic renderer");
-}
 
 void SceneDraw::devicesReset() {
     canvas_.reset();
     ui_.reset();
+    over_.reset();
     dropHd(0, hd_.size());
     cache_.clear();
     machineRestarted();
@@ -383,6 +382,7 @@ bool SceneDraw::upload(Texture& t, int w, int h, SDL_BlendMode blend, const std:
 bool SceneDraw::resize(int width) {
     if (canvas_ && ui_ && width == width_) return true;
     width_ = width;
+    over_.reset();
     return makeTexture(canvas_, SDL_TEXTUREACCESS_TARGET, width * SX, H * SY, SDL_BLENDMODE_NONE) &&
            makeTexture(ui_, SDL_TEXTUREACCESS_STREAMING, width, H, SDL_BLENDMODE_BLEND);
 }
@@ -432,7 +432,7 @@ bool SceneDraw::updateUi(const Palette& pal, const uint8_t* ui, const uint8_t* u
     const std::array<uint32_t, 256> argb = argbColours(pal);
     std::vector<uint32_t> px(size_t(width_) * H, 0);
     for (size_t k = 0; k < px.size(); ++k)
-        if (uiMask[k]) px[k] = argb[ui[k]];
+        if (!uiMask || uiMask[k]) px[k] = argb[ui[k]];
     return SDL_UpdateTexture(ui_.get(), nullptr, px.data(), width_ * 4) == 0;
 }
 
@@ -511,6 +511,52 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
         return nullptr;
     }
     return canvas_.get();
+}
+
+SDL_Texture* SceneDraw::drawFrame(const uint8_t* frame, int width, const Palette& pal) {
+    if (!ok_) return nullptr;
+    SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
+    bool drawn = resize(width) && updateUi(pal, frame, nullptr) && SDL_SetRenderTarget(renderer_, canvas_.get()) == 0;
+    if (drawn) {
+        drawn = SDL_RenderCopy(renderer_, ui_.get(), nullptr, nullptr) == 0;
+        drawn &= SDL_RenderFlush(renderer_) == 0;
+        drawn &= SDL_SetRenderTarget(renderer_, before) == 0;
+    }
+    if (!drawn) {
+        fail();
+        return nullptr;
+    }
+    return canvas_.get();
+}
+
+bool SceneDraw::drawOver(const SDL_Rect& part, const std::vector<int16_t>& overlays, const Palette& pal) {
+    if (!ok_ || !canvas_) return false;
+    const SDL_Rect whole{0, 0, width_, H};
+    SDL_Rect r;
+    if (overlays.size() != size_t(width_) * H || !SDL_IntersectRect(&part, &whole, &r)) return true;
+    auto at = [&](int x, int y) { return overlays[size_t((r.y + y) * width_ + r.x + x)]; };
+    const std::array<uint32_t, 256> argb = argbColours(pal);
+    std::vector<uint32_t> px(size_t(r.w) * size_t(r.h), 0);
+    bool any = false;
+    for (int y = 0; y < r.h; ++y)
+        for (int x = 0; x < r.w; ++x)
+            if (const int16_t c = at(x, y); c >= 0) {
+                px[size_t(y * r.w + x)] = argb[size_t(c)];
+                any = true;
+            }
+    if (!any) return true;
+    SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
+    const SDL_Rect dst{r.x * SX, r.y * SY, r.w * SX, r.h * SY};
+    bool drawn = (over_ || makeTexture(over_, SDL_TEXTUREACCESS_STREAMING, width_, H, SDL_BLENDMODE_BLEND)) &&
+                 SDL_UpdateTexture(over_.get(), &r, px.data(), r.w * 4) == 0 &&
+                 SDL_SetRenderTarget(renderer_, canvas_.get()) == 0;
+    if (drawn) {
+        drawn = SDL_RenderCopy(renderer_, over_.get(), &r, &dst) == 0;
+        drawn &= SDL_RenderFlush(renderer_) == 0;
+        drawn &= SDL_SetRenderTarget(renderer_, before) == 0;
+    }
+    if (!drawn) fail();
+    return drawn;
 }
 
 }  // namespace rh
