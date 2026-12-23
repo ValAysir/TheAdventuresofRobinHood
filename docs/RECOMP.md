@@ -46,6 +46,28 @@ the original.
 | Main loop `683A` | host loop: `6842` (events) + `6883` (one character script) + poll |
 | Busy-wait loops | every backward branch calls `Cpu::poll`, which services timer, input and display |
 
+### The scripts' turn
+
+The world is updated in the timer handler, every 11th tick; the scripts run in the main loop, one
+character per pass. Some of what an update tells them lasts until the next one only: conditions 18 and
+19 ("has just come near", "has just left", `DS:0351`), and a timer that has run out (condition 34, two
+updates). A script that isn't run in time misses it for good; in the opening scene that left Robin unable
+to move. The original's main loop had all the time the handler left it. Ours shares it with drawing and
+sleeping, so `Machine`:
+
+* doesn't sleep while a script or an event is waiting (`scriptsBehind`);
+* holds back the next update until the main loop has once had nothing waiting (`runTimerTick`). It sets the
+  handler's own busy flag `DS:2208` for that tick, so the BIOS clock and the sound driver's tick go on at
+  50 Hz and only the world waits. It tries again at the next tick.
+
+Both end after `MAX_SCRIPT_WORK` = 2000 polls (of 64 loop turns) since the last update: some rules wait for
+updates themselves (pictures and pauses, `0080:7D0D`, count down `DS:6706`), and a script may wake itself
+for ever. It counts work, not time, so a slow computer gets as much done. Measured over 5,900 updates of
+play and the opening scene: where the scripts finished before the next update, they needed at most 512
+polls in 99.9 % of them, and more than 1024 once; 2000 polls take about 2 ms. When the game keeps up nothing is ever held.
+
+`MachineOptions::clock` replaces the real clock in tests.
+
 ### Returning past the caller
 
 Some routines discard their own return address to abort the routine that called them: the

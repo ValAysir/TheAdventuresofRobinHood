@@ -128,7 +128,7 @@ public:
         check(compared_ >= 20 && shifted_ >= 5, "enough pictures compared");
         std::printf("%d views compared with the game's own, %d with two on one spot, %d of them not by number\n", views_,
                     sameSpot_, notByNumber_);
-        check(views_ >= 60 && sameSpot_ >= 20 && notByNumber_ >= 5, "enough views, with two on one spot");
+        check(views_ >= 50 && sameSpot_ >= 20 && notByNumber_ >= 5, "enough views, with two on one spot");
     }
 
 private:

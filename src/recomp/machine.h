@@ -60,10 +60,19 @@ struct ViewSnapshot {
     uint32_t cubes = 0, men = 0, men2 = 0, ideo = 0;  // linear addresses of the graphics
 };
 
+// Where the machine gets the time and how it waits. Tests bring their own.
+struct Clock {
+    virtual ~Clock() = default;
+    virtual uint64_t now() = 0;
+    virtual uint64_t frequency() = 0;  // counts of now() in a second
+    virtual void sleep(uint32_t ms) = 0;
+};
+
 struct MachineOptions {
     bool sound = true;            // load the AdLib driver (ADLIB.OVL + ADLIB.BIN)
     const char* wavCapture = nullptr;  // also write all audio to this WAV file
     std::string statusFile;            // served as STATUS.DTA (the save the game resumes); empty = none
+    Clock* clock = nullptr;            // real time if nullptr
 };
 
 class Machine : public Host {
@@ -91,6 +100,7 @@ public:
     // Run the timer and frames as fast as possible (no real-time pacing, no sound).
     void setTurbo(bool on);
     bool turbo() const { return wantTurbo_; }
+    uint32_t timerTicks() const { return biosTicks_; }  // of the 50 Hz timer so far
     // Call the frontend once per refresh of a display that presenting waits
     // for (its rate as the system reports it; at most 240 a second). 0 or an
     // impossible rate: 60 a second by the timer. Turbo ignores it.
@@ -144,6 +154,7 @@ private:
     void loadProgram();
     void callNear(void (*fn)(Cpu&));
     void runIsr(uint8_t vec);
+    void runTimerTick();
     void runMouseHandler();
     void feedClickQueue();
     void int21(Cpu& c);
@@ -206,11 +217,20 @@ private:
     bool inIsr_ = false;
     bool quit_ = false;
     std::function<void(Machine&)> safePoint_;
+    bool scriptsWaiting() const;  // an event or a script waits for the main loop
+    // Since the last update of the world they haven't all had their turn, and
+    // are still within the work they may do before it goes on without them.
+    bool scriptsBehind() const { return inMainLoop_ && !scriptsDone_ && scriptWork_ < MAX_SCRIPT_WORK; }
+    // In polls (64 loop turns each); docs/RECOMP.md, "The scripts' turn".
+    static constexpr int MAX_SCRIPT_WORK = 2000;
+    bool inMainLoop_ = false, scriptsDone_ = true;
+    int scriptWork_ = 0;
     int season_ = -1;
     uint32_t seasonChanges_ = 0;
     bool turbo_ = false, wantTurbo_ = false;
     void applyTurbo();
     uint64_t virtualNow_ = 0;
+    Clock& clock_;
     uint64_t nextTick_ = 0, nextFrame_ = 0, perfFreq_ = 1;
     double paceHz_ = 0;
     uint32_t biosTicks_ = 0;

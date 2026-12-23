@@ -23,11 +23,17 @@ namespace {
 const bool kTrace = std::getenv("RH_TRACE") != nullptr;
 // Fake BIOS addresses handed out for vectors we don't own.
 constexpr uint32_t BIOS_IRET = 0xF000FF53u;
+
+struct RealClock : Clock {
+    uint64_t now() override { return SDL_GetPerformanceCounter(); }
+    uint64_t frequency() override { return SDL_GetPerformanceFrequency(); }
+    void sleep(uint32_t ms) override { SDL_Delay(ms); }
+} realClock;
 }  // namespace
 
 Machine::Machine(DataDir data, std::string saveDir, char language, Frontend frontend, MachineOptions opt)
     : data_(std::move(data)), saveDir_(std::move(saveDir)), language_(language), frontend_(std::move(frontend)),
-      mem_(0x110000, 0), opt_(opt) {
+      mem_(0x110000, 0), opt_(opt), clock_(opt.clock ? *opt.clock : realClock) {
     cpu_.mem = mem_.data();
     cpu_.host = this;
     vectors_.fill(BIOS_IRET);
@@ -36,7 +42,7 @@ Machine::Machine(DataDir data, std::string saveDir, char language, Frontend fron
     // doesn't point at an IRET (0080:3EB3).
     vectors_[0x33] = 0xF000FF60u;
     mem_[0xFFF60] = 0xEA;
-    perfFreq_ = SDL_GetPerformanceFrequency();
+    perfFreq_ = clock_.frequency();
     loadProgram();
 }
 
@@ -69,7 +75,7 @@ void Machine::run() {
     c.ss = 0;
     c.sp = 0x0800;
     c.es = PSP_SEG;
-    nextTick_ = nextFrame_ = SDL_GetPerformanceCounter();
+    nextTick_ = nextFrame_ = clock_.now();
     applyTurbo();
     try {
         // Equivalent of the entry routine 0080:23BB without the manual-word
@@ -92,7 +98,9 @@ void Machine::run() {
         callNear(f_4514);  // sound driver (built-in silent one)
         callNear(f_2415);  // hook INT 9
         callNear(f_24a1);  // setup: buffers, graphics, data, rules, INT 8
+        inMainLoop_ = true;
         for (;;) {         // 0080:683A main loop
+            if (!scriptsDone_ && !scriptsWaiting()) scriptsDone_ = true;
             callNear(f_6842);
             callNear(f_6883);
             if (safePoint_) safePoint_(*this);
@@ -124,17 +132,46 @@ void Machine::setTurbo(bool on) {
 void Machine::applyTurbo() {
     if (wantTurbo_ == turbo_) return;
     turbo_ = wantTurbo_;
-    const uint64_t now = SDL_GetPerformanceCounter();
+    const uint64_t now = clock_.now();
     virtualNow_ = now;
     nextTick_ = nextFrame_ = now;  // either way, carry on from "now"
 }
 
+bool Machine::scriptsWaiting() const {
+    const uint8_t event = ds8(0x6707);
+    if (event != 0 && (ds8(0x27CE) != 1 || event == 3)) return true;  // as 0080:6842 decides
+    const int n = std::min<int>(ds16(0x0007), 40);
+    for (int i = 0; i < n; ++i)
+        if (ds8(uint16_t(0x0329 + i)) != 0) return true;
+    return false;
+}
+
+void Machine::runTimerTick() {
+    // Every 11th tick (DS:2205 = 0) updates the world. Some of what an update
+    // tells the scripts holds until the next one only ("he has just left"), so
+    // that waits until they have seen it. The sound driver's tick doesn't: the
+    // flag is the handler's own for "still busy with the last update".
+    const bool updates = inMainLoop_ && ds8(0x2205) == 0 && ds8(0x2208) == 0;
+    const bool hold = updates && scriptsBehind();
+    if (hold) setByte(0x2208, 1);
+    runIsr(8);  // the AdLib driver's tick runs inside (0080:264D)
+    if (hold) {
+        setByte(0x2208, 0);
+    } else if (updates) {
+        scriptsDone_ = false;
+        scriptWork_ = 0;
+    }
+}
+
 void Machine::poll(Cpu& c) {
-    if (!inIsr_) applyTurbo();
+    if (!inIsr_) {
+        applyTurbo();
+        if (scriptWork_ < MAX_SCRIPT_WORK) ++scriptWork_;
+    }
     const uint64_t tick = perfFreq_ / 50;  // PIT reprogrammed to 50 Hz (0x5D37)
     // Turbo: a virtual clock that moves a quarter tick per poll, so waits in
     // the game pass as fast as the code can run.
-    const uint64_t now = turbo_ ? (virtualNow_ += tick / 4) : SDL_GetPerformanceCounter();
+    const uint64_t now = turbo_ ? (virtualNow_ += tick / 4) : clock_.now();
     bool idle = true;
     if (!inIsr_ && c.ifl) {
         while (!keyQueue_.empty()) {
@@ -149,7 +186,7 @@ void Machine::poll(Cpu& c) {
         while (now >= nextTick_ && guard++ < 5) {
             nextTick_ += tick;
             ++biosTicks_;
-            runIsr(8);  // the AdLib driver's tick runs inside (0080:264D)
+            runTimerTick();
             if (!turbo_) renderAudio(1.0 / 50.0);
             idle = false;
         }
@@ -169,13 +206,13 @@ void Machine::poll(Cpu& c) {
         // Timed from its return, or slow drawing would leave the game no time.
         // The virtual clock stands still meanwhile and needs no such care.
         nextFrame_ = turbo_ ? now + perfFreq_ / 60
-                            : nextFrameDue(now, SDL_GetPerformanceCounter(), perfFreq_, paceHz_);
+                            : nextFrameDue(now, clock_.now(), perfFreq_, paceHz_);
         idle = false;  // `now` is old: the next poll decides whether to sleep
         if (quit_ && !inIsr_) throw QuitGame{};
     }
-    if (idle && !inIsr_ && !turbo_) {
+    if (idle && !inIsr_ && !turbo_ && !scriptsBehind()) {
         const uint64_t until = std::min(nextTick_, nextFrame_);
-        if (until > now && (until - now) * 1000 / perfFreq_ >= 2) SDL_Delay(1);
+        if (until > now && (until - now) * 1000 / perfFreq_ >= 2) clock_.sleep(1);
     }
 }
 
@@ -307,7 +344,7 @@ void Machine::interrupt(Cpu& c, uint8_t n) {
             break;
         case 0x1A:  // BIOS ticks
             c.cx = uint16_t(biosTicks_ >> 16);
-            c.dx = uint16_t(SDL_GetTicks() / 55);
+            c.dx = uint16_t(clock_.now() / (perfFreq_ / 1000) / 55);
             c.set_axl(0);
             break;
         default: std::fprintf(stderr, "[recomp] unhandled INT %02X ax=%04X\n", n, c.ax); break;
