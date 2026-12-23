@@ -149,6 +149,11 @@ void classic(const fs::path& dir) {
     f = g.classic(note, nullptr);
     check(changed(W - 7, 6) && !changed(W - 7, 24), "without a calendar the note is at the top");
     check(g.classic(UiState(), nullptr) == g.world, "nothing to show, nothing drawn");
+    note.saveFailed = true;  // more letters, so a wider box
+    const int width = textWidth("Couldn't save") + 12;
+    check(!changed(W - 6 - width, 10), "the note about a save");
+    f = g.classic(note, nullptr);
+    check(changed(W - 6 - width, 10) && !changed(W - 7 - width, 10), "and the one about a save that failed");
     for (const int y : {3, 8, 30}) g.onTop.overlays[size_t(y * W + W - 20)] = 77;
     f = g.world;
     drawNotes(f.data(), W, g.pal, g.onTop, state, nullptr);
@@ -174,9 +179,15 @@ void layered(const fs::path& dir) {
             if (x < CW - 800 || y >= 190) outside &= px[size_t(y * CW + x)] == bare[size_t(y * CW + x)];
     check(outside, "the rest is as it was");
 
+    UiState failed = state;
+    failed.saveFailed = true;
+    check(count(g.show(failed), HD) > count(px, HD) + 1000 && g.classic(failed, &g.layer) == g.world,
+          "a save that failed: a note with more words");
+
     // Speech and pointer: over the slips, whole pixels, everywhere.
     const auto argb = argbColours(g.pal);
-    for (int y = 0; y < 40; ++y) g.onTop.overlays[size_t(y * W + W - 30)] = g.onTop.overlays[size_t(y * W + W - 60)] = 9;
+    for (int y = 0; y < 40; ++y)
+        g.onTop.overlays[size_t(y * W + W - 30)] = g.onTop.overlays[size_t(y * W + W - 60)] = 9;
     px = g.show(state);
     bool onTop = true;
     int slip = 0;
@@ -271,7 +282,8 @@ void panelAndPointer(const fs::path& dir) {
         const Pixels noHand = g.show(s);
         check(count(noHand, bubble) == drawn * 30, what + "what the game drew is whole, above all of it");
         check(count(noHand, oldPanel) == 0, what + "nothing of the old panel");
-        check(view == UiState::View::Pad ? count(noHand, STRIP) == 0 : count(noHand, STRIP) > 100000, what + "the strip");
+        check(view == UiState::View::Pad ? count(noHand, STRIP) == 0 : count(noHand, STRIP) > 100000,
+              what + "the strip");
         if (view == UiState::View::Panel) {  // clear of the strip the world shows
             const Pixels bare = g.enlarged(g.world);
             bool world = true;
@@ -284,7 +296,8 @@ void panelAndPointer(const fs::path& dir) {
             UiState with = s;
             hand(g, with, at[0], at[1]);
             const Pixels px = g.show(with);
-            check(g.drawnWithout == std::vector<bool>{true} && count(px, oldHand) == 0, what + "nothing of the old hand");
+            check(g.drawnWithout == std::vector<bool>{true} && count(px, oldHand) == 0,
+                  what + "nothing of the old hand");
             bool same = true, whole = true;
             for (int y = 0; y < CH; ++y)
                 for (int x = 0; x < CW; ++x) {
@@ -332,9 +345,11 @@ void oneOff(const fs::path& dir) {
         hand(g, s, 20, 100);
         Pixels px = g.show(s);
         const bool panel = off != "nopanel", pointer = off != "nopointer";
-        check((count(px, STRIP) > 100000) == panel && (count(px, argb[Game::OLD_PANEL]) == 0) == panel, off + ": the panel");
+        check((count(px, STRIP) > 100000) == panel && (count(px, argb[Game::OLD_PANEL]) == 0) == panel,
+              off + ": the panel");
         check((count(px, HAND) == 80 * 96) == pointer, off + ": the new hand");
-        check(count(px, argb[Game::OLD_HAND]) == (pointer ? 0 : 128 * 30), off + ": the old hand, whole, over the strip");
+        check(count(px, argb[Game::OLD_HAND]) == (pointer ? 0 : 128 * 30),
+              off + ": the old hand, whole, over the strip");
         check(g.layer.showsAll(s) == (off == "nopad"), off + ": what is left for the 8-bit drawing");
         s.view = UiState::View::Pad;
         check(g.layer.showsAll(s) == (off == "nopanel"), off + ": the same with the pad");
@@ -375,18 +390,20 @@ void speech(const fs::path& dir) {
     for (uint8_t& c : g.world) c = uint8_t(c % 200 == Game::BUBBLE ? 0 : c % 200);
     UiState s = play(UiState::View::Panel);
     s.speech.shown = s.speech.traces = true;
-    s.speech.words = "I am the Sheriff of Nottingham Shire, and I am the new lord of this castle!";
+    s.speech.words = "We are two dozen weary travellers, and we have lost our way in these dark woods!";
     s.speech.speaker = 9;
     s.speech.serial = 1;
     s.speech.tip = {true, 1000, 700};
     bubble(g);
     const Pixels px = g.show(s);
     const Extent scroll = extent(px, SCROLL), tail = extent(px, TAIL);
-    check(g.layer.shows(s) && g.layer.showsAll(s) && g.drawnWithout == std::vector<bool>{true}, "speech: all of it here");
+    check(g.layer.shows(s) && g.layer.showsAll(s) && g.drawnWithout == std::vector<bool>{true},
+          "speech: all of it here");
     check(count(px, old) == 0, "speech: nothing of the game's bubble");
     check(count(px, other) == 12 * 30, "speech: what else the game drew is whole, over the scroll too");
     check(scroll.n > 50000 && scroll.y0 >= 0 && scroll.x0 >= 290, "speech: the scroll, clear of the panel");
-    check(tail.x0 == 980 && tail.x1 == 1020 && tail.y0 >= scroll.y1 - 30 && tail.y1 == 700, "speech: the tail's tip at the speaker");
+    check(tail.x0 == 980 && tail.x1 == 1020 && tail.y0 >= scroll.y1 - 30 && tail.y1 == 700,
+          "speech: the tail's tip at the speaker");
     check(count(px, HD) == count([&] { UiState quiet = s; quiet.speech.shown = false; return g.show(quiet); }(), HD),
           "speech: the calendar and the note are whole beside it");
     UiState moved = s;
@@ -399,7 +416,7 @@ void speech(const fs::path& dir) {
 
     // A shorter speech after it, with nothing in between: that and no more.
     UiState next = s;
-    next.speech.words = "Quack!";
+    next.speech.words = "Turnip!";
     next.speech.speaker = 4;
     next.speech.serial = 2;
     next.speech.tip.x = 1300;
@@ -420,7 +437,8 @@ void speech(const fs::path& dir) {
     UiState pad = s;
     pad.view = UiState::View::Pad;
     const Pixels onPad = g.show(pad);
-    check(extent(onPad, SCROLL).n > 50000 && count(onPad, old) == 0 && extent(onPad, TAIL).x0 == 980, "speech: whole with the pad");
+    check(extent(onPad, SCROLL).n > 50000 && count(onPad, old) == 0 && extent(onPad, TAIL).x0 == 980,
+          "speech: whole with the pad");
     // The hand goes over it.
     UiState with = s;
     hand(g, with, scroll.x0 / 5 + 20, 5);
@@ -439,8 +457,10 @@ void speech(const fs::path& dir) {
     g.stage.targetsReset();
     g.layer.retry();
     check(g.show(s) == px, "speech: and when only the canvas was lost");
-    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 8, 8);
-    check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic, "speech: painting fails, the old frame with its bubble");
+    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888,
+                                                    SDL_TEXTUREACCESS_STATIC, 8, 8);
+    check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic,
+          "speech: painting fails, the old frame with its bubble");
     g.layer.retry();
     SDL_DestroyTexture(noTarget);
 
@@ -463,7 +483,8 @@ void speech(const fs::path& dir) {
     empty.speech.words.clear();
     empty.speech.serial = 3;
     const Pixels nothing = g.show(empty);
-    check(count(nothing, SCROLL) == 0 && count(nothing, TAIL) == 0 && count(nothing, old) == 0, "speech: no words, no scroll");
+    check(count(nothing, SCROLL) == 0 && count(nothing, TAIL) == 0 && count(nothing, old) == 0,
+          "speech: no words, no scroll");
     crowded.speech.serial = 4;
     const Pixels both = g.show(crowded);  // said anew
     check(extent(both, SCROLL).y0 >= 106 && count(both, HD) >= count(px, HD) && extent(both, TAIL).x0 > CW - 160,
@@ -481,7 +502,8 @@ void speech(const fs::path& dir) {
     bubble(without);
     logged.clear();
     const Pixels its = without.show(s);
-    check(count(its, SCROLL) == 0 && count(its, TAIL) == 0 && !without.layer.showsAll(s), "no scroll.png: nothing of the new speech");
+    check(count(its, SCROLL) == 0 && count(its, TAIL) == 0 && !without.layer.showsAll(s),
+          "no scroll.png: nothing of the new speech");
     int whole = 0;
     for (const int16_t c : without.onTop.overlays) whole += c == Game::BUBBLE;
     check(count(its, old) == whole * 30, "no scroll.png: the game's bubble, whole and on top");
@@ -515,10 +537,12 @@ void statusScreen(const fs::path& dir) {
             if (x < left || x >= left + 1600) black &= px[size_t(y * CW + x)] == 0xFF000000;
     check(black, "status: nothing beside it");
     check(count(px, BAR) == (350 + 5 + 70 + 175 + 175) * 36 && count(px, MARK) == 135 * 298 &&
-              count(px, STATUS) + count(px, BAR) + count(px, MARK) == 1600 * 1200, "status: sheet, bars and mark, and nothing of the old one");
+              count(px, STATUS) + count(px, BAR) + count(px, MARK) == 1600 * 1200,
+              "status: sheet, bars and mark, and nothing of the old one");
     hand(g, s, 150, 100);
     const Pixels with = g.show(s);
-    check(count(with, HAND) == 80 * 96 && count(with, argbColours(g.pal)[Game::OLD_HAND]) == 0, "status: the hand on top");
+    check(count(with, HAND) == 80 * 96 && count(with, argbColours(g.pal)[Game::OLD_HAND]) == 0,
+          "status: the hand on top");
     // A window over it.
     SlotList slots{};
     SaveMenu menu;
@@ -527,7 +551,8 @@ void statusScreen(const fs::path& dir) {
     covered.status.chosen = -1;
     covered.saves = saveWindow(menu, slots, {});
     Pixels over = g.show(covered);
-    check(count(over, WINDOW) > 20000 && count(over, STATUS) == 0 && count(over, HAND) == 80 * 96, "status: the save window over it, itself darker");
+    check(count(over, WINDOW) > 20000 && count(over, STATUS) == 0 && count(over, HAND) == 80 * 96,
+          "status: the save window over it, itself darker");
     covered.saves = SaveWindow();
     covered.newGame = {true, "Start a new game?", Answer::None};
     over = g.show(covered);
@@ -545,7 +570,8 @@ void statusScreen(const fs::path& dir) {
     g.stage.targetsReset();
     g.layer.retry();
     check(g.show(s) == with, "status: and when only the canvas was lost");
-    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 8, 8);
+    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888,
+                                                    SDL_TEXTUREACCESS_STATIC, 8, 8);
     check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic, "status: painting fails, the old one");
     SDL_DestroyTexture(noTarget);
     // The group off alone: the old one, with our window over it.
@@ -553,9 +579,26 @@ void statusScreen(const fs::path& dir) {
     without.world = g.world;
     logged.clear();
     covered.newGame.shown = covered.pointer.shown = false;
-    check(without.show(covered) == without.enlarged(g.world) && !without.layer.showsAll(covered) && logged.size() == 1, "no status-bar.png: the old one");
+    check(without.show(covered) == without.enlarged(g.world) && !without.layer.showsAll(covered) && logged.size() == 1,
+          "no status-bar.png: the old one");
     covered.newGame.shown = true;
     check(count(without.show(covered), WINDOW) > 20000, "no status-bar.png: the question over it");
+    // The windows group off alone: the old window and question take the keys, so they must be seen.
+    Game old(dir / "nowindows");
+    old.world = g.world;
+    s.pointer.shown = false;
+    check(count(old.show(s), STATUS) > 100000 && old.layer.showsAll(s),
+          "no row-dim.png: the status screen is still ours");
+    for (const bool question : {false, true}) {
+        UiState asked = s;
+        if (question) asked.newGame = {true, "Start a new game?", Answer::None};
+        else asked.saves = saveWindow(menu, slots, {});
+        const Pixels seen = old.show(asked);
+        check(count(seen, argbColours(g.pal)[Game::OLD_WINDOW]) == 304 * 196 * 30 && count(seen, STATUS) == 0,
+              std::string("no row-dim.png: the old ") + (question ? "question" : "window") +
+              " isn't under the status screen");
+        check(!old.layer.showsAll(asked), "no row-dim.png: and that is left for the 8-bit drawing");
+    }
     logged.clear();
 }
 
@@ -576,7 +619,8 @@ void shrunk(const fs::path& dir) {
     for (int y = 0; y < 200; ++y)
         for (int x = 0; x < 320; ++x) {
             const uint8_t* const c = at(x, y);
-            even &= c[3] == 255 && (y >= 98 || (x > 157 && x < 162) || (c[0] == (x < 160 ? 40 : 90) && c[2] == 255 - c[0]));
+            even &= c[3] == 255 && (y >= 98 || (x > 157 && x < 162) ||
+                                    (c[0] == (x < 160 ? 40 : 90) && c[2] == 255 - c[0]));
             if (y >= 102) sum += c[0];
         }
     check(even, "its places and colours");
@@ -621,10 +665,12 @@ void windows(const fs::path& dir) {
             else s.newGame = {true, "Start a new game?", Answer::None};
             check(g.layer.shows(s) && (view != UiState::View::None || g.layer.showsAll(s)), what + "shown here");
             const Pixels noHand = g.show(s);
-            check(g.drawnWithout == std::vector<bool>{true} && count(noHand, old) == 0, what + "nothing of the old one");
+            check(g.drawnWithout == std::vector<bool>{true} && count(noHand, old) == 0,
+                  what + "nothing of the old one");
             check(count(noHand, bubbles) == 0 && count(noHand, argb[203]) == 0 && count(noHand, HD) > 1000,
                   what + "above what the game drew, and that darker");
-            check((count(noHand, WINDOW) > 20000) && (kind != 0 || count(noHand, small) > 150 * 95), what + "sheet and picture");
+            check((count(noHand, WINDOW) > 20000) && (kind != 0 || count(noHand, small) > 150 * 95),
+                  what + "sheet and picture");
             hand(g, s, 150, 100);
             const Pixels px = g.show(s);
             check(count(px, HAND) == 80 * 96 && count(px, argb[Game::OLD_HAND]) == 0, what + "the hand on top");
@@ -643,8 +689,10 @@ void windows(const fs::path& dir) {
             g.stage.targetsReset();
             g.layer.retry();
             check(g.show(s) == px, what + "and when only the canvas was lost");
-            SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 8, 8);
-            check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic, what + "painting fails: the old frame");
+            SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888,
+                                                            SDL_TEXTUREACCESS_STATIC, 8, 8);
+            check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic,
+                  what + "painting fails: the old frame");
             g.layer.retry();
             SDL_DestroyTexture(noTarget);
             g.onTop.pointer.clear();
@@ -681,7 +729,8 @@ void windows(const fs::path& dir) {
     s.saves = saveWindow(menu, slots, pictures);
     hand(without, s, 150, 100);
     const Pixels px = without.show(s);
-    check(count(px, argb[Game::OLD_WINDOW]) == 304 * 196 * 30 - 80 * 96 && count(px, WINDOW) == 0 && !without.layer.showsAll(s),
+    check(count(px, argb[Game::OLD_WINDOW]) == 304 * 196 * 30 - 80 * 96 && count(px, WINDOW) == 0 &&
+          !without.layer.showsAll(s),
           "no row-dim.png: the old window, whole");
     check(count(px, HAND) == 80 * 96 && logged.size() == 1, "no row-dim.png: our hand over it, one line in the log");
     logged.clear();
@@ -725,7 +774,8 @@ int main(int argc, char** argv) {
             for (int s = 0; s < 4; ++s)
                 if (s != 2 || std::string(name) == "all")
                     png::save(dir / name / ("ui/season-" + std::to_string(s) + ".png"), solid(44, 44));
-            for (const char* hand : {"ui/pointer.png", "ui/pointer-green.png"}) png::save(dir / name / hand, solid(80, 96));
+            for (const char* hand : {"ui/pointer.png", "ui/pointer-green.png"})
+                png::save(dir / name / hand, solid(80, 96));
             png::save(dir / name / "ui/scroll.png", solid(400, 100, SCROLL_GREEN));
             png::save(dir / name / "ui/tail.png", solid(40, 200, TAIL_GREEN));
         }
@@ -733,15 +783,20 @@ int main(int argc, char** argv) {
             png::save(dir / name / "ui/font.ttf", font);
             const std::string off = name;
             for (const UiPiece& p : uiPieces()) {
-                const auto in = [&](UiGroup g) { return std::find(p.groups.begin(), p.groups.end(), g) != p.groups.end(); };
+                const auto in = [&](UiGroup g) {
+                    return std::find(p.groups.begin(), p.groups.end(), g) != p.groups.end();
+                };
                 if ((off == "nopanel" && p.name == "panel") || (off == "nopad" && p.name == "tab-on") ||
                     (off == "nopointer" && p.name == "pointer-green") || (off == "nospeech" && p.name == "scroll") ||
                     (off == "nowindows" && p.name == "row-dim") || (off == "nostatus" && p.name == "status-bar"))
                     continue;
-                const uint8_t green = in(UiGroup::Pointer) ? 50 : p.name == "panel" ? 100 : p.name == "scroll" ? SCROLL_GREEN
-                                    : p.name == "tail" ? TAIL_GREEN : p.name == "window" ? WINDOW_GREEN : p.name == "status" ? STATUS_GREEN
+                const uint8_t green = in(UiGroup::Pointer) ? 50 : p.name == "panel" ? 100
+                                    : p.name == "scroll" ? SCROLL_GREEN
+                                    : p.name == "tail" ? TAIL_GREEN : p.name == "window" ? WINDOW_GREEN
+                                    : p.name == "status" ? STATUS_GREEN
                                     : p.name == "status-bar" ? BAR_GREEN : p.name == "status-on" ? MARK_GREEN : 0;
-                png::save(dir / name / ("ui/" + p.name + ".png"), solid(p.w, p.h, green, p.name == "panel" ? 285 : p.name == "frame" ? 0 : 9999));
+                png::save(dir / name / ("ui/" + p.name + ".png"),
+                          solid(p.w, p.h, green, p.name == "panel" ? 285 : p.name == "frame" ? 0 : 9999));
             }
         }
         layered(dir);

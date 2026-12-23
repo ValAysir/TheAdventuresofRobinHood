@@ -328,6 +328,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     bool loading = false;
     int saveRequest = -1;     // slot to write at the next safe point
     float toastLeft = 0;      // seconds the "Saved" note still shows
+    bool saveFailed = false;  // it says that instead
     Uint64 lastLoadingPresent = 0;
     int loadingFrames = 0;
     bool backPrev = false;
@@ -387,11 +388,14 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             const bool same = s.serial == lastPlay.serial && lastPlay.poses.size() == s.chars.size();
             std::vector<Piece> pieces = buildScene(s, same ? lastPlay.poses : restPoses(s), m.memory(),
                                                    {at.width, origin.x, origin.y, opt.centreSprites});
-            pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [](const Piece& p) { return p.kind == Piece::Beam; }),
+            pieces.erase(std::remove_if(pieces.begin(), pieces.end(),
+                                        [](const Piece& p) { return p.kind == Piece::Beam; }),
                          pieces.end());
             // Round the middle of the game's view.
-            const int left = std::clamp(at.viewX + recomp::ViewSnapshot::VW / 2 - PICTURE_W / 2, 0, at.width - PICTURE_W);
-            const bool drawn = stage->draw(m, pieces, at, wide.viewExtras(m), screenArt, screenArt.palette, nullptr, nullptr);
+            const int left = std::clamp(at.viewX + recomp::ViewSnapshot::VW / 2 - PICTURE_W / 2, 0,
+                                        at.width - PICTURE_W);
+            const bool drawn = stage->draw(m, pieces, at, wide.viewExtras(m), screenArt, screenArt.palette, nullptr,
+                                           nullptr);
             if (drawn && !stage->complete() && pictureDue.age < PICTURE_WAITS) return false;
             if (drawn &&
                 stage->shrunk({left * SX, 0, PICTURE_W * SX, PICTURE_H * SY}, PICTURE_W, PICTURE_H, out))
@@ -438,13 +442,16 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         }
         const std::vector<uint8_t> data = m.statusBlock();
         const Uint64 began = SDL_GetPerformanceCounter();
-        if (!store.write(slot, data, meta)) {
+        saveFailed = !store.write(slot, data, meta);
+        toastLeft = 1.5f;
+        if (saveFailed) {
+            pictureDue.slot = -1;
             std::fprintf(stderr, "Couldn't write %s\n", store.path(slot).c_str());
             return;
         }
-        toastLeft = 1.5f;
         if (std::getenv("RH_WATCH_SAVE"))
-            std::fprintf(stderr, "[save] slot %d: files %.1f ms\n", slot, double(SDL_GetPerformanceCounter() - began) * 1000.0 /
+            std::fprintf(stderr, "[save] slot %d: files %.1f ms\n", slot,
+                         double(SDL_GetPerformanceCounter() - began) * 1000.0 /
                                                                               double(SDL_GetPerformanceFrequency()));
         // The save is safe now, whatever becomes of its picture.
         if (pictureDue.slot >= 0 && pictureDue.slot != slot) {  // the last save's now or never
@@ -560,6 +567,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             !ControllerScheme::mapMode(m))
             state.date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
         state.saved = toastLeft > 0;
+        state.saveFailed = saveFailed;
         state.status = status;
         if (scheme.active() && !menu.isOpen() && !newGamePrompt) state.status.chosen = statusSel;
         state.saves = saveWindow(menu, slots, slotPictures);
@@ -601,7 +609,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (artPack) stage->setCast(castNear(s, poses, view, m.ds16(0x0004)), dt);
         const Widescreen::Without left = leftOut(without);
         if (left.speech)
-            pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [](const Piece& p) { return p.kind == Piece::Beam; }),
+            pieces.erase(std::remove_if(pieces.begin(), pieces.end(),
+                                        [](const Piece& p) { return p.kind == Piece::Beam; }),
                          pieces.end());
         // Mostly there is no 8-bit UI: all of it is drawn in high resolution, over this.
         if (without && without->showsAll(uiState(m, &poses)) && wide.onTop().boxOf(left.speech).w == 0 &&
@@ -635,7 +644,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         // one it fades in or out, at full brightness, at DS:455A (0080:489C, 4900).
         const Palette full = wide.liveView() ? screenArt.palette
                                              : paletteFromVga(m.memory() + recomp::Machine::CODE_SEG * 16 + 0x455A);
-        return uiLayer->show(*stage, {video.width(), pal, wide.onTop(), SceneDraw::dimming(pal, full)}, state, drawRest);
+        return uiLayer->show(*stage, {video.width(), pal, wide.onTop(), SceneDraw::dimming(pal, full)}, state,
+                             drawRest);
     };
     auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt) {
         if (!uiLayer) return drawScene(m, poses, dt, nullptr);
@@ -966,11 +976,13 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 for (int c = 0; c < std::min<int>(m.ds16(0x0007), 40); ++c)
                     if (c != pl && m.ds8(uint16_t(0x5973 + c)) != 0xFF && m.ds16(uint16_t(0x0261 + 2 * c)) != 0xFFFF)
                         std::fprintf(stderr, "%d@(%d,%d) ", c, m.ds8(uint16_t(0x59C3 + c)), m.ds8(uint16_t(0x59EB + c)));
-                std::fprintf(stderr, " bar=%d%s coins=%d hand=%s(%d,%d)", panel.level, panel.rising ? "up" : "down", panel.coins,
+                std::fprintf(stderr, " bar=%d%s coins=%d hand=%s(%d,%d)", panel.level, panel.rising ? "up" : "down",
+                             panel.coins,
                              !pointer.shown ? "none" : pointer.green ? "green" : "plain", pointer.x, pointer.y);
                 static const char* const names[] = {"none", "the-game's", "at-game", "at-mouse"};
                 std::fprintf(stderr, " shown=%s arrow=%d", names[hand.hand], SDL_ShowCursor(SDL_QUERY));
-                std::fprintf(stderr, " season=%d left=%d status=%d%s menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE), m.ds8(0x0FFF), statusUp ? 1 : 0, status.shown ? "" : "*",
+                std::fprintf(stderr, " season=%d left=%d status=%d%s menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE),
+                             m.ds8(0x0FFF), statusUp ? 1 : 0, status.shown ? "" : "*",
                              menu.isOpen() ? (menu.saveTab() ? "save" : "load") : "closed", newGamePrompt ? 1 : 0,
                              menu.selected());
             } else if (s.cmd == "pad") {

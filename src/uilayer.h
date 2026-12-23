@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "assets.h"
@@ -27,6 +28,7 @@ namespace rh {
 struct UiState {
     GameDate date;       // of the calendar; not valid: there is none
     bool saved = false;  // the "Saved" note
+    bool saveFailed = false;  // it says "Couldn't save" instead
     enum class View { None, Panel, Pad } view = View::None;  // None: not the live view
     PanelState panel;    // of either
     int layer = 0;       // of the pad's triggers (padmap.h)
@@ -87,7 +89,10 @@ private:
     struct Made { UiList list; std::vector<UiRect> under; UiList top; };
     Made make(const UiState& state, int width);
     // Left in the notice's place, or where it is clear of the scroll.
-    UiRect placeNotice(UiList& list, int canvasW, const UiRect& calendar, bool ownCalendar, const SpeechLook* speech);
+    UiRect placeNotice(UiList& list, const std::string& words, int canvasW, const UiRect& calendar, bool ownCalendar,
+                       const SpeechLook* speech);
+    // The status screen is shown, and drawn here.
+    bool drawsStatus(const UiState& state);
     bool paint(SceneDraw& stage, const Frame& frame, const Made& made, SDL_Texture* canvas);
 
     UiArt art_;

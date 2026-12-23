@@ -14,6 +14,8 @@ constexpr int H = 200;
 // Of the 8-bit boxes; the note is at the top without a calendar.
 constexpr int BOX_H = 14, BOX_RIGHT = 6, CALENDAR_Y = 6, NOTE_Y = 24;
 
+const char* noteWords(const UiState& state) { return state.saveFailed ? "Couldn't save" : "Saved"; }
+
 int boxWidth(const std::string& text) { return textWidth(text.c_str()) + 12; }
 
 // A short note in the top right corner, 8-bit. pointer, speech: the game's own go on top.
@@ -46,7 +48,7 @@ void drawNotes(uint8_t* out, int width, const Palette& pal, const OnTop& onTop,
     if (state.date.valid() && !(without && without->on(UiGroup::Calendar)))
         drawBox(out, width, pal, onTop, pointer, speech, formatDate(state.date), CALENDAR_Y);
     if (state.saved && !(without && without->on(UiGroup::Base)))
-        drawBox(out, width, pal, onTop, pointer, speech, "Saved", state.date.valid() ? NOTE_Y : CALENDAR_Y);
+        drawBox(out, width, pal, onTop, pointer, speech, noteWords(state), state.date.valid() ? NOTE_Y : CALENDAR_Y);
 }
 
 void UiLayer::prepare() {
@@ -65,8 +67,8 @@ bool UiLayer::shows(const UiState& state) {
     return !made.list.empty() || !made.top.empty();
 }
 
-UiRect UiLayer::placeNotice(UiList& list, int canvasW, const UiRect& calendar, bool ownCalendar,
-                            const SpeechLook* speech) {
+UiRect UiLayer::placeNotice(UiList& list, const std::string& words, int canvasW, const UiRect& calendar,
+                            bool ownCalendar, const SpeechLook* speech) {
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
     constexpr int RIGHT = 30, AIR = 6;  // addNotice keeps it that far from canvasW
     // Below the calendar, if there is a high-resolution one or none; the 8-bit one ends lower.
@@ -80,18 +82,24 @@ UiRect UiLayer::placeNotice(UiList& list, int canvasW, const UiRect& calendar, b
         // The tail may come down there.
         if (const UiRect& tail = speech->tail; tail.h > 0) {
             UiList trial;
-            const UiRect at = addNotice(trial, canvasW, top, "Saved", -1, measure);
+            const UiRect at = addNotice(trial, canvasW, top, words, -1, measure);
             if (tail.x + tail.w > at.x - SLIP_MARGIN) canvasW = tail.x - AIR - SLIP_MARGIN + RIGHT;
         }
     }
-    return addNotice(list, canvasW, top, "Saved", -1, measure);
+    return addNotice(list, canvasW, top, words, -1, measure);
+}
+
+// Not over the 8-bit windows: they take the keys, seen or not.
+bool UiLayer::drawsStatus(const UiState& state) {
+    return state.status.shown && on(UiGroup::Status) &&
+           ((!state.saves.shown && !state.newGame.shown) || on(UiGroup::Windows));
 }
 
 UiLayer::Made UiLayer::make(const UiState& state, int width) {
     Made made;
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
     const int canvasW = width * SX;
-    if (state.status.shown && on(UiGroup::Status)) addStatus(made.list, canvasW, state.status);
+    if (drawsStatus(state)) addStatus(made.list, canvasW, state.status);
     if (state.view == UiState::View::Panel && on(UiGroup::Panel)) {
         addPanel(made.list, state.panel, measure);  // left of anything in overlays()
     } else if (state.view == UiState::View::Pad && on(UiGroup::Pad)) {
@@ -125,7 +133,8 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
         speech = &place_.place(state.speech.words, state.speech.speaker, state.speech.serial, room, state.speech.tip,
                                measure);
     }
-    if (state.saved && on(UiGroup::Base)) addSlip(placeNotice(made.list, canvasW, calendar, ownCalendar, speech));
+    if (state.saved && on(UiGroup::Base))
+        addSlip(placeNotice(made.list, noteWords(state), canvasW, calendar, ownCalendar, speech));
     if (speech) {
         addSpeech(made.list, *speech);
         made.under.push_back(speech->whole());
@@ -144,7 +153,8 @@ bool UiLayer::showsAll(const UiState& state) {
            (!state.bracket.shown || on(UiGroup::Pad)) && (!state.date.valid() || on(UiGroup::Calendar)) &&
            (!state.saved || on(UiGroup::Base)) &&
            ((!state.speech.shown && !state.speech.traces) || on(UiGroup::Speech)) &&
-           (!state.status.shown || on(UiGroup::Status)) && ((!state.saves.shown && !state.newGame.shown) || on(UiGroup::Windows)) &&
+           (!state.status.shown || drawsStatus(state)) &&
+           ((!state.saves.shown && !state.newGame.shown) || on(UiGroup::Windows)) &&
            (!state.pointer.shown || on(UiGroup::Pointer));
 }
 

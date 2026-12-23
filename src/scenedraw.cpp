@@ -492,7 +492,7 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
             if (p.art == Art::Man) markDrawn(shown);
             continue;
         }
-        if (p.art == Art::Cube && pack_ && !hdFailed_ && !hd_[hdSlot(p.art, p.index)].tried) ++tilesWaiting_;
+        if (p.art != Art::Man && pack_ && !hdFailed_ && !hd_[hdSlot(p.art, p.index)].tried) ++tilesWaiting_;
         if (p.art == Art::Man && (awaited(keyOf(p)) || awaited(p.index) || awaited(shown.index))) ++waiting_;
         const SDL_Rect src = atlasRect(p.art, shown.index, p.mirrored);
         drawn &= SDL_RenderCopy(renderer_, atlas_.get(), &src, &dst) == 0;

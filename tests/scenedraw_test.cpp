@@ -457,6 +457,13 @@ private:
         two.back().index = 6;
         drawBare(m, pal, two);
         check(!stage_->complete(), "it knows there are more to come");
+        stage_->devicesReset();
+        two.back().index = 5;  // whose file takes up the first frame
+        const std::vector<Piece> icon = {two.back(), {Piece::Sprite, Art::Icon, 82, 300, 300, 80, 96, false}};
+        drawBare(m, pal, icon);
+        check(!stage_->complete(), "an icon too");
+        drawBare(m, pal, icon);
+        check(stage_->complete(), "one more file, and the icon is there");
         stage_->setArtBudget(1e9);
         check(drawBare(m, pal, pieces) == summer, "and the new season's come");
         check(stage_->complete(), "it knows that was all");

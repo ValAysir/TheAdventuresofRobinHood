@@ -51,7 +51,7 @@ public:
     // Characters in the last draw() with the game's art, though the pack has a
     // picture of them that isn't loaded yet.
     int waiting() const { return waiting_; }
-    // The last draw() had all the pack has for it, the ground and the walls too.
+    // The last draw() had all the pack has for it, the ground, the walls and the icons too.
     bool complete() const { return waiting_ == 0 && tilesWaiting_ == 0; }
 
     // Draw one frame. extras is Widescreen::viewExtras(). ui and uiMask are
