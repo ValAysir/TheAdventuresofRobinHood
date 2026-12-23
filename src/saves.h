@@ -34,11 +34,11 @@ struct SlotMeta {
 
 class SaveStore {
 public:
-    explicit SaveStore(std::string dir);
+    explicit SaveStore(std::string dir);  // UTF-8, as is path()
     std::string path(int slot) const;
     SlotMeta meta(int slot) const;
-    // True once the save and its .meta are there. If there is no room for them, the
-    // pictures of all slots are given up for it.
+    // True once the save and its .meta are there. If they can't be written,
+    // for want of room say, the pictures of all slots are given up for it.
     bool write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m);
     // After that, and only for show: the view, PICTURE_W x PICTURE_H, of the save with this status.
     bool writePicture(int slot, const std::vector<uint8_t>& status, const Image& picture);

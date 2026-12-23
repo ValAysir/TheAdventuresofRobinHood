@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace rh {
@@ -14,20 +16,20 @@ void appendToLog(const char* message) {
         path = std::string(base) + "robinhood.log";
         SDL_free(base);
     }
-    FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "a");
-    if (!f) {
+    std::ofstream f;
+    if (!path.empty()) f.open(std::filesystem::u8path(path), std::ios::app);
+    if (!f.is_open()) {
         if (char* pref = SDL_GetPrefPath("RobinHoodPort", "RobinHood")) {
             path = std::string(pref) + "robinhood.log";
             SDL_free(pref);
-            f = std::fopen(path.c_str(), "a");
+            f.open(std::filesystem::u8path(path), std::ios::app);
         }
     }
-    if (f) {
+    if (f.is_open()) {
         const std::time_t t = std::time(nullptr);
         char when[64];
         std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
-        std::fprintf(f, "[%s] %s\n", when, message);
-        std::fclose(f);
+        f << '[' << when << "] " << message << '\n';
     }
 }
 }  // namespace

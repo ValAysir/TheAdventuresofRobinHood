@@ -19,11 +19,11 @@ DataDir::DataDir(std::string path) : path_(std::move(path)) {}
 
 std::string DataDir::resolve(const std::string& dosName) const {
     std::error_code ec;
-    fs::path direct = fs::path(path_) / dosName;
-    if (fs::is_regular_file(direct, ec)) return direct.string();
+    fs::path direct = fs::u8path(path_) / dosName;
+    if (fs::is_regular_file(direct, ec)) return direct.u8string();
     const std::string want = upper(dosName);
-    for (const auto& e : fs::directory_iterator(path_, ec)) {
-        if (e.is_regular_file(ec) && upper(e.path().filename().string()) == want) return e.path().string();
+    for (const auto& e : fs::directory_iterator(fs::u8path(path_), ec)) {
+        if (e.is_regular_file(ec) && upper(e.path().filename().u8string()) == want) return e.path().u8string();
     }
     return {};
 }
@@ -31,7 +31,7 @@ std::string DataDir::resolve(const std::string& dosName) const {
 Bytes DataDir::read(const std::string& dosName) const {
     const std::string p = resolve(dosName);
     if (p.empty()) throw std::runtime_error("Missing data file: " + dosName + " in " + path_);
-    std::ifstream f(p, std::ios::binary);
+    std::ifstream f(fs::u8path(p), std::ios::binary);
     return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 

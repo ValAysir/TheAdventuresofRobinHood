@@ -83,8 +83,9 @@ const char* kUsage =
         "  --wav FILE        also record the audio to a WAV file\n"
         "The world is drawn anew, or from the art pack, in widescreen only; a 4:3 window\n"
         "keeps the old drawing of it. The pack's interface (its ui folder) shows at any\n"
-        "window shape. The title and the map, and with --no-widescreen everything, keep\n"
-        "the old drawing.\n";
+        "window shape, but not with --classic-graphics or without graphics acceleration.\n"
+        "The title and the map, and with --no-widescreen everything, keep the old\n"
+        "drawing.\n";
 
 void usage() {
     std::puts(kUsage);
@@ -95,7 +96,7 @@ void usage() {
 bool looksLikeData(const fs::path& p) {
     std::error_code ec;
     if (!fs::is_directory(p, ec)) return false;
-    return !DataDir(p.string()).resolve("ISOMAP.DTA").empty();
+    return !DataDir(p.u8string()).resolve("ISOMAP.DTA").empty();
 }
 
 std::string findData(const std::string& requested, const char* argv0) {
@@ -103,7 +104,7 @@ std::string findData(const std::string& requested, const char* argv0) {
     std::vector<fs::path> c = {"data", "the-adventures-of-robin-hood", "../the-adventures-of-robin-hood",
                                "../../the-adventures-of-robin-hood"};
     if (char* base = SDL_GetBasePath()) {
-        fs::path b(base);
+        fs::path b = fs::u8path(base);
         SDL_free(base);
         c.push_back(b / "data");
         c.push_back(b / "../the-adventures-of-robin-hood");
@@ -111,7 +112,7 @@ std::string findData(const std::string& requested, const char* argv0) {
     }
     (void)argv0;
     for (auto& p : c)
-        if (looksLikeData(p)) return p.string();
+        if (looksLikeData(p)) return p.u8string();
     return {};
 }
 
@@ -128,6 +129,7 @@ std::string findArtPack(const Options& o) {
     return fs::is_directory(fs::u8path(dir), ec) ? dir : std::string();
 }
 
+// argv is UTF-8 on Windows too: SDL2main makes it from the wide command line.
 bool parse(int argc, char** argv, Options& o) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -159,7 +161,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--gradient-text") o.solidText = false;
         else if (a == "--wav") o.wav = next();
         else if (a == "-h" || a == "--help") { usage(); return false; }
-        else if (!a.empty() && a[0] != '-' && fs::is_directory(fs::path(a))) o.data = a;  // bare folder = data folder
+        else if (!a.empty() && a[0] != '-' && fs::is_directory(fs::u8path(a))) o.data = a;  // bare folder = data folder
         else {
             const std::string msg = "Unknown option: " + a + "\n\n" + kUsage;
             reportError(msg.c_str(), nullptr);

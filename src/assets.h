@@ -46,7 +46,7 @@ struct IsoMap {
 // Locates files in the data directory case-insensitively (DOS names on Linux).
 class DataDir {
 public:
-    explicit DataDir(std::string path);
+    explicit DataDir(std::string path);  // UTF-8, as is what resolve() returns
     const std::string& path() const { return path_; }
     std::string resolve(const std::string& dosName) const;  // empty if missing
     Bytes read(const std::string& dosName) const;            // throws on failure

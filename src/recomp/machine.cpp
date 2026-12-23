@@ -394,8 +394,8 @@ void Machine::int21(Cpu& c) {
             std::string path;
             std::ios::openmode mode = std::ios::binary | std::ios::in;
             if (c.axh() == 0x3C) {
-                fs::create_directories(saveDir_);
-                path = (fs::path(saveDir_) / name).string();
+                fs::create_directories(fs::u8path(saveDir_));
+                path = (fs::u8path(saveDir_) / name).u8string();
                 mode = std::ios::binary | std::ios::out | std::ios::trunc;
             } else {
                 std::string upper;
@@ -404,8 +404,8 @@ void Machine::int21(Cpu& c) {
                     // The save to resume is chosen by the frontend (save slots).
                     path = opt_.statusFile;
                 } else {
-                    const std::string saved = (fs::path(saveDir_) / name).string();
-                    path = fs::exists(saved) ? saved : data_.resolve(name);
+                    const fs::path saved = fs::u8path(saveDir_) / name;
+                    path = fs::exists(saved) ? saved.u8string() : data_.resolve(name);
                     if ((c.axl() & 3) != 0) mode |= std::ios::out;
                 }
                 int season = -1;
@@ -414,7 +414,7 @@ void Machine::int21(Cpu& c) {
                     season_ = season;
                 }
             }
-            auto f = std::make_unique<std::fstream>(path, mode);
+            auto f = std::make_unique<std::fstream>(fs::u8path(path), mode);
             if (path.empty() || !f->is_open()) { c.cf = true; c.ax = 2; break; }
             if (kTrace) std::fprintf(stderr, "[int21] open %s -> %s\n", name.c_str(), path.c_str());
             const int h = nextHandle_++;
@@ -444,7 +444,7 @@ void Machine::int21(Cpu& c) {
         }
         case 0x41: {  // delete (save slots only)
             std::error_code ec;
-            fs::remove(fs::path(saveDir_) / readAsciiz(c.ds, c.dx), ec);
+            fs::remove(fs::u8path(saveDir_) / readAsciiz(c.ds, c.dx), ec);
             break;
         }
         case 0x42: {  // seek
@@ -462,7 +462,7 @@ void Machine::int21(Cpu& c) {
         case 0x4E: {  // find first: the overlay loader only wants the size, at DTA (PSP:80)+1A
             const std::string p = data_.resolve(readAsciiz(c.ds, c.dx));
             if (p.empty()) { c.cf = true; c.ax = 2; break; }
-            const uint32_t size = uint32_t(fs::file_size(p));
+            const uint32_t size = uint32_t(fs::file_size(fs::u8path(p)));
             const uint32_t dta = (uint32_t(PSP_SEG) << 4) + 0x80;
             for (int k = 0; k < 4; ++k) mem_[dta + 0x1A + k] = uint8_t(size >> (8 * k));
             break;

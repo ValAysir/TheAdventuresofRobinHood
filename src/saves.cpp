@@ -54,14 +54,17 @@ int64_t fileTime(const fs::path& p) {
 template <class T> void put(std::ostream& o, T v) { o.write(reinterpret_cast<const char*>(&v), sizeof v); }
 template <class T> bool get(std::istream& i, T& v) { return bool(i.read(reinterpret_cast<char*>(&v), sizeof v)); }
 
-bool writeFile(const fs::path& p, const void* data, size_t n) {
-    const fs::path tmp = p.string() + ".tmp";
+// name: UTF-8, as all paths here. unwritten: set if there was no writing it, as without room;
+// not if only another program holds the file it was to replace.
+bool writeFile(const std::string& name, const void* data, size_t n, bool* unwritten = nullptr) {
+    const fs::path p = fs::u8path(name), tmp = fs::u8path(name + ".tmp");
     std::error_code ec, ignored;
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(static_cast<const char*>(data), std::streamsize(n));
         f.close();  // the last of it is only written here: a full disk may show no sooner
         if (!f) ec = std::make_error_code(std::errc::io_error);
+        if (!f && unwritten) *unwritten = true;
     }
     if (!ec) fs::rename(tmp, p, ec);  // replaces in one step, so a crash never leaves half a save
     if (ec) fs::remove(tmp, ignored);
@@ -73,7 +76,7 @@ SaveStore::SaveStore(std::string dir) : dir_(std::move(dir)) {}
 
 std::string SaveStore::path(int slot) const {
     std::string name = slot == QUICK ? "quick" : slot == AUTO ? "auto" : "slot" + std::to_string(slot - SLOT1 + 1);
-    return (fs::path(dir_) / (name + ".sav")).string();
+    return (fs::u8path(dir_) / (name + ".sav")).u8string();
 }
 
 const char* SaveStore::label(int slot) {
@@ -83,13 +86,13 @@ const char* SaveStore::label(int slot) {
 
 SlotMeta SaveStore::meta(int slot) const {
     SlotMeta m;
-    const fs::path p = path(slot);
+    const fs::path p = fs::u8path(path(slot));
     std::error_code ec;
     if (!fs::exists(p, ec)) return m;
     m.used = true;
     m.damaged = fs::file_size(p, ec) != STATUS_SIZE || ec;
     m.savedAt = fileTime(p);
-    std::ifstream f(p.string() + ".meta", std::ios::binary);
+    std::ifstream f(fs::u8path(path(slot) + ".meta"), std::ios::binary);
     char magic[4];
     uint8_t version = 0;
     if (!f.read(magic, 4) || std::memcmp(magic, META_MAGIC, 4) != 0 || !get(f, version) || version < 1 ||
@@ -124,7 +127,7 @@ SlotMeta SaveStore::meta(int slot) const {
 bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMeta& m) {
     if (slot < 0 || slot >= SLOT_COUNT || status.size() != STATUS_SIZE) return false;
     std::error_code ec;
-    fs::create_directories(dir_, ec);
+    fs::create_directories(fs::u8path(dir_), ec);
     std::ostringstream o;
     o.write(META_MAGIC, 4);
     put(o, META_VERSION);
@@ -138,15 +141,17 @@ bool SaveStore::write(int slot, const std::vector<uint8_t>& status, const SlotMe
     if (hasThumb) o.write(reinterpret_cast<const char*>(m.thumb.data()), std::streamsize(m.thumb.size()));
     o.write(reinterpret_cast<const char*>(m.pal.data()), 768);
     const std::string bytes = o.str();
+    bool unwritten = false;
     auto writeBoth = [&] {
-        return writeFile(path(slot), status.data(), status.size()) &&
-               writeFile(path(slot) + ".meta", bytes.data(), bytes.size());
+        return writeFile(path(slot), status.data(), status.size(), &unwritten) &&
+               writeFile(path(slot) + ".meta", bytes.data(), bytes.size(), &unwritten);
     };
     if (!writeBoth()) {
+        if (!unwritten) return false;
         dropPictures();
         if (!writeBoth()) return false;
     }
-    fs::remove(path(slot) + ".view", ec);  // of the save before; its checksum would give it away too
+    fs::remove(fs::u8path(path(slot) + ".view"), ec);  // of the save before; its checksum would give it away too
     return true;
 }
 
@@ -173,12 +178,13 @@ bool SaveStore::writePicture(int slot, const std::vector<uint8_t>& status, const
 void SaveStore::dropPictures() {
     std::error_code ec;
     for (int slot = 0; slot < SLOT_COUNT; ++slot)
-        for (const char* const end : {".view", ".view.tmp", ".meta.tmp", ".tmp"}) fs::remove(path(slot) + end, ec);
+        for (const char* const end : {".view", ".view.tmp", ".meta.tmp", ".tmp"})
+            fs::remove(fs::u8path(path(slot) + end), ec);
 }
 
 std::shared_ptr<const Image> SaveStore::picture(int slot) const {
     if (slot < 0 || slot >= SLOT_COUNT) return nullptr;
-    std::ifstream f(path(slot) + ".view", std::ios::binary);
+    std::ifstream f(fs::u8path(path(slot) + ".view"), std::ios::binary);
     std::vector<uint8_t> rgb(VIEW_PIXELS * 3);
     char magic[4];
     uint8_t version = 0;
@@ -186,7 +192,8 @@ std::shared_ptr<const Image> SaveStore::picture(int slot) const {
     uint32_t save = 0, pixels = 0;
     if (!f.read(magic, 4) || std::memcmp(magic, VIEW_MAGIC, 4) != 0 || !get(f, version) || version != VIEW_VERSION ||
         !get(f, w) || !get(f, h) || w != PICTURE_W || h != PICTURE_H || !get(f, save) || !get(f, pixels) ||
-        !f.read(reinterpret_cast<char*>(rgb.data()), std::streamsize(rgb.size())) || f.get() != std::ifstream::traits_type::eof() ||
+        !f.read(reinterpret_cast<char*>(rgb.data()), std::streamsize(rgb.size())) ||
+        f.get() != std::ifstream::traits_type::eof() ||
         crc32(rgb.data(), rgb.size()) != pixels)
         return nullptr;
     std::vector<uint8_t> status;
@@ -203,7 +210,7 @@ std::shared_ptr<const Image> SaveStore::picture(int slot) const {
 bool SaveStore::read(int slot, std::vector<uint8_t>& status) const {
     const SlotMeta m = meta(slot);
     if (!m.used || m.damaged) return false;
-    std::ifstream f(path(slot), std::ios::binary);
+    std::ifstream f(fs::u8path(path(slot)), std::ios::binary);
     status.assign(STATUS_SIZE, 0);
     return bool(f.read(reinterpret_cast<char*>(status.data()), std::streamsize(STATUS_SIZE)));
 }
@@ -222,7 +229,7 @@ int SaveStore::newest() const {
 }
 
 void SaveStore::migrateLegacy() {
-    const fs::path legacy = fs::path(dir_) / "STATUS.DTA";
+    const fs::path legacy = fs::u8path(dir_) / "STATUS.DTA";
     std::error_code ec;
     if (!fs::exists(legacy, ec) || meta(SLOT1).used) return;
     if (fs::file_size(legacy, ec) != STATUS_SIZE) return;

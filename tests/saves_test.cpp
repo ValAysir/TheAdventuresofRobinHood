@@ -232,7 +232,8 @@ static void test_damaged_pictures_are_not_shown() {
     CHECK(s.write(SLOT1, statusBytes(1), SlotMeta()) && s.writePicture(SLOT1, statusBytes(1), img));
     const std::string path = s.path(SLOT1) + ".view";
     const auto good = bytesOf(path);
-    for (const size_t at : {size_t(0), size_t(4), size_t(5), size_t(7), size_t(10), size_t(14), size_t(18), good.size() / 2, good.size() - 1}) {
+    for (const size_t at : {size_t(0), size_t(4), size_t(5), size_t(7), size_t(10), size_t(14), size_t(18),
+                            good.size() / 2, good.size() - 1}) {
         auto bad = good;
         bad[at] = char(bad[at] ^ 0x10);
         put(path, bad);
@@ -303,7 +304,8 @@ static void test_pictures_make_way_for_a_save() {
         SlotMeta m;
         for (const int slot : {int(QUICK), int(SLOT1)}) {
             m.savedAt = slot;
-            CHECK(s.write(slot, statusBytes(uint8_t(slot)), m) && s.writePicture(slot, statusBytes(uint8_t(slot)), img));
+            CHECK(s.write(slot, statusBytes(uint8_t(slot)), m) &&
+                  s.writePicture(slot, statusBytes(uint8_t(slot)), img));
         }
         m.savedAt = 50;
         CHECK(s.write(AUTO, statusBytes(9), m) && s.picture(QUICK) && s.picture(SLOT1));  // no need: they stay
@@ -315,6 +317,37 @@ static void test_pictures_make_way_for_a_save() {
         CHECK(!fs::exists(s.path(QUICK) + ".view") && !fs::exists(s.path(SLOT1) + ".view") && tmpFiles(dir) == 0);
         CHECK(s.read(QUICK, back) && back == statusBytes(QUICK));
     }
+}
+
+// Somebody else holds the file (Windows): room is not what is missing, so the pictures stay.
+static void test_a_refused_rename_costs_no_pictures() {
+    for (const char* const file : {"", ".meta"}) {
+        const std::string dir = freshDir("refused");
+        SaveStore s(dir);
+        CHECK(s.write(QUICK, statusBytes(1), SlotMeta()) && s.writePicture(QUICK, statusBytes(1), view(3)));
+        fs::create_directories(s.path(SLOT1) + file + "/in the way");
+        CHECK(!s.write(SLOT1, statusBytes(2), SlotMeta()));
+        CHECK(s.picture(QUICK) && tmpFiles(dir) == 0);
+    }
+}
+
+// Paths are UTF-8, on Windows too, where a plain string would be taken for another code page's.
+static void test_a_folder_with_other_letters() {
+    const fs::path folder = fs::temp_directory_path() / fs::u8path(u8"rh_saves_test_Jos\u00e9 \u5f13");
+    fs::remove_all(folder);
+    SaveStore s((folder / "saves").u8string());
+    SlotMeta m;
+    m.savedAt = 7;
+    CHECK(s.write(SLOT1, statusBytes(1), m) && s.writePicture(SLOT1, statusBytes(1), view(3)));
+    for (const char* const file : {"slot1.sav", "slot1.sav.meta", "slot1.sav.view"})
+        CHECK(fs::exists(folder / "saves" / file));
+    std::vector<uint8_t> back;
+    CHECK(s.read(SLOT1, back) && back == statusBytes(1) && s.meta(SLOT1).savedAt == 7 && s.picture(SLOT1));
+    CHECK(fs::u8path(s.path(SLOT1)) == folder / "saves" / "slot1.sav");
+    fs::rename(folder / "saves/slot1.sav", folder / "saves/STATUS.DTA");
+    s.migrateLegacy();
+    CHECK(s.read(SLOT1, back) && back == statusBytes(1) && !fs::exists(folder / "saves/STATUS.DTA"));
+    fs::remove_all(folder);
 }
 
 // A small file is still in the stream's buffer when all is written: no room shows only as it is closed.
@@ -370,6 +403,8 @@ int main() {
     test_a_picture_that_cannot_be_written_does_no_harm();
     test_failed_writes_leave_nothing_behind();
     test_pictures_make_way_for_a_save();
+    test_a_refused_rename_costs_no_pictures();
+    test_a_folder_with_other_letters();
     test_the_last_flush_counts();
 #ifndef _WIN32
     test_short_files_are_failures();
