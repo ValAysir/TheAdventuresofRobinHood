@@ -54,8 +54,8 @@ public:
 
     // Draw one frame. extras is Widescreen::viewExtras(). ui and uiMask are
     // layout.width x 200: palette colours, and non-zero where the UI covers the
-    // world. Returns the canvas (layout.width * 5 x 1200), or nullptr if the
-    // driver failed.
+    // world; both nullptr if it does nowhere. Returns the canvas (layout.width * 5 x
+    // 1200), or nullptr if the driver failed.
     SDL_Texture* draw(const recomp::Machine& m, const std::vector<Piece>& pieces, const Widescreen::Layout& layout,
                       const std::vector<int16_t>& extras, const Picture& frameArt, const Palette& pal,
                       const uint8_t* ui, const uint8_t* uiMask);
@@ -67,6 +67,8 @@ public:
     // the last canvas, after something else was drawn there. part: original pixels.
     // False if the driver failed: the canvas is gone.
     bool drawOver(const SDL_Rect& part, const std::vector<int16_t>& overlays, const Palette& pal);
+    // The same for a few pixels of the frame (Widescreen::pointer).
+    bool drawPixels(const std::vector<ScreenPixel>& pixels, const Palette& pal);
     // How bright each channel of the palette is beside the usual one, 255 = as bright
     // or brighter. The game fades by its palette, which full-colour art doesn't use.
     static SDL_Color dimming(const Palette& pal, const Palette& usual);

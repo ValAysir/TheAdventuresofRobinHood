@@ -99,7 +99,9 @@ public:
             return;
         }
         std::copy_n(m.vram(), screen_.size(), screen_.begin());
-        layout_ = wide_.prepare(m, screen_.data(), WIDTH, 1.0f / 60);
+        const uint32_t icons = uint32_t(m.ds16(0x2174)) * 16 + m.ds16(0x2172);
+        lifter_.lift(m.memory() + Machine::CODE_SEG * 16, icons ? m.memory() + icons : nullptr, screen_.data());
+        layout_ = wide_.prepare(m, screen_.data(), WIDTH, 1.0f / 60, lifter_.lifted());
         // Clicks lead through the title and the opening pictures.
         const bool press = !layout_.world && frames_ % 30 == 10, release = m.mouse().left && frames_ % 30 == 14;
         if (press || release) {
@@ -127,6 +129,8 @@ public:
     void finish() {
         std::printf("%d pictures compared, %d with the view shifted\n", compared_, shifted_);
         check(compared_ >= 20 && shifted_ >= 5, "enough pictures compared");
+        check(columns_ > compared_ * 64 * H / 2, "the world where the panel was");
+        check(withPointer_ >= 5 && bare_ >= 5, "some with the game's pointer, some with nothing 8-bit over the world");
         std::printf("%d views compared with the game's own, %d with two on one spot, %d of them not by number\n", views_,
                     sameSpot_, notByNumber_);
         check(views_ >= 50 && sameSpot_ >= 20 && notByNumber_ >= 5, "enough views, with two on one spot");
@@ -179,11 +183,29 @@ private:
     }
 
     void compareWithClassic(Machine& m) {
-        std::vector<uint8_t> classic(size_t(WIDTH) * H);
-        wide_.paint(m, screen_.data(), classic.data());
-        const std::vector<uint32_t> got = draw(m, m.palette());
         ++compared_;
         shifted_ += layout_.scrollX != 0;
+        compareWithClassic(m, {false, false});
+        compareWithClassic(m, {true, true});  // as when both are drawn in high resolution
+        // Where the panel was the world shows: not a pixel of the panel is left.
+        std::vector<uint8_t> with(size_t(WIDTH) * H), without(with.size());
+        wide_.paint(m, screen_.data(), with.data());
+        wide_.paint(m, screen_.data(), without.data(), {true, true});
+        int column = 0, pointer = 0;
+        for (size_t k = 0; k < with.size(); ++k) (k % WIDTH < 64 ? column : pointer) += with[k] != without[k];
+        columns_ += column;
+        const auto& all = wide_.onTop().pointer;
+        check(pointer <= int(all.size()), "without the pointer only its own pixels change");
+        withPointer_ += pointer > 50;
+        bare_ += wide_.onTop().box.w == 0;
+    }
+
+    void compareWithClassic(Machine& m, Widescreen::Without without) {
+        std::vector<uint8_t> classic(size_t(WIDTH) * H);
+        wide_.paint(m, screen_.data(), classic.data(), without);
+        without_ = without;
+        const std::vector<uint32_t> got = draw(m, m.palette());
+        without_ = {};
         check(!got.empty(), "the scene is drawn");
         if (got.empty()) return;
         const auto argb = argbColours(m.palette());
@@ -305,7 +327,7 @@ private:
         stage_->setArtBudget(1e9);
 
         for (const int width : {426, 640}) {
-            const Widescreen::Layout real = wide_.prepare(m, screen_.data(), width, 0);
+            const Widescreen::Layout real = wide_.prepare(m, screen_.data(), width, 0, lifter_.lifted());
             const std::vector<uint8_t> none(size_t(width) * H, 0);
             const std::vector<int16_t> noExtras(wide_.viewExtras().size(), -1);
             for (const float half : {0.0f, 1.0f, -1.0f}) {  // still, and half a cell step either way
@@ -339,7 +361,7 @@ private:
         }
         check(pack.problems() == 0, "the seam test's tile loads");
         stage_->setArtPack(nullptr);
-        wide_.prepare(m, screen_.data(), WIDTH, 0);
+        wide_.prepare(m, screen_.data(), WIDTH, 0, lifter_.lifted());
         std::filesystem::remove_all(top);
     }
 
@@ -1095,10 +1117,13 @@ private:
     }
 
     std::vector<uint32_t> draw(Machine& m, const Palette& pal, const std::vector<Piece>& pieces) {
+        if (without_.panel && without_.pointer && wide_.onTop().box.w == 0)  // there is no 8-bit UI
+            return readCanvas(renderer_.get(), stage_->draw(m, pieces, layout_, wide_.viewExtras(), frame_, pal,
+                                                            nullptr, nullptr));
         // What the UI covers comes out the same on two different backgrounds.
         std::vector<uint8_t> ui(size_t(WIDTH) * H, 0), other(ui.size(), 255), mask(ui.size());
-        wide_.paintOverlays(ui.data(), screen_.data());
-        wide_.paintOverlays(other.data(), screen_.data());
+        wide_.paintOverlays(ui.data(), screen_.data(), without_);
+        wide_.paintOverlays(other.data(), screen_.data(), without_);
         for (size_t k = 0; k < mask.size(); ++k) mask[k] = ui[k] == other[k];
         return readCanvas(renderer_.get(), stage_->draw(m, pieces, layout_, wide_.viewExtras(), frame_, pal,
                                                         ui.data(), mask.data()));
@@ -1106,12 +1131,14 @@ private:
 
     Picture frame_;
     Widescreen wide_;
+    Widescreen::Without without_;
+    PointerLifter lifter_;
     std::unique_ptr<SDL_Surface, FreeSurface> surface_;
     std::unique_ptr<SDL_Renderer, DestroyRenderer> renderer_;
     std::unique_ptr<SceneDraw> stage_;
     std::vector<uint8_t> screen_ = std::vector<uint8_t>(320 * H);
     Widescreen::Layout layout_;
-    int frames_ = 0, live_ = 0, compared_ = 0, shifted_ = 0;
+    int frames_ = 0, live_ = 0, compared_ = 0, shifted_ = 0, withPointer_ = 0, bare_ = 0, columns_ = 0;
     uint32_t seen_ = 0, settled_ = 0;  // snapshots, for checkView
     int visits_ = 0, views_ = 0, sameSpot_ = 0, notByNumber_ = 0;
 };

@@ -320,16 +320,18 @@ void ControllerScheme::drawOverlay(const recomp::Machine& m, uint8_t* f, int fw,
     drawBracket(m, f, fw, pal, m.ds8(uint16_t(CHAR_SX + target_)) + viewX, m.ds8(uint16_t(CHAR_SY + target_)) + viewY);
 }
 
+ControllerScheme::Bracket ControllerScheme::bracket(const recomp::Machine& m) const {
+    if (!active_ || target_ < 0 || m.ds8(uint16_t(CHAR_VIEWX + target_)) == 0xFF) return {};
+    const bool armed = targeting(m) || pendingIcon_ >= 0;
+    return {!armed || std::fmod(blink_, 0.5f) < 0.3f, armed};
+}
+
 void ControllerScheme::drawBracket(const recomp::Machine& m, uint8_t* f, int fw, const Palette& pal, int x,
                                    int y) const {
-    if (!active_) return;
-    const uint8_t yellow = nearestColour(pal, 255, 230, 40);
-    const uint8_t white = nearestColour(pal, 255, 255, 255);
-    // Target bracket (blinks while an action waits for a target).
-    if (target_ >= 0 && m.ds8(uint16_t(CHAR_VIEWX + target_)) != 0xFF) {
-        const bool armed = targeting(m) || pendingIcon_ >= 0;
-        if (!armed || std::fmod(blink_, 0.5f) < 0.3f) box(f, fw, x - 2, y - 2, 20, 20, armed ? yellow : white, true);
-    }
+    const Bracket b = bracket(m);
+    if (b.shown)
+        box(f, fw, x - 2, y - 2, 20, 20, b.armed ? nearestColour(pal, 255, 230, 40) : nearestColour(pal, 255, 255, 255),
+            true);
 }
 
 }  // namespace rh

@@ -441,7 +441,7 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
                              const Picture& frameArt, const Palette& pal, const uint8_t* ui, const uint8_t* uiMask) {
     if (!ok_) return nullptr;
     SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
-    if (!resize(layout.width) || !updateArt(m, extras, frameArt, pal) || !updateUi(pal, ui, uiMask)) {
+    if (!resize(layout.width) || !updateArt(m, extras, frameArt, pal) || (ui && !updateUi(pal, ui, uiMask))) {
         fail();
         return nullptr;
     }
@@ -502,7 +502,7 @@ SDL_Texture* SceneDraw::draw(const recomp::Machine& m, const std::vector<Piece>&
         const SDL_Rect dst{at.x, at.y, VW * SX, VH * SY};
         drawn &= SDL_RenderCopy(renderer_, extras_.get(), nullptr, &dst) == 0;
     }
-    drawn &= SDL_RenderCopy(renderer_, ui_.get(), nullptr, nullptr) == 0;
+    if (ui) drawn &= SDL_RenderCopy(renderer_, ui_.get(), nullptr, nullptr) == 0;
     // SDL only queues all this: drawn now, a refusal still shows here.
     drawn &= SDL_RenderFlush(renderer_) == 0;
     drawn &= SDL_SetRenderTarget(renderer_, before) == 0;
@@ -555,6 +555,24 @@ bool SceneDraw::drawOver(const SDL_Rect& part, const std::vector<int16_t>& overl
         drawn &= SDL_RenderFlush(renderer_) == 0;
         drawn &= SDL_SetRenderTarget(renderer_, before) == 0;
     }
+    if (!drawn) fail();
+    return drawn;
+}
+
+bool SceneDraw::drawPixels(const std::vector<ScreenPixel>& pixels, const Palette& pal) {
+    if (pixels.empty()) return true;
+    if (!ok_ || !canvas_) return false;
+    SDL_Texture* const before = SDL_GetRenderTarget(renderer_);
+    bool drawn = SDL_SetRenderTarget(renderer_, canvas_.get()) == 0 &&
+                 SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE) == 0;
+    for (const ScreenPixel& p : pixels) {
+        const uint8_t* const c = pal.rgb.data() + p.colour * 3;
+        const SDL_Rect dst{p.at % width_ * SX, p.at / width_ * SY, SX, SY};
+        drawn = drawn && SDL_SetRenderDrawColor(renderer_, c[0], c[1], c[2], 255) == 0 &&
+                SDL_RenderFillRect(renderer_, &dst) == 0;
+    }
+    drawn &= SDL_RenderFlush(renderer_) == 0;
+    drawn &= SDL_SetRenderTarget(renderer_, before) == 0;
     if (!drawn) fail();
     return drawn;
 }

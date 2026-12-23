@@ -36,7 +36,11 @@ public:
     // any widescreen and smooth-scroll offset).
     void drawOverlay(const recomp::Machine& m, uint8_t* frame, int width, const Palette& pal, int panelX, int viewX,
                      int viewY) const;
-    // Just the target's bracket, with its sprite's top-left at (x, y) of the frame.
+    // The bracket round the target: hidden while the mouse is in use, or in the
+    // pauses of its blinking while an action waits for a target.
+    struct Bracket { bool shown = false, armed = false; };
+    Bracket bracket(const recomp::Machine& m) const;
+    // Just that, with its sprite's top-left at (x, y) of the frame.
     void drawBracket(const recomp::Machine& m, uint8_t* frame, int width, const Palette& pal, int x, int y) const;
     // The mouse was used: hide controller highlights until the pad is used again.
     void mouseUsed() { active_ = false; }

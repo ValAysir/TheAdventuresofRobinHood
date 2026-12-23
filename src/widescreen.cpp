@@ -158,6 +158,12 @@ int Widescreen::Layout::toOriginalX(int x) const {
     return std::clamp(x - (viewX - VIEW_SCREEN_X), VIEW_SCREEN_X, 319);
 }
 
+int Widescreen::Layout::fromOriginalX(int x) const {
+    if (!world) return pictureX + x;
+    if (x >= VIEW_SCREEN_X) return x - VIEW_SCREEN_X + viewX;
+    return panel ? x : -1;
+}
+
 void Widescreen::updateScroll(const ViewSnapshot& s, float dt, Layout& L) {
     // The game recentres by stepping its camera a cell at a time inside one
     // update (0080:5BF0), and scene changes set it outright (791B); both look
@@ -286,32 +292,59 @@ bool Widescreen::worldVisible(const recomp::Machine& m, const uint8_t* screen, f
     return same * 2 >= total;
 }
 
-Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* screen, int width, float dt) {
+// A row of the screen from column 64 on, as it is when the view has just been copied.
+const uint8_t* Widescreen::expectedRow(const recomp::Machine& m, int y) const {
+    const int vy = y - VIEW_SCREEN_Y;
+    return vy >= 0 && vy < VH ? m.viewSnapshot().buffer.data() + vy * VW : frame_.pixels.data() + y * 320 + VIEW_SCREEN_X;
+}
+
+// Pixels the game drew over the view or its frame after copying the view, `shift`
+// to the right.
+void Widescreen::findOverlays(const recomp::Machine& m, const uint8_t* screen, int shift) {
+    int x0 = 320, x1 = 0, y0 = H, y1 = 0;
+    for (int y = 0; y < H; ++y) {
+        const uint8_t* const expect = expectedRow(m, y);
+        const uint8_t* const seen = screen + y * 320 + VIEW_SCREEN_X;
+        if (std::memcmp(expect, seen, VW) == 0) continue;  // nearly always
+        int16_t* const out = top_.overlays.data() + y * layout_.width + VIEW_SCREEN_X + shift;
+        for (int x = 0; x < VW; ++x) {
+            if (seen[x] == expect[x]) continue;
+            out[x] = int16_t(seen[x]);
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x + 1);
+            y0 = std::min(y0, y);
+            y1 = y + 1;
+        }
+    }
+    if (x1 > x0) top_.box = {VIEW_SCREEN_X + shift + x0, y0, x1 - x0, y1 - y0};
+}
+
+Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* screen, int width, float dt,
+                                       const std::vector<ScreenPixel>& pointer) {
     Layout& L = layout_;
     L = Layout();
     L.width = width = std::max(320, width);
     live_ = worldVisible(m, screen, dt);
-    overlayWidth_ = width;
-    overlay_.assign(size_t(width) * H, -1);
-    // Pixels the game drew over the view or its frame after copying the view.
-    auto overlayAt = [&](int x, int y) -> int {
-        const ViewSnapshot& s = m.viewSnapshot();
-        const int vx = x - VIEW_SCREEN_X, vy = y - VIEW_SCREEN_Y;
-        const uint8_t expect = (vx < VW && vy >= 0 && vy < VH) ? s.buffer[size_t(vy * VW + vx)]
-                                                                : frame_.pixels[size_t(y * 320 + x)];
-        const uint8_t c = screen[y * 320 + x];
-        return c != expect ? c : -1;
+    top_.overlays.assign(size_t(width) * H, -1);
+    top_.box = OnTop::Box();
+    top_.pointer.clear();
+    auto placePointer = [&] {
+        for (const ScreenPixel& p : pointer) {
+            // In 4:3 without the panel too: something else is drawn there.
+            if (live_ && hidePanel_ && p.at % 320 < VIEW_SCREEN_X) continue;
+            // Of the same colour as the game's view there: as ever, our view shows,
+            // which may be a little further on.
+            if (L.world && p.at % 320 >= VIEW_SCREEN_X && expectedRow(m, p.at / 320)[p.at % 320 - VIEW_SCREEN_X] == p.colour)
+                continue;
+            if (const int x = L.fromOriginalX(p.at % 320); x >= 0) top_.pointer.push_back({p.at / 320 * width + x, p.colour});
+        }
     };
     if (width == 320 || !live_) {
         visValid_ = false;  // entering the world view again starts without a scroll
         lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
         L.pictureX = (width - 320) / 2;
-        if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH)
-            for (int y = 0; y < H; ++y)
-                for (int x = VIEW_SCREEN_X; x < 320; ++x) {
-                    const int c = overlayAt(x, y);
-                    if (c >= 0) overlay_[size_t(y * width + L.pictureX + x)] = int16_t(c);
-                }
+        if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH) findOverlays(m, screen, L.pictureX);
+        placePointer();
         return L;
     }
     L.world = true;
@@ -319,37 +352,39 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
     L.panel = !hidePanel_;
     updateScroll(m.viewSnapshot(), dt, L);
     if (m.viewSnapshot().serial != extrasSerial_) findExtras(m);
-    // Anything drawn over the view or its frame after the view was copied.
-    for (int y = 0; y < H; ++y)
-        for (int x = VIEW_SCREEN_X; x < 320; ++x) {
-            const int c = overlayAt(x, y);
-            if (c >= 0) overlay_[size_t(y * width + x - VIEW_SCREEN_X + L.viewX)] = int16_t(c);
-        }
+    findOverlays(m, screen, L.viewX - VIEW_SCREEN_X);
+    placePointer();
     return L;
 }
 
-void Widescreen::paint(const recomp::Machine& m, const uint8_t* screen, uint8_t* out) {
+void Widescreen::paint(const recomp::Machine& m, const uint8_t* screen, uint8_t* out, Without without) {
     const Layout& L = layout_;
     const int width = L.width;
     if (!L.world) {
         std::memset(out, 0, size_t(width) * H);
         for (int y = 0; y < H; ++y) std::memcpy(out + y * width + L.pictureX, screen + y * 320, 320);
+        if (!without.pointer)
+            for (const ScreenPixel& p : top_.pointer) out[p.at] = p.colour;
         return;
     }
     if (m.viewSnapshot().serial != serial_ || baseWidth_ != width || L.scrollX != builtScrollX_ ||
         L.scrollY != builtScrollY_ || L.viewX != builtViewX_)
         rebuild(m, width, L.viewX, L.scrollX, L.scrollY);
     std::memcpy(out, base_.data(), base_.size());
-    paintOverlays(out, screen);
+    paintOverlays(out, screen, without);
 }
 
-void Widescreen::paintOverlays(uint8_t* out, const uint8_t* screen) const {
-    // Left panel straight from the game (unless the HUD replaces it).
-    if (layout_.panel)
-        for (int y = 0; y < H; ++y) std::memcpy(out + y * layout_.width, screen + y * 320, VIEW_SCREEN_X);
-    if (overlay_.size() != size_t(layout_.width) * H) return;
-    for (size_t k = 0; k < overlay_.size(); ++k)
-        if (overlay_[k] >= 0) out[k] = uint8_t(overlay_[k]);
+void Widescreen::paintOverlays(uint8_t* out, const uint8_t* screen, Without without) const {
+    const int width = layout_.width;
+    // Left panel straight from the game (unless something replaces it).
+    if (layout_.panel && !without.panel)
+        for (int y = 0; y < H; ++y) std::memcpy(out + y * width, screen + y * 320, VIEW_SCREEN_X);
+    const OnTop::Box& b = top_.box;
+    for (int y = b.y; y < b.y + b.h; ++y)
+        for (int x = b.x; x < b.x + b.w; ++x)
+            if (const int16_t c = top_.overlays[size_t(y * width + x)]; c >= 0) out[y * width + x] = uint8_t(c);
+    if (!without.pointer)
+        for (const ScreenPixel& p : top_.pointer) out[p.at] = p.colour;
 }
 
 }  // namespace rh

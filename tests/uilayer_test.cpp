@@ -6,6 +6,7 @@
 #define SDL_MAIN_HANDLED  // an ordinary main(), on Windows too
 #include <SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -40,13 +41,14 @@ constexpr int W = 384, H = 200, CW = W * 5, CH = H * 6;
 using Pixels = std::vector<uint32_t>;
 using Frame = std::vector<uint8_t>;
 
-png::Bytes solid(int w, int h) {
+// A colour the palette lacks; from column `clear` on nothing.
+png::Bytes solid(int w, int h, uint8_t green = 0, int clear = 9999) {
     png::Bytes px;
     for (int k = 0; k < w * h; ++k)
-        for (int v : {250, 0, 250, 255}) px.push_back(uint8_t(v));  // a colour the palette lacks
+        for (int v : {250, int(green), 250, k % w < clear ? 255 : 0}) px.push_back(uint8_t(v));
     return png::encode(w, h, 8, 6, px);
 }
-constexpr uint32_t HD = 0xFFFA00FA;
+constexpr uint32_t HD = 0xFFFA00FA, HAND = 0xFFFA32FA, STRIP = 0xFFFA64FA;  // the pointer 50 green, panel.png 100
 
 // The game around it, as original.cpp has it for a frame without a scene.
 struct Game {
@@ -58,8 +60,9 @@ struct Game {
     SceneDraw stage{renderer.get()};
     UiLayer layer{renderer.get(), pack};
     Palette pal;
-    std::vector<int16_t> overlays = std::vector<int16_t>(size_t(W) * H, -1);
+    OnTop onTop{std::vector<int16_t>(size_t(W) * H, -1), {0, 0, W, H}, {}};
     Frame world = Frame(size_t(W) * H);
+    static constexpr uint8_t OLD_PANEL = 201, OLD_HAND = 202, BUBBLE = 9;
     std::vector<bool> drawnWithout;  // for each time the rest was drawn: some of it was left out
 
     explicit Game(const fs::path& dir) : pack(dir.u8string()) {
@@ -72,7 +75,16 @@ struct Game {
 
     Frame classic(const UiState& state, UiLayer* without) {
         Frame f = world;
-        drawNotes(f.data(), W, pal, overlays, state, without);
+        const auto on = [&](UiGroup group) { return without && without->on(group); };
+        // In their old places, in colours of their own.
+        if (state.view == UiState::View::Panel && !on(UiGroup::Panel))
+            for (size_t k = 0; k < f.size(); ++k)
+                if (k % W < 64) f[k] = OLD_PANEL;
+        for (size_t k = 0; k < f.size(); ++k)
+            if (onTop.overlays[k] >= 0) f[k] = uint8_t(onTop.overlays[k]);
+        if (!on(UiGroup::Pointer))
+            for (const ScreenPixel& p : onTop.pointer) f[size_t(p.at)] = p.colour;
+        drawNotes(f.data(), W, pal, onTop, state, without);
         return f;
     }
     // meanwhile: something that happens between drawing the rest and painting.
@@ -85,7 +97,7 @@ struct Game {
             if (meanwhile && without) meanwhile();
             return t;
         };
-        SDL_Texture* const canvas = layer.show(stage, {W, pal, overlays, {255, 255, 255, 255}}, state, drawRest);
+        SDL_Texture* const canvas = layer.show(stage, {W, pal, onTop, {255, 255, 255, 255}}, state, drawRest);
         Pixels px;
         if (!canvas) return px;
         px.resize(size_t(CW) * CH);
@@ -131,10 +143,12 @@ void classic(const fs::path& dir) {
     f = g.classic(note, nullptr);
     check(changed(W - 7, 6) && !changed(W - 7, 24), "without a calendar the note is at the top");
     check(g.classic(UiState(), nullptr) == g.world, "nothing to show, nothing drawn");
-    for (const int y : {3, 8, 30}) g.overlays[size_t(y * W + W - 20)] = 77;
-    f = g.classic(state, nullptr);
+    for (const int y : {3, 8, 30}) g.onTop.overlays[size_t(y * W + W - 20)] = 77;
+    f = g.world;
+    drawNotes(f.data(), W, g.pal, g.onTop, state, nullptr);
     check(f[size_t(8 * W + W - 20)] == 77 && f[size_t(30 * W + W - 20)] == 77 && !changed(W - 20, 3),
           "the game's own drawing goes back over the boxes, and only there");
+    f = g.classic(state, nullptr);
     check(!g.layer.shows(state) && g.show(state) == g.enlarged(f) && g.drawnWithout.size() == 1 && logged.empty(),
           "a pack without ui/: the old frame, drawn once");
 }
@@ -156,7 +170,7 @@ void layered(const fs::path& dir) {
 
     // Speech and pointer: over the slips, whole pixels, everywhere.
     const auto argb = argbColours(g.pal);
-    for (int y = 0; y < 40; ++y) g.overlays[size_t(y * W + W - 30)] = g.overlays[size_t(y * W + W - 60)] = 9;
+    for (int y = 0; y < 40; ++y) g.onTop.overlays[size_t(y * W + W - 30)] = g.onTop.overlays[size_t(y * W + W - 60)] = 9;
     px = g.show(state);
     bool onTop = true;
     int slip = 0;
@@ -167,7 +181,7 @@ void layered(const fs::path& dir) {
                 slip += px[size_t((y * 6 + yy) * CW + (W - 31) * 5 + xx)] == HD;
             }
     check(onTop && slip > 100, "the game's own drawing goes back over the slips");
-    std::fill(g.overlays.begin(), g.overlays.end(), int16_t(-1));
+    std::fill(g.onTop.overlays.begin(), g.onTop.overlays.end(), int16_t(-1));
 
     // F8.
     const Pixels hd = g.show(state);
@@ -193,6 +207,133 @@ void layered(const fs::path& dir) {
     g.layer.retry();
     check(g.show(state) == hd, "and the new one after a reset");
     SDL_DestroyTexture(noTarget);
+}
+
+UiState play(UiState::View view) {
+    UiState s = both();
+    s.view = view;
+    for (int i = 0; i < PanelState::ICONS; ++i) {
+        s.panel.icon[i] = PanelState::Ready;
+        s.panel.x[i] = i % 2 ? 36 : 8;
+        s.panel.y[i] = 16 + i / 2 * 16;
+    }
+    s.panel.level = 9;
+    return s;
+}
+
+// The old hand with its top left at (x, y) of the frame, and the new one's fingertip.
+void hand(Game& g, UiState& s, int x, int y) {
+    g.onTop.pointer.clear();
+    for (int k = 0; k < 256; ++k)
+        if ((k % 16 + k / 16) % 2) g.onTop.pointer.push_back({(y + k / 16) * W + x + k % 16, Game::OLD_HAND});
+    s.pointer.shown = true;
+    s.pointer.x = (x + 5) * 5;
+    s.pointer.y = (y + 1) * 6;
+}
+
+// The panel, the pad's view and the pointer: in the canvas there is nothing of the
+// old ones, what else the game drew is whole, and the hand is above everything.
+void panelAndPointer(const fs::path& dir) {
+    Game g(dir / "all");
+    g.layer.prepare();
+    const auto argb = argbColours(g.pal);
+    const uint32_t oldPanel = argb[Game::OLD_PANEL], oldHand = argb[Game::OLD_HAND], bubble = argb[Game::BUBBLE];
+    for (uint8_t& c : g.world) c = uint8_t(c % 200 == Game::BUBBLE ? 0 : c % 200);
+    for (const auto view : {UiState::View::Panel, UiState::View::Pad}) {
+        const std::string what = view == UiState::View::Pad ? "pad: " : "panel: ";
+        UiState s = play(view);
+        check(g.layer.showsAll(s) && g.layer.shows(s), what + "all of it in high resolution");
+        // A bubble across the calendar, more in the pad's corner, and at the bracket.
+        std::fill(g.onTop.overlays.begin(), g.onTop.overlays.end(), int16_t(-1));
+        int drawn = 0;
+        auto put = [&](int x0, int y0, int w, int h) {
+            for (int y = y0; y < y0 + h; ++y)
+                for (int x = x0; x < x0 + w; ++x) {
+                    drawn += g.onTop.overlays[size_t(y * W + x)] < 0;
+                    g.onTop.overlays[size_t(y * W + x)] = Game::BUBBLE;
+                }
+        };
+        put(150, 0, 220, 16);
+        put(200, 95, 4, 9);
+        if (view == UiState::View::Pad) {
+            put(30, 180, 9, 9);
+            put(W - 30, 150, 9, 9);
+            s.bracket.shown = true;
+            s.bracket.x = 195 * 5;
+            s.bracket.y = 90 * 6;
+        }
+        const Pixels noHand = g.show(s);
+        check(count(noHand, bubble) == drawn * 30, what + "what the game drew is whole, above all of it");
+        check(count(noHand, oldPanel) == 0, what + "nothing of the old panel");
+        check(view == UiState::View::Pad ? count(noHand, STRIP) == 0 : count(noHand, STRIP) > 100000, what + "the strip");
+        if (view == UiState::View::Panel) {  // clear of the strip the world shows
+            const Pixels bare = g.enlarged(g.world);
+            bool world = true;
+            for (int y = 0; y < CH; ++y) world &= noHand[size_t(y * CW + 310)] == bare[size_t(y * CW + 310)];
+            check(world, "panel: the world beside the strip");
+        }
+        // Over the bubble and the calendar, the strip or the corner, and the bracket.
+        const int places[][2] = {{W - 80, 5}, {8, 100}, {W - 40, 160}, {190, 88}};
+        for (const auto& at : places) {
+            UiState with = s;
+            hand(g, with, at[0], at[1]);
+            const Pixels px = g.show(with);
+            check(g.drawnWithout == std::vector<bool>{true} && count(px, oldHand) == 0, what + "nothing of the old hand");
+            bool same = true, whole = true;
+            for (int y = 0; y < CH; ++y)
+                for (int x = 0; x < CW; ++x) {
+                    const bool in = x >= with.pointer.x - 24 && x < with.pointer.x + 56 && y >= with.pointer.y - 4 &&
+                                    y < with.pointer.y + 92;
+                    const uint32_t c = px[size_t(y * CW + x)];
+                    if (in) whole &= c == HAND;
+                    else same &= c == noHand[size_t(y * CW + x)];
+                }
+            check(whole, what + "the hand on top of everything");
+            check(same, what + "and the rest as without it, the bubble too");
+            // F8 and back.
+            g.layer.switchOn(false);
+            check(g.show(with) == g.enlarged(g.classic(with, nullptr)), what + "switched off: the old way");
+            g.layer.switchOn(true);
+            check(g.show(with) == px, what + "and on again");
+            g.layer.devicesReset();
+            g.stage.devicesReset();
+            check(g.show(with) == px, what + "the same after a reset");
+            g.stage.targetsReset();
+            g.layer.retry();
+            check(g.show(with) == px, what + "and when only the canvas was lost");
+        }
+        g.onTop.pointer.clear();
+    }
+    std::fill(g.onTop.overlays.begin(), g.onTop.overlays.end(), int16_t(-1));
+    // A picture or the map: only the hand, green.
+    UiState map;
+    map.pointer.shown = map.pointer.green = true;
+    map.pointer.x = 500;
+    map.pointer.y = 300;
+    check(g.layer.shows(map) && count(g.show(map), HAND) == 80 * 96, "a picture: the hand and nothing else");
+    logged.clear();
+}
+
+// Each group off alone is drawn the old way as a whole, the hand still on top.
+void oneOff(const fs::path& dir) {
+    for (const char* const name : {"nopanel", "nopad", "nopointer"}) {
+        Game g(dir / name);
+        const std::string off = name;
+        for (uint8_t& c : g.world) c = uint8_t(c % 200);
+        const auto argb = argbColours(g.pal);
+        logged.clear();
+        UiState s = play(UiState::View::Panel);
+        hand(g, s, 20, 100);
+        Pixels px = g.show(s);
+        const bool panel = off != "nopanel", pointer = off != "nopointer";
+        check((count(px, STRIP) > 100000) == panel && (count(px, argb[Game::OLD_PANEL]) == 0) == panel, off + ": the panel");
+        check((count(px, HAND) == 80 * 96) == pointer, off + ": the new hand");
+        check(count(px, argb[Game::OLD_HAND]) == (pointer ? 0 : 128 * 30), off + ": the old hand, whole, over the strip");
+        check(g.layer.showsAll(s) == (off == "nopad"), off + ": what is left for the 8-bit drawing");
+        s.view = UiState::View::Pad;
+        check(g.layer.showsAll(s) == (off == "nopanel"), off + ": the same with the pad");
+        check(logged.size() == 1, off + ": one line in the log");
+    }
 }
 
 // One group off: its part the old way, the note below the 8-bit calendar.
@@ -232,9 +373,25 @@ int main(int argc, char** argv) {
             for (int s = 0; s < 4; ++s)
                 if (s != 2 || std::string(name) == "all")
                     png::save(dir / name / ("ui/season-" + std::to_string(s) + ".png"), solid(44, 44));
+            for (const char* hand : {"ui/pointer.png", "ui/pointer-green.png"}) png::save(dir / name / hand, solid(80, 96));
+        }
+        for (const char* name : {"all", "nopanel", "nopad", "nopointer"}) {
+            png::save(dir / name / "ui/font.ttf", font);
+            const std::string off = name;
+            for (const UiPiece& p : uiPieces()) {
+                const auto in = [&](UiGroup g) { return std::find(p.groups.begin(), p.groups.end(), g) != p.groups.end(); };
+                if (in(UiGroup::Speech) || in(UiGroup::Windows) || in(UiGroup::Status)) continue;
+                if ((off == "nopanel" && p.name == "panel") || (off == "nopad" && p.name == "tab-on") ||
+                    (off == "nopointer" && p.name == "pointer-green"))
+                    continue;
+                const uint8_t green = in(UiGroup::Pointer) ? 50 : p.name == "panel" ? 100 : 0;
+                png::save(dir / name / ("ui/" + p.name + ".png"), solid(p.w, p.h, green, p.name == "panel" ? 285 : 9999));
+            }
         }
         layered(dir);
         mixed(dir);
+        panelAndPointer(dir);
+        oneOff(dir);
     }
     fs::remove_all(dir);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);

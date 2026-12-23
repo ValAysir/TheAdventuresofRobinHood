@@ -119,6 +119,8 @@ add_executable(robinhood
   src/padmap.cpp
   src/hud.cpp
   src/hud_input.cpp
+  src/gamepointer.cpp
+  src/panelstate.cpp
   src/savemenu.cpp
   src/calendar.cpp
   src/widescreen.cpp
@@ -130,6 +132,7 @@ add_executable(robinhood
   src/uifont.cpp
   src/uiart.cpp
   src/uilist.cpp
+  src/uipanel.cpp
   src/uidraw.cpp
   src/uilayer.cpp
   src/report.cpp)
@@ -162,7 +165,7 @@ add_test(NAME scene COMMAND scene_test "${RH_TEST_DATA}")
 set_tests_properties(scene PROPERTIES TIMEOUT 60)
 
 add_executable(scenedraw_test tests/scenedraw_test.cpp src/scenedraw.cpp src/glide.cpp src/scene.cpp src/widescreen.cpp
-  src/artpack.cpp src/artcache.cpp src/video.cpp src/report.cpp)
+  src/gamepointer.cpp src/artpack.cpp src/artcache.cpp src/video.cpp src/report.cpp)
 target_link_libraries(scenedraw_test PRIVATE rh_machine)
 if(NOT MSVC)
   target_compile_options(scenedraw_test PRIVATE -Wall -Wextra)
@@ -205,9 +208,9 @@ endforeach()
 add_test(NAME ui COMMAND ui_test "${RH_TEST_FONT}")
 set_tests_properties(ui PROPERTIES TIMEOUT 60)
 
-add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp
+add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uipanel.cpp
   src/uidraw.cpp src/artpack.cpp src/artcache.cpp src/calendar.cpp src/savemenu.cpp src/scenedraw.cpp src/glide.cpp
-  src/scene.cpp src/widescreen.cpp src/video.cpp)
+  src/scene.cpp src/widescreen.cpp src/video.cpp src/padmap.cpp)
 target_link_libraries(uilayer_test PRIVATE rh_machine)
 if(NOT MSVC)
   target_compile_options(uilayer_test PRIVATE -Wall -Wextra)
@@ -245,6 +248,16 @@ add_test(NAME padmap COMMAND padmap_test)
 add_executable(hud_test tests/hud_test.cpp src/hud.cpp src/padmap.cpp)
 target_include_directories(hud_test PRIVATE src src/generated)
 add_test(NAME hud COMMAND hud_test)
+
+# The panel's state, the game's pointer and where both are drawn: made up, then in the real game.
+add_executable(panel_test tests/panel_test.cpp src/gamepointer.cpp src/panelstate.cpp src/uipanel.cpp src/uilist.cpp
+  src/padmap.cpp src/calendar.cpp src/widescreen.cpp)
+target_link_libraries(panel_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(panel_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME panel COMMAND panel_test "${RH_TEST_DATA}")
+set_tests_properties(panel PROPERTIES TIMEOUT 120)
 
 add_executable(saves_test tests/saves_test.cpp src/saves.cpp)
 target_include_directories(saves_test PRIVATE src)

@@ -20,8 +20,10 @@
 #include "artcache.h"
 #include "artpack.h"
 #include "controller.h"
+#include "gamepointer.h"
 #include "glide.h"
 #include "hud.h"
+#include "panelstate.h"
 #include "scene.h"
 #include "scenedraw.h"
 #include "widescreen.h"
@@ -226,7 +228,11 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     std::vector<uint8_t> uiOnBlack, uiOnWhite, uiMask;  // the UI layer, see drawStage
     bool statusUp = false;  // the status screen (Robin's portrait) is showing
-    std::vector<uint8_t> screen320(Video::W * Video::H);
+    std::vector<uint8_t> screen320(Video::W * Video::H);  // the game's screen, without its pointer
+    PointerLifter lifter;
+    GamePointer pointer;
+    PanelWatch panelWatch;
+    PanelState panel;
     // With the pad in use, the button HUD replaces the icon panel.
     auto hudShown = [&](const recomp::Machine& m) { return scheme.active() && !ControllerScheme::mapMode(m); };
     // Work out the next frame: what it shows, its width and scrolling. With
@@ -240,11 +246,15 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (still) cdt = 0;
         else lastCompose = nowC;
         std::copy_n(m.vram(), screen320.size(), screen320.begin());
+        const uint8_t* const ds = m.memory() + recomp::Machine::CODE_SEG * 16;
+        const uint32_t icons = uint32_t(m.ds16(0x2174)) * 16 + m.ds16(0x2172);
+        pointer = lifter.lift(ds, icons ? m.memory() + icons : nullptr, screen320.data());
+        panel = panelWatch.read(ds, screen320.data());
         int w = Video::W;
         if (opt.widescreen) w = opt.width > 0 ? opt.width : (opt.headless ? 426 : video.widthForWindow());
         video.setWidth(w);
         wide.setHidePanel(hudShown(m));
-        layout = wide.prepare(m, screen320.data(), video.width(), cdt);
+        layout = wide.prepare(m, screen320.data(), video.width(), cdt, lifter.lifted());
         video.setPalette(m.palette());
         return cdt;
     };
@@ -253,31 +263,41 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         in.layer = scheme.layer();
         return in;
     };
-    // Paint the prepared frame the classic way, into video.pixels(): the
-    // game's screen, widened, + HUD and target bracket.
-    auto paintFrame = [&](recomp::Machine& m) {
+    // Of what lies on the frame's 8-bit part, `without` draws this.
+    auto leftOut = [](UiLayer* without) {
+        return Widescreen::Without{without && without->on(UiGroup::Panel), without && without->on(UiGroup::Pointer)};
+    };
+    // Paint the prepared frame the classic way, into `out`: the game's screen,
+    // widened, + HUD and target bracket. Leaves out what `without` draws.
+    auto paintFrame = [&](recomp::Machine& m, uint8_t* out, UiLayer* without = nullptr) {
         const Palette pal = m.palette();
-        wide.paint(m, screen320.data(), video.pixels());
+        const Widescreen::Without left = leftOut(without);
+        const bool newPad = without && without->on(UiGroup::Pad);
+        const int w = video.width();
+        wide.paint(m, screen320.data(), out, left);
         // Port overlays go on the composed frame: panel items at their place,
         // view items following the (possibly scrolling) world.
-        if (hudShown(m) && wide.liveView()) {
-            if (layout.world) {
-                drawHud(video.pixels(), video.width(), pal, hudInput(m));
-            } else {  // 4:3: repaint the panel strip with plain foliage from the art
+        if (wide.liveView()) {
+            const bool hud = hudShown(m);
+            if (!layout.world && (hud || left.panel)) {
+                // 4:3: repaint the panel strip with plain foliage from the art
                 for (int y = 0; y < Video::H; ++y)
                     for (int x = 0; x < 64; ++x)
-                        video.pixels()[y * video.width() + layout.pictureX + x] =
-                            screenArt.pixels[size_t(y * 320 + 38 + x % 20)];
-                drawHud(video.pixels(), video.width(), pal, hudInput(m), layout.pictureX, true);
+                        out[y * w + layout.pictureX + x] = screenArt.pixels[size_t(y * 320 + 38 + x % 20)];
+                if (!left.pointer)  // on the strip, if the pad isn't in use
+                    for (const ScreenPixel& p : wide.onTop().pointer) out[p.at] = p.colour;
+            }
+            if (hud && !newPad) {
+                if (layout.world) drawHud(out, w, pal, hudInput(m));
+                else drawHud(out, w, pal, hudInput(m), layout.pictureX, true);
             }
         }
-        if (ControllerScheme::mapMode(m) || statusUp) {
+        if (ControllerScheme::mapMode(m) || statusUp || newPad) {
             // no target bracket on the crystal-ball map or the status screen
         } else if (layout.world)
-            scheme.drawOverlay(m, video.pixels(), video.width(), pal, 0, layout.viewX + layout.scrollX,
-                               16 + layout.scrollY);
+            scheme.drawOverlay(m, out, w, pal, 0, layout.viewX + layout.scrollX, 16 + layout.scrollY);
         else
-            scheme.drawOverlay(m, video.pixels(), video.width(), pal, layout.pictureX, layout.pictureX + 64, 16);
+            scheme.drawOverlay(m, out, w, pal, layout.pictureX, layout.pictureX + 64, 16);
     };
     PadState scripted;      // test script input, merged with the real pad
     bool scriptedPad = false;
@@ -385,9 +405,39 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         for (int x = x0; x <= x1; ++x) { px[y0 * W + x] = yellow; px[y1 * W + x] = yellow; }
         for (int y = y0; y <= y1; ++y) { px[y * W + x0] = yellow; px[y * W + x1] = yellow; }
     };
-    // What the interface shows now, whichever way it is drawn.
-    auto uiState = [&](const recomp::Machine& m) {
+    // What the interface shows now, whichever way it is drawn. poses: where the
+    // characters are drawn, nullptr = where the game has them (4:3).
+    auto uiState = [&](const recomp::Machine& m, const std::vector<CharPose>* poses) {
         UiState state;
+        const bool hud = hudShown(m);
+        if (wide.liveView() && !statusUp) {
+            state.view = hud ? UiState::View::Pad : UiState::View::Panel;
+            state.panel = panel;
+            state.layer = scheme.layer();
+            const ControllerScheme::Bracket bracket = scheme.bracket(m);
+            const size_t target = size_t(std::max(0, scheme.target()));
+            if (bracket.shown && !ControllerScheme::mapMode(m) && (!poses || target < poses->size())) {
+                state.bracket.shown = true;
+                state.bracket.armed = bracket.armed;
+                if (poses) {
+                    const SDL_Point origin = SceneDraw::viewOrigin(layout);
+                    const SpritePos at = spritePos(m.viewSnapshot(), (*poses)[target]);
+                    state.bracket.x = origin.x + int(std::lround(at.x * SX));
+                    state.bracket.y = origin.y + int(std::lround(at.y * SY));
+                } else {
+                    state.bracket.x = (layout.pictureX + 64 + m.ds8(uint16_t(0x59C3 + target))) * SX;
+                    state.bracket.y = (16 + m.ds8(uint16_t(0x59EB + target))) * SY;
+                }
+            }
+        }
+        // Where a click would count. With the pad's view it is parked where the panel was.
+        const int tipX = pointer.x + GamePointer::TIP_X, frameX = layout.fromOriginalX(tipX);
+        if (pointer.shown && frameX >= 0 && !(hud && wide.liveView() && tipX < 64)) {
+            state.pointer.shown = true;
+            state.pointer.green = pointer.green;
+            state.pointer.x = frameX * SX;
+            state.pointer.y = (pointer.y + GamePointer::TIP_Y) * SY;
+        }
         if (opt.calendar && wide.liveView() && !statusUp && !menu.isOpen() && !newGamePrompt &&
             !ControllerScheme::mapMode(m))
             state.date = gameDate(year, m.ds8(SEASON_BYTE), m.ds8(COUNT_BYTE));
@@ -401,7 +451,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (statusUp && !menu.isOpen() && !newGamePrompt && scheme.active()) drawStatusHighlight(m, out);
         if (menu.isOpen()) menu.draw(out, video.width(), m.palette(), slots);
         if (newGamePrompt) drawPrompt(out, video.width(), m.palette(), "Start a new game?", "A Yes   B No");
-        drawNotes(out, video.width(), m.palette(), wide.overlays(), uiState(m), without);
+        drawNotes(out, video.width(), m.palette(), wide.onTop(), uiState(m, nullptr), without);
     };
     // The layered renderer shows the prepared frame.
     auto onStage = [&](bool statusShown) { return stage && stage->ok() && layout.world && !statusShown; };
@@ -411,13 +461,23 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const recomp::ViewSnapshot& s = m.viewSnapshot();
         const Palette pal = m.palette();
         const int w = video.width(), target = scheme.target();
+        const SDL_Point origin = SceneDraw::viewOrigin(layout);
+        const SceneView view{w, origin.x, origin.y, opt.centreSprites};
+        const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), view);
+        if (artPack) stage->setCast(castNear(s, poses, view, m.ds16(0x0004)), dt);
+        const Widescreen::Without left = leftOut(without);
+        // Mostly there is no 8-bit UI: all of it is drawn in high resolution, over this.
+        if (without && without->showsAll(uiState(m, &poses)) && wide.onTop().box.w == 0 &&
+            (left.pointer || wide.onTop().pointer.empty()) && !statusUp && !menu.isOpen() && !newGamePrompt)
+            return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, nullptr, nullptr);
         // The UI routines only write pixels, so what they cover is what comes
         // out the same on two different backgrounds.
         auto paintUi = [&](std::vector<uint8_t>& out, uint8_t background) {
             out.assign(size_t(w) * Video::H, background);
-            wide.paintOverlays(out.data(), screen320.data());
-            if (hudShown(m)) drawHud(out.data(), w, pal, hudInput(m));
-            if (target >= 0 && target < int(poses.size()) && !ControllerScheme::mapMode(m)) {
+            wide.paintOverlays(out.data(), screen320.data(), left);
+            const bool newPad = without && without->on(UiGroup::Pad);
+            if (hudShown(m) && !newPad) drawHud(out.data(), w, pal, hudInput(m));
+            if (!newPad && target >= 0 && target < int(poses.size()) && !ControllerScheme::mapMode(m)) {
                 // On this layer it moves in whole original pixels.
                 const SpritePos at = spritePos(s, poses[size_t(target)]);
                 scheme.drawBracket(m, out.data(), w, pal, layout.viewX + int(std::lround(layout.scrollFx + at.x)),
@@ -429,32 +489,34 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         paintUi(uiOnWhite, 255);
         uiMask.resize(uiOnBlack.size());
         for (size_t k = 0; k < uiMask.size(); ++k) uiMask[k] = uiOnBlack[k] == uiOnWhite[k];
-        const SDL_Point origin = SceneDraw::viewOrigin(layout);
-        const SceneView view{w, origin.x, origin.y, opt.centreSprites};
-        const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), view);
-        if (artPack) stage->setCast(castNear(s, poses, view, m.ds16(0x0004)), dt);
         return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, uiOnBlack.data(), uiMask.data());
     };
     // The frame's canvas, with the high-resolution interface where it is on.
-    auto showLayer = [&](const recomp::Machine& m, const UiLayer::DrawRest& drawRest) {
+    auto showLayer = [&](recomp::Machine& m, const UiState& state, const UiLayer::DrawRest& drawRest) {
         const Palette pal = m.palette();
-        // Pictures and the status screen have palettes of their own: no telling a fade there.
-        const SDL_Color light = wide.liveView() ? SceneDraw::dimming(pal, screenArt.palette)
-                                                : SDL_Color{255, 255, 255, 255};
-        return uiLayer->show(*stage, {video.width(), pal, wide.overlays(), light}, uiState(m), drawRest);
+        // Pictures and the status screen have palettes of their own. The game keeps the
+        // one it fades in or out, at full brightness, at DS:455A (0080:489C, 4900).
+        const Palette full = wide.liveView() ? screenArt.palette
+                                             : paletteFromVga(m.memory() + recomp::Machine::CODE_SEG * 16 + 0x455A);
+        return uiLayer->show(*stage, {video.width(), pal, wide.onTop(), SceneDraw::dimming(pal, full)}, state, drawRest);
     };
     auto drawStage = [&](recomp::Machine& m, const std::vector<CharPose>& poses, double dt) {
         if (!uiLayer) return drawScene(m, poses, dt, nullptr);
-        return showLayer(m, [&](UiLayer* without) { return drawScene(m, poses, std::exchange(dt, 0.0), without); });
+        return showLayer(m, uiState(m, &poses),
+                         [&](UiLayer* without) { return drawScene(m, poses, std::exchange(dt, 0.0), without); });
     };
-    // The classic frame (just painted into video.pixels(), which this leaves alone) with
-    // the high-resolution interface over it: 4:3 and what isn't the live view. nullptr:
-    // there is none of that to show, or the driver can't.
+    // The classic frame with the high-resolution interface over it: 4:3 and what isn't
+    // the live view. nullptr: there is none of that to show, or the driver can't. A
+    // pointer that comes and goes doesn't count: the picture is scaled a little differently
+    // this way, which would show.
     std::vector<uint8_t> flat;
     auto drawFlat = [&](recomp::Machine& m) -> SDL_Texture* {
-        if (!uiLayer || !stage->ok() || !uiLayer->shows(uiState(m))) return nullptr;
-        return showLayer(m, [&](UiLayer* without) {
-            flat.assign(video.pixels(), video.pixels() + size_t(video.width()) * Video::H);
+        if (!uiLayer || !stage->ok()) return nullptr;
+        const UiState state = uiState(m, nullptr);
+        if (!uiLayer->on(UiGroup::Pointer) && !uiLayer->shows(state)) return nullptr;
+        return showLayer(m, state, [&](UiLayer* without) {
+            flat.resize(size_t(video.width()) * Video::H);
+            paintFrame(m, flat.data(), without);
             drawUi(m, flat.data(), without);
             return stage->drawFrame(flat.data(), video.width(), m.palette());
         });
@@ -467,8 +529,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         liveThumbPal = m.palette().rgb;
         thumbAge = 0;
     };
-    // Draw and present one frame. The classic frame is also painted when a
-    // save thumbnail (from play only) or the final --shot is made from it.
+    // Draw and present one frame. The classic frame is painted when the canvas can't
+    // be, and when a save thumbnail (from play only) or the final --shot is made from it.
     auto showFrame = [&](recomp::Machine& m, bool inPlay) {
         const float cdt = prepareFrame(m);
         const bool statusShown = statusScreenShown(screen320.data());
@@ -476,23 +538,21 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const bool canThumb = inPlay && wide.liveView() && !statusShown;
         if (canThumb) thumbAge += cdt;
         const bool thumbDue = canThumb && (liveThumb.empty() || thumbAge >= 0.5);
-        bool classic = !staged || thumbDue || !opt.shot.empty();
-        if (classic) paintFrame(m);
         statusUp = statusShown;
+        bool classic = thumbDue || !opt.shot.empty();
+        if (classic) paintFrame(m, video.pixels());
         if (thumbDue) takeThumb(m);
         SDL_Texture* canvas = nullptr;
         if (staged) {
             const std::vector<CharPose>& poses = posesNow(m, cdt);
-            if (!opt.headless) {
-                canvas = drawStage(m, poses, cdt);
-                if (!canvas && !classic) {
-                    classic = true;
-                    paintFrame(m);
-                }
-            }
+            if (!opt.headless) canvas = drawStage(m, poses, cdt);
         } else {
             glide.reset();  // nobody glides in from before a picture, the map or a menu
             if (!opt.headless) canvas = drawFlat(m);
+        }
+        if (!classic && !canvas && !opt.headless) {
+            classic = true;
+            paintFrame(m, video.pixels());
         }
         if (classic) drawUi(m, video.pixels());
         if (canvas) video.presentCanvas(canvas);
@@ -725,6 +785,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 for (int c = 0; c < std::min<int>(m.ds16(0x0007), 40); ++c)
                     if (c != pl && m.ds8(uint16_t(0x5973 + c)) != 0xFF && m.ds16(uint16_t(0x0261 + 2 * c)) != 0xFFFF)
                         std::fprintf(stderr, "%d@(%d,%d) ", c, m.ds8(uint16_t(0x59C3 + c)), m.ds8(uint16_t(0x59EB + c)));
+                std::fprintf(stderr, " bar=%d%s coins=%d hand=%s(%d,%d)", panel.level, panel.rising ? "up" : "down", panel.coins,
+                             !pointer.shown ? "none" : pointer.green ? "green" : "plain", pointer.x, pointer.y);
                 std::fprintf(stderr, " season=%d left=%d status=%d menu=%s prompt=%d sel=%d\n", m.ds8(0x0FFE), m.ds8(0x0FFF), statusUp ? 1 : 0,
                              menu.isOpen() ? (menu.saveTab() ? "save" : "load") : "closed", newGamePrompt ? 1 : 0,
                              menu.selected());
@@ -745,7 +807,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 scriptedPad = true;
             } else if (s.cmd == "shot") {
                 prepareFrame(m, true);
-                paintFrame(m);
+                paintFrame(m, video.pixels());
                 drawUi(m, video.pixels());
                 video.saveBMP(s.a);
             } else if (s.cmd == "shotscene") {  // the canvas, drawn anew; no time passes
@@ -753,10 +815,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 SDL_Texture* canvas = nullptr;
                 if (onStage(statusScreenShown(screen320.data())))
                     canvas = drawStage(m, posesNow(m, 0), 0);
-                else {
-                    paintFrame(m);
+                else
                     canvas = drawFlat(m);
-                }
                 if (!canvas || !video.saveCanvasBMP(canvas, s.a))
                     std::fprintf(stderr, "[shotscene f%d] no scene canvas: %s not written\n", frameNo, s.a.c_str());
             } else if (s.cmd == "frames") {  // changes of frame so far, the most frequent first
@@ -1026,6 +1086,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 uiLayer->retry();
                 uiLayer->prepare();
             }
+            lifter.reset();
+            panelWatch.reset();
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;

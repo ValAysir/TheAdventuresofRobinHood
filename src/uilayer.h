@@ -1,7 +1,7 @@
 // Which parts of the interface are drawn in high resolution now, and how that
 // fits together with the 8-bit drawing: the frame is drawn without the parts
-// that are on, those are painted over it, and what the game draws itself
-// (speech, pointer) goes back on top. If the painting fails, the same frame is
+// that are on, those are painted over it, and what the game draws itself (speech)
+// goes back on top, then the pointer. If the painting fails, the same frame is
 // drawn again wholly the old way. The game's loop is in original.cpp.
 #pragma once
 #include <SDL.h>
@@ -16,6 +16,7 @@
 #include "uiart.h"
 #include "uidraw.h"
 #include "uilist.h"
+#include "uipanel.h"
 
 namespace rh {
 
@@ -23,6 +24,11 @@ namespace rh {
 struct UiState {
     GameDate date;       // of the calendar; not valid: there is none
     bool saved = false;  // the "Saved" note
+    enum class View { None, Panel, Pad } view = View::None;  // None: not the live view
+    PanelState panel;    // of either
+    int layer = 0;       // of the pad's triggers (padmap.h)
+    struct { bool shown = false, armed = false; int x = 0, y = 0; } bracket;  // the target's sprite, canvas pixels
+    struct { bool shown = false, green = false; int x = 0, y = 0; } pointer;  // its fingertip, canvas pixels
 };
 
 class UiLayer {
@@ -39,13 +45,19 @@ public:
     void retry() { draw_.retry(); }
     void devicesReset() { draw_.devicesReset(); }
 
-    bool shows(const UiState& state) { return !make(state, 0).list.empty(); }  // any of it is drawn here
+    bool shows(const UiState& state) {  // any of it is drawn here
+        const Made made = make(state, 0);
+        return !made.list.empty() || !made.top.empty();
+    }
+
+    // All of it is, so nothing of it is left for the 8-bit drawing.
+    bool showsAll(const UiState& state);
 
     struct Frame {
         int width;  // original pixels
         const Palette& pal;
-        const std::vector<int16_t>& overlays;  // Widescreen::overlays()
-        SDL_Color light;                       // SceneDraw::dimming()
+        const OnTop& onTop;  // Widescreen::onTop()
+        SDL_Color light;     // SceneDraw::dimming()
     };
     // Draw a frame on stage's canvas. drawRest(without) must draw all but what
     // `without` has on (nullptr: draw everything) and return the canvas, or nullptr
@@ -56,7 +68,8 @@ public:
     UiDraw& painter() { return draw_; }
 
 private:
-    struct Made { UiList list; std::vector<UiRect> under; };  // under: parts the game's overlays go back over
+    // under: parts of list the game's overlays go back over; top: what goes over those.
+    struct Made { UiList list; std::vector<UiRect> under; UiList top; };
     Made make(const UiState& state, int width);
     bool paint(SceneDraw& stage, const Frame& frame, const Made& made, SDL_Texture* canvas);
 
@@ -66,9 +79,10 @@ private:
 };
 
 // The 8-bit calendar and note on `out` (width x 200), but for those that
-// `without` has on (nullptr: both), with the game's overlays back on top. Only
-// writes pixels, and the same ones whatever is there: the scene's UI is drawn twice.
-void drawNotes(uint8_t* out, int width, const Palette& pal, const std::vector<int16_t>& overlays,
+// `without` has on (nullptr: both), with the game's overlays back on top, and its
+// pointer unless `without` has that on. Only writes pixels, and the same ones
+// whatever is there: the scene's UI is drawn twice.
+void drawNotes(uint8_t* out, int width, const Palette& pal, const OnTop& onTop,
                const UiState& state, UiLayer* without);
 
 }  // namespace rh

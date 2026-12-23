@@ -7,13 +7,16 @@
 //   * pixels where the game's buffer differs from a native 8x8 render (e.g.
 //     anything drawn into the view buffer that isn't map or characters), and
 //   * pixels where the screen differs from that buffer / the frame art
-//     (pointer, speech, text) - drawn after the view was copied.
+//     (speech, text) - drawn after the view was copied.
+// The game's pointer is kept apart from those: PointerLifter takes it off the screen
+// first, and its pixels are drawn last, unless somebody else draws a pointer.
 // Screens without a live view (title, pictures, map) are shown 4:3, centred.
 #pragma once
 #include <cstdint>
 #include <vector>
 
 #include "assets.h"
+#include "gamepointer.h"
 #include "recomp/machine.h"
 
 namespace rh {
@@ -33,6 +36,16 @@ int standingShift(const uint8_t* mem, const recomp::ViewSnapshot& s, int frame);
 // The horizontal shift centreSprites gives character idx, in original pixels.
 int spriteShift(const uint8_t* mem, const recomp::ViewSnapshot& s, int idx);
 
+// What the game itself drew over the view and its frame, on the presented frame.
+// Whoever draws over the frame puts it back: first this, the pointer last of all.
+struct OnTop {
+    // Speech bubbles and anything else but the pointer: width x 200, -1 = nothing there.
+    std::vector<int16_t> overlays;
+    // The part of the frame they are in; w is 0 if there are none.
+    struct Box { int x = 0, y = 0, w = 0, h = 0; } box;
+    std::vector<ScreenPixel> pointer;
+};
+
 class Widescreen {
 public:
     explicit Widescreen(const Picture& screenFrame) : frame_(screenFrame) {}
@@ -47,18 +60,28 @@ public:
         bool panel = true;   // the original panel is shown at x < 64
         // map an output x back to the original 320-wide screen
         int toOriginalX(int x) const;
+        // Where column x of the original screen is on the output, or -1 if it isn't shown.
+        int fromOriginalX(int x) const;
     };
 
     // Work out one output frame of `width` x 200 from the machine's state and
     // the 320x200 screen: what is shown, scrolling, the game's overlays and
     // extras. Once per frame. dt: seconds since the previous one (drives smooth
     // scrolling, and tells when the game has stopped updating its view).
-    Layout prepare(const recomp::Machine& m, const uint8_t* screen320, int width, float dt);
-    // Paint the frame of the last prepare, with the same screen320.
-    void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out);
+    // screen320 is without the game's pointer; `pointer` is what was lifted off it
+    // (PointerLifter::lifted).
+    Layout prepare(const recomp::Machine& m, const uint8_t* screen320, int width, float dt,
+                   const std::vector<ScreenPixel>& pointer = {});
+    // What somebody else draws instead.
+    struct Without { bool panel = false, pointer = false; };
+    // Paint the frame of the last prepare, with the same screen320. Without the
+    // panel the world shows there (world mode only).
+    void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out, Without without);
+    void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out) { paint(m, screen320, out, Without()); }
     // Only what lies over the world (world mode): the original panel, if
-    // shown, and the game's overlays. Leaves every other pixel alone.
-    void paintOverlays(uint8_t* out, const uint8_t* screen320) const;
+    // shown, the game's overlays and its pointer. Leaves every other pixel alone.
+    void paintOverlays(uint8_t* out, const uint8_t* screen320, Without without) const;
+    void paintOverlays(uint8_t* out, const uint8_t* screen320) const { paintOverlays(out, screen320, Without()); }
     // What the game drew into its view that isn't map or characters (smoke):
     // 256x176 at the view's origin, -1 = nothing. Valid after a world prepare.
     const std::vector<int16_t>& viewExtras() const { return extras_; }
@@ -71,10 +94,7 @@ public:
     // Leave out the original icon panel: the world fills the whole width
     // (the controller HUD is drawn over it instead).
     void setHidePanel(bool on) { hidePanel_ = on; }
-    // The game's own overlays (speech bubbles, pointer, anything it drew over the
-    // view or its frame): width x 200 of the last prepare, -1 = nothing there.
-    // Whoever draws over the frame puts them back on top.
-    const std::vector<int16_t>& overlays() const { return overlay_; }
+    const OnTop& onTop() const { return top_; }  // of the last prepare
     // The last prepare saw the game's live view (gameplay), at any width.
     bool liveView() const { return live_; }
 
@@ -97,6 +117,8 @@ private:
     void updateScroll(const recomp::ViewSnapshot& s, float dt, Layout& L);
     void findExtras(const recomp::Machine& m);
     bool worldVisible(const recomp::Machine& m, const uint8_t* screen320, float dt);
+    const uint8_t* expectedRow(const recomp::Machine& m, int y) const;
+    void findOverlays(const recomp::Machine& m, const uint8_t* screen320, int shift);
 
     const Picture& frame_;
     Layout layout_;  // of the last prepare
@@ -116,8 +138,7 @@ private:
     int builtScrollX_ = 0, builtScrollY_ = 0, builtViewX_ = -1;
     float lookInX_ = 0, lookInY_ = 0;
     bool hidePanel_ = false, live_ = false;
-    std::vector<int16_t> overlay_;  // per frame pixel: the game's overlay colour, -1 none
-    int overlayWidth_ = 0;
+    OnTop top_;
     double lookX_ = 0, lookY_ = 0, lookVX_ = 0, lookVY_ = 0;  // eased look offset, pixels
 };
 
