@@ -31,12 +31,14 @@ struct UiState {
     struct { bool shown = false, armed = false; int x = 0, y = 0; } bracket;  // the target's sprite, canvas pixels
     struct { bool shown = false, green = false; int x = 0, y = 0; } pointer;  // its fingertip, canvas pixels
     struct {
-        bool shown = false;
+        bool shown = false;    // the game shows it
+        bool covered = false;  // but a window of ours is over it
         // The game's screen has something of its bubble or beam on it, also half drawn or
         // while no words are shown: it is left out whenever speech is drawn here.
         bool traces = false;
         std::string words;
         int speaker = -1;
+        uint32_t serial = 0;  // Speech::serial
         SpeechTip tip;  // canvas pixels
     } speech;
 };

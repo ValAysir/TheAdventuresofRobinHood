@@ -7,6 +7,11 @@ namespace rh {
 namespace {
 
 constexpr uint32_t DS = 0x800;  // the game's data segment, linear
+constexpr uint32_t MEMORY = 0x110000;  // the machine's, all a far pointer can reach
+// A sound file has at most 386 messages of 7 wordings of 134 letters: more is damaged data.
+constexpr size_t LONGEST = 1024;
+constexpr int MOST_WORDINGS = 32, MOST_MESSAGES = 1024;
+constexpr int FONT_SIZE = 256 * 32;
 constexpr int MESSAGES = 0x2182, OFFSETS = 0x217E, TEXTS = 0x217A;  // of the rules file: count, far pointers
 constexpr int FONT = 0x2196, STRIP = 0x215E;  // far pointers: its letters; the strip without speech
 constexpr int STRIP_X = 66, STRIP_W = 252;
@@ -17,8 +22,13 @@ constexpr int WORDS = 0x801F, NUMBER = 0x8023;  // where the packed words are; a
 
 int word(const uint8_t* mem, int at) { return mem[DS + uint32_t(at)] | mem[DS + uint32_t(at) + 1] << 8; }
 uint32_t farPtr(const uint8_t* mem, int at) { return uint32_t(word(mem, at + 2)) * 16 + uint32_t(word(mem, at)); }
+// What the far pointer `at` leads to, nullptr if there is none or not all `size` bytes are in the memory.
+const uint8_t* block(const uint8_t* mem, int at, uint32_t size) {
+    const uint32_t from = farPtr(mem, at);
+    return from != 0 && from <= MEMORY && size <= MEMORY - from ? mem + from : nullptr;
+}
 
-// The byte `value` as the game's packed text means it, added to out.
+// The byte `value` as the game's packed text means it, added to out, which gets no longer than LONGEST.
 void unpack(const uint8_t* mem, uint8_t value, std::string& out) {
     if (value < 0x80) {
         out += char(value);
@@ -29,7 +39,7 @@ void unpack(const uint8_t* mem, uint8_t value, std::string& out) {
     const uint8_t* const end = mem + DS + 0xFFFF;
     for (int skip = 0xFF - value; skip > 0 && p < end; --skip)
         while (p < end && *p++ != speechformat::BREAK) {}
-    while (p < end && *p != speechformat::BREAK) out += char(*p++);
+    while (p < end && *p != speechformat::BREAK && out.size() < LONGEST) out += char(*p++);
 }
 
 std::string bufferText(const uint8_t* mem) {
@@ -44,19 +54,17 @@ bool matches(const std::vector<int16_t>& pixels, const uint8_t* screen) {
 }
 
 // The strip has no speech on it at all.
-bool stripClean(const uint8_t* mem, const uint8_t* screen) {
-    const uint8_t* const strip = mem + farPtr(mem, STRIP);
-    for (int y = 0; y < speechformat::STRIP_H; ++y)
-        if (!std::equal(strip + y * STRIP_W, strip + (y + 1) * STRIP_W, screen + y * speechformat::SCREEN_W + STRIP_X)) return false;
+bool stripClean(const uint8_t* strip, const uint8_t* screen) {
+    for (int y = 0; y < speechformat::STRIP_H; ++y, strip += STRIP_W)
+        if (!std::equal(strip, strip + STRIP_W, screen + y * speechformat::SCREEN_W + STRIP_X)) return false;
     return true;
 }
 
 // The game is just drawing `b` over `a`, or taking `a` off: there is nothing but parts of
 // those and the strip. Tells which pixels are speech; none if it is something else.
-std::vector<int16_t> halfDrawn(const uint8_t* mem, const uint8_t* screen, const std::vector<int16_t>& a,
+std::vector<int16_t> halfDrawn(const uint8_t* strip, const uint8_t* screen, const std::vector<int16_t>& a,
                                const std::vector<int16_t>& b) {
     using namespace speechformat;
-    const uint8_t* const strip = mem + farPtr(mem, STRIP);
     std::vector<int16_t> seen(size_t(SCREEN_W) * STRIP_H, -1);
     bool any = false;
     for (size_t k = 0; k < seen.size(); ++k) {
@@ -122,32 +130,37 @@ std::string speechText(const std::string& glyphs) {
 
 namespace speechformat {
 
-int messages(const uint8_t* mem) { return word(mem, MESSAGES); }
+int messages(const uint8_t* mem) { return std::min(word(mem, MESSAGES), MOST_MESSAGES); }
 
 std::vector<std::string> wordings(const uint8_t* mem, int message) {
     std::vector<std::string> all;
     if (message < 0 || message >= messages(mem)) return all;
-    const uint8_t* const offset = mem + farPtr(mem, OFFSETS) + 2 * message;
-    const uint8_t* p = mem + farPtr(mem, TEXTS) + (offset[0] | offset[1] << 8);
-    const uint8_t* const end = mem + 0xA0000;
+    const uint8_t* const offsets = block(mem, OFFSETS, 2 * uint32_t(messages(mem)));
+    const uint8_t* const texts = block(mem, TEXTS, 1);
+    if (!offsets || !texts) return all;
+    const uint8_t* const end = mem + MEMORY;
+    const uint32_t offset = uint32_t(offsets[2 * message] | offsets[2 * message + 1] << 8);
+    if (offset >= uint32_t(end - texts)) return all;
+    const uint8_t* p = texts + offset;
     // As many '[' as there are further wordings; ']' after each but the last.
     int more = 0;
     for (; p < end && *p == '['; ++p) ++more;
+    more = std::min(more, MOST_WORDINGS - 1);
     for (; more >= 0 && p < end; --more) {
         std::string glyphs;
-        while (p < end && *p && *p != ']') {
+        while (p < end && *p && *p != ']' && glyphs.size() < LONGEST) {
             if (*p != '@') {
                 unpack(mem, *p++, glyphs);
                 continue;
             }
             // "@#" is a number, "@" with anything else is left out. No message has either.
-            ++p;
+            if (++p == end) break;
             if (*p == '#') glyphs += std::to_string(mem[DS + NUMBER]);
             if (*p) ++p;
         }
         all.push_back(std::move(glyphs));
         if (p < end && *p == ']') ++p;
-        else break;
+        else break;  // the last one, or it is too long
     }
     return all;
 }
@@ -184,7 +197,8 @@ std::vector<int16_t> drawn(const uint8_t* mem, const std::string& laid) {
         std::fill_n(out.begin() + y * SCREEN_W + BUBBLE_MIDDLE - half,
                     std::min(2 * half, SCREEN_W - BUBBLE_MIDDLE + half), int16_t(BUBBLE_COLOUR));
     }
-    const uint8_t* const font = mem + farPtr(mem, FONT);
+    const uint8_t* const font = block(mem, FONT, FONT_SIZE);
+    if (!font) return out;
     const size_t first = std::min(laid.find(BREAK), laid.size());
     auto print = [&](size_t from, size_t to, int top) {
         int x = LINES_X + (LINE + 1 - int(to - from)) * 2;
@@ -248,6 +262,12 @@ void SpeechWatch::adopt(const uint8_t* mem, const Text& text) {
     ++speech_.serial;
 }
 
+void SpeechWatch::reset() {
+    const uint32_t serial = speech_.serial;
+    *this = SpeechWatch();
+    speech_.serial = serial;
+}
+
 // The words on the screen are known now, if they are all there.
 bool SpeechWatch::find(const uint8_t* mem, const uint8_t* screen) {
     if (matches(pixels_, screen)) return true;
@@ -264,18 +284,20 @@ const Speech& SpeechWatch::look(const uint8_t* mem, const uint8_t* screen) {
     const bool before = speech_.shown;
     speech_.shown = false;
     seen_.clear();
-    if (farPtr(mem, FONT) == 0 || farPtr(mem, STRIP) == 0 || stripClean(mem, screen)) return speech_;
+    const uint8_t* const strip = block(mem, STRIP, STRIP_W * speechformat::STRIP_H);
+    if (!strip || !block(mem, FONT, FONT_SIZE) || stripClean(strip, screen)) return speech_;
     // The time left is only part of the answer: a map or a picture takes the words
     // off the screen, and the time stands still.
     const bool timed = mem[DS + TIME_LEFT] != 0;
     const uint32_t serial = speech_.serial;
     if (!timed || !find(mem, screen)) {
-        seen_ = halfDrawn(mem, screen, pixels_, timed ? candidates_[0].pixels : std::vector<int16_t>());
+        seen_ = halfDrawn(strip, screen, pixels_, timed ? candidates_[0].pixels : std::vector<int16_t>());
         speech_.shown = timed && before && !seen_.empty();
         return speech_;
     }
     seen_ = pixels_;
     speech_.shown = true;
+    if (!before && serial == speech_.serial) ++speech_.serial;  // the same words said anew
     // Who speaks is noted before the words are drawn. With the same words again only that
     // changes, and is taken when it is seen twice.
     int speaker = word(mem, SPEAKER);

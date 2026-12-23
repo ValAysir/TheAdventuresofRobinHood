@@ -35,8 +35,8 @@ Title and story pictures, the map, the game's rules, timing, wording and control
 ## Constraints
 - F8, `--classic-graphics` and `--no-art-pack` still show the original interface;
   a missing or broken picture falls back to the original's piece.
-- Readable on the Deck's 1280x800 screen at arm's length: speech at least as tall
-  as today's.
+- Readable on the Deck's 1280x800 screen at arm's length: speech about four
+  fifths as tall as today's (settled in a real window; as tall hides too much).
 - No extra work per frame that shows on the Deck: text and panels are drawn once
   and kept until they change. Works at every window shape, 4:3 included.
 - Save files keep loading in both directions as far as the format allows; new

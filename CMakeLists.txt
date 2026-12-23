@@ -270,7 +270,7 @@ add_test(NAME saves COMMAND saves_test)
 
 # What is said, as read from the game's memory, against its own printer; and on the scroll.
 add_executable(speech_test tests/speech_test.cpp src/speech.cpp src/uispeech.cpp src/uilist.cpp src/uifont.cpp
-  src/calendar.cpp src/gamepointer.cpp src/widescreen.cpp)
+  src/calendar.cpp src/gamepointer.cpp src/scene.cpp src/widescreen.cpp)
 target_link_libraries(speech_test PRIVATE rh_machine)
 if(NOT MSVC)
   target_compile_options(speech_test PRIVATE -Wall -Wextra)

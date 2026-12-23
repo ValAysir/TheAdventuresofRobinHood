@@ -1,7 +1,10 @@
 #include "uispeech.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+
+#include "widescreen.h"
 
 namespace rh {
 
@@ -57,6 +60,19 @@ bool overlap(const UiRect& a, const UiRect& b) {
 
 }  // namespace
 
+SpeechTip speakerTip(const recomp::ViewSnapshot& s, const std::vector<CharPose>* poses, int speaker, int originX,
+                     int originY, const uint8_t* mem, bool centred) {
+    if (speaker < 0 || size_t(speaker) >= s.chars.size() || (poses && size_t(speaker) >= poses->size())) return {};
+    const CharPose pose = poses ? (*poses)[size_t(speaker)] : restPoses(s)[size_t(speaker)];
+    // Off the map he is nowhere: the rules take characters off it, also in mid-speech. The
+    // game's own line to him ends then too.
+    if (pose.cellX < 0 || pose.cellY < 0 || pose.cellX >= 64 || pose.cellY >= 64) return {};
+    if (!poses && !s.chars[size_t(speaker)].inView) return {};
+    const SpritePos at = spritePos(s, pose);
+    const int middle = 8 - (centred ? 0 : spriteShift(mem, s, speaker));
+    return {true, originX + int(std::lround((at.x + middle) * SX)), originY + int(std::lround(at.y * SY))};
+}
+
 void SpeechPlace::choose(const std::string& words, const SpeechTip& tip, const UiMeasure& measure) {
     struct Option { bool below; int top, to; };
     std::vector<Option> options;
@@ -102,19 +118,26 @@ void SpeechPlace::choose(const std::string& words, const SpeechTip& tip, const U
         else least = middle;
     }
     look_.lines = fill(all, size, most, measure);
-    const int w = std::max(LEAST_W, longest(look_.lines, size, measure) + SIDES);
+    int w = LEAST_W;
+    for (const std::string& line : look_.lines) {
+        look_.widths.push_back(measure(line, size));
+        w = std::max(w, look_.widths.back() + SIDES);
+    }
     look_.sheet = {(room_.left + room_.canvasW - w) / 2, best->top, w, height(size, look_.lines.size())};
 }
 
-const SpeechLook& SpeechPlace::place(const std::string& words, int speaker, const SpeechRoom& room, const SpeechTip& tip,
-                                     const UiMeasure& measure) {
-    // The calendar's date gets longer now and then: that alone doesn't move the scroll, unless it is in the way.
-    const bool same = !look_.lines.empty() && words == words_ && speaker == speaker_ && room.canvasW == room_.canvasW &&
-                      room.left == room_.left && (room.calendar.w > 0) == (room_.calendar.w > 0) &&
+const SpeechLook& SpeechPlace::place(const std::string& words, int speaker, uint32_t serial, const SpeechRoom& room,
+                                     const SpeechTip& tip, const UiMeasure& measure) {
+    // The calendar's date gets longer now and then: that alone doesn't move the scroll,
+    // unless it is in the way.
+    const bool same = !look_.lines.empty() && words == words_ && speaker == speaker_ && serial == serial_ &&
+                      room.canvasW == room_.canvasW && room.left == room_.left &&
+                      (room.calendar.w > 0) == (room_.calendar.w > 0) &&
                       !(room.calendar.w > 0 && overlap(look_.whole(), room.calendar));
     if (!same) {
         words_ = words;
         speaker_ = speaker;
+        serial_ = serial;
         room_ = room;
         choose(words, tip, measure);
     }
@@ -130,12 +153,12 @@ const SpeechLook& SpeechPlace::place(const std::string& words, int speaker, cons
     return look_;
 }
 
-void addSpeech(UiList& list, const SpeechLook& look, const UiMeasure& measure) {
+void addSpeech(UiList& list, const SpeechLook& look) {
     if (look.tail.h > 0) list.push_back(uiPicture("tail", look.tail));
     list.push_back(uiPlate("scroll", look.whole()));
     int y = look.sheet.y + baseline(look.size);
-    for (const std::string& line : look.lines) {
-        list.push_back(uiText(line, look.sheet.x + (look.sheet.w - measure(line, look.size)) / 2, y, look.size, UI_INK));
+    for (size_t k = 0; k < look.lines.size(); ++k) {
+        list.push_back(uiText(look.lines[k], look.sheet.x + (look.sheet.w - look.widths[k]) / 2, y, look.size, UI_INK));
         y += pitch(look.size);
     }
 }

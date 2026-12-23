@@ -268,6 +268,73 @@ Counts everyMessage(Game& g, char language) {
     return n;
 }
 
+// Until the game has drawn its view anew, twice.
+void letItDraw(Game& g) {
+    const uint32_t from = g.m->viewSnapshot().serial;
+    for (int k = 0; k < 2000000 && g.m->viewSnapshot().serial < from + 2; ++k) g.m->poll(g.m->cpu());
+    check(g.m->viewSnapshot().serial >= from + 2, "the game goes on");
+    g.look();
+}
+
+// Action 11 takes a character off the map: rules do that to who has just cried out.
+void removed(Game& g) {
+    Machine& m = *g.m;
+    const int who = int(m.ds16(0x0004));  // Robin, who is in the view
+    auto tip = [&] { return speakerTip(m.viewSnapshot(), nullptr, g.last.speaker, 0, 0, m.memory(), false); };
+    m.setByte(0x801B, uint8_t(who));
+    m.setByte(0x801C, 0);
+    m.cpu().ax = 270;
+    m.cpu().cx = 0;
+    call(m, recomp::f_837c);
+    letItDraw(g);
+    check(g.last.shown && g.last.speaker == who && tip().shown, "Robin speaks, and is there");
+    if (!operand(m, uint16_t(who))) return check(false, "an operand for the removal");
+    const uint16_t x = m.ds16(uint16_t(0x09 + 2 * who)), y = m.ds16(uint16_t(0x59 + 2 * who));
+    call(m, recomp::f_728d);
+    check(m.ds16(uint16_t(0x09 + 2 * who)) == 0xFFFF, "he is removed");
+    letItDraw(g);
+    check(g.last.shown && g.last.speaker == who && !tip().shown, "his words stay, but nobody is there to point at");
+    for (int k = 0; k < 2; ++k) {
+        m.setByte(uint16_t(0x09 + 2 * who + k), uint8_t(x >> 8 * k));
+        m.setByte(uint16_t(0x59 + 2 * who + k), uint8_t(y >> 8 * k));
+    }
+}
+
+// Rules files gone bad: whatever the pointers and the text say, nothing outside the memory is read.
+void damaged(Game& g) {
+    const Bytes8 mem(g.m->memory(), g.m->memory() + 0x110000);  // exactly as large: ASan sees more
+    auto put = [](Bytes8& b, int at, int value) { b[0x800 + size_t(at)] = uint8_t(value); b[0x801 + size_t(at)] = uint8_t(value >> 8); };
+    auto far = [&](Bytes8& b, int at, int segment, int offset) { put(b, at, offset); put(b, at + 2, segment); };
+    auto all = [&](Bytes8& b) {
+        size_t most = 0;
+        for (const int k : {0, 41, 200, 0x7FFF, 0xFFFF})
+            for (const std::string& words : speechformat::wordings(b.data(), k)) most = std::max(most, words.size());
+        const Bytes8 screen(size_t(W) * H, 0x11);
+        SpeechWatch watch;
+        b[0x801D + 0x800] = 9;
+        for (int k = 0; k < 2; ++k) watch.look(b.data(), screen.data());
+        speechformat::drawn(b.data(), "Quack!");
+        return most;
+    };
+    for (const int at : {0x217E, 0x217A, 0x2196, 0x215E}) {
+        Bytes8 b = mem;
+        put(b, 0x2182, 0xFFFF);
+        far(b, at, 0xFFFF, 0xFFFF);
+        check(all(b) <= 2000, "a far pointer to the end of the memory");
+        far(b, at, 0xFFFF, 0xF000);
+        check(all(b) <= 2000, "a far pointer near it");
+    }
+    Bytes8 b = mem;  // words of the list without an end
+    put(b, 0x801F, 0x9000);
+    std::fill(b.begin() + 0x800 + 0x9000, b.begin() + 0x800 + 0xFFFF, uint8_t('x'));
+    check(all(b) <= 2000, "a packed word is never longer than the buffer by much");
+    b = mem;  // text without an end
+    std::fill(b.begin() + farPtr(*g.m, 0x217A), b.begin() + 0xA0000, uint8_t(0xFF));
+    check(all(b) <= 2000, "a text without an end");
+    std::fill(b.begin() + farPtr(*g.m, 0x217A), b.begin() + 0xA0000, uint8_t('['));
+    check(all(b) <= 2000 && speechformat::wordings(b.data(), 0).size() <= 40, "nothing but brackets");
+}
+
 // The map, a story picture and its caption, in the middle of a speech.
 void interruptions(Game& g) {
     Machine& m = *g.m;
@@ -307,6 +374,9 @@ void interruptions(Game& g) {
     check(!g.last.shown, "and no speech");
     say(5, 3);
     check(g.last.shown && g.last.words == "I'm with you Robin!", "the next speech shows");
+    check(g.last.serial > serial + 1, "each has a number of its own");
+    removed(g);
+    say(5, 3);
     if (!operand(m, 79)) return check(false, "an operand for the picture");
     call(m, recomp::f_7caa);  // action 83: the gallows
     g.look();
@@ -418,6 +488,7 @@ void run(const char* data, char language, bool natural) {
                     n.wordings, n.cut, n.longest);
         check(n.messages > 370 && n.wordings > 600, "all of them were seen");
         if (natural) interruptions(g);
+        if (natural) damaged(g);
         m.requestQuit();
     });
     machine.run();
@@ -498,6 +569,33 @@ void accents() {
               std::string("somebody says ") + word);
 }
 
+// Where the tail points, for a speaker made up.
+void tips() {
+    recomp::ViewSnapshot s;
+    s.camX = 20;
+    s.camY = 30;
+    s.chars.resize(3);
+    const std::vector<uint8_t> mem(0x110000);  // no sprites: nothing to centre
+    s.chars[1].wx = 24 * 8 + 4;
+    s.chars[1].wy = 34 * 8 + 4;
+    s.chars[1].inView = true;
+    s.chars[2] = s.chars[1];
+    s.chars[2].inView = false;  // beyond the game's own view
+    auto tip = [&](int who, bool own = true) {
+        const std::vector<CharPose> poses = restPoses(s);
+        return speakerTip(s, own ? &poses : nullptr, who, 1000, 96, mem.data(), own);
+    };
+    for (const bool own : {true, false}) {
+        const SpeechTip t = tip(1, own);
+        check(t.shown && t.x == 1000 + (120 + 8) * 5 && t.y == 96 + (20 + 72) * 6, "the tip above his middle");
+    }
+    check(tip(2).shown && !tip(2, false).shown, "somebody beyond the game's view: only where he is drawn");
+    check(!tip(-1).shown && !tip(3).shown, "nobody, or no such character");
+    // 0080:728D takes a character off the map.
+    s.chars[1].wx = s.chars[1].wy = 0xFFFF;
+    check(!tip(1).shown && !tip(1, false).shown, "no tip at a speaker who was removed");
+}
+
 void scrolls(const char* path) {
     std::ifstream in(path, std::ios::binary);
     std::string why;
@@ -506,10 +604,10 @@ void scrolls(const char* path) {
     check(bool(f.font), std::string("the font: ") + path + " " + why);
     if (!f.font) return;
     // The game's letters: capitals and l 7 pixels, small ones 5, each 6 canvas pixels.
-    // (At 1280 x 800 both are drawn at two thirds of that.)
+    // Ours are smaller, so as not to hide too much. (At 1280 x 800 all are drawn at two thirds.)
     const int capital = tall(*f.font, "H", SPEECH_SIZE), small = tall(*f.font, "x", SPEECH_SIZE);
     std::printf("capitals %d, small letters %d canvas pixels tall; the game's 42 and 30\n", capital, small);
-    check(capital >= 42 && small >= 30, "letters as tall as the game's");
+    check(capital * 5 >= 42 * 4 && small * 5 >= 30 * 4, "letters at least four fifths as tall as the game's");
 
     std::sort(everything.begin(), everything.end());
     everything.erase(std::unique(everything.begin(), everything.end()), everything.end());
@@ -519,7 +617,7 @@ void scrolls(const char* path) {
     auto one = [&](const std::string& words, int width, bool panel, bool calendar) {
         const SpeechRoom room = roomAt(f, width, panel, calendar ? "Year 12   Autumn   Day 135" : nullptr);
         SpeechPlace place;
-        const SpeechLook& look = place.place(words, 3, room, {}, f.measure);
+        const SpeechLook& look = place.place(words, 3, 1, room, {}, f.measure);
         ++count;
         ++sizes[look.size];
         below += look.below;
@@ -540,7 +638,14 @@ void scrolls(const char* path) {
     std::printf("%d scrolls, %d of them below the calendar; letters of size", count, below);
     for (const auto& [size, n] : sizes) std::printf(" %d: %d", size, n);
     std::printf("\n");
-    check(sizes[SPEECH_SIZE] * 100 >= count * 95 && sizes.begin()->first >= 56, "full size nearly always, never much smaller");
+    check(sizes[SPEECH_SIZE] == count, "never smaller letters");
+    {  // but a text longer than any still fits
+        const std::string much = longest[0] + " " + longest[1];
+        SpeechPlace place;
+        const SpeechLook& look = place.place(much, 3, 1, roomAt(f, 320, true), {}, f.measure);
+        checkScroll(f, look, much, roomAt(f, 320, true), "two long ones together");
+        check(look.size < SPEECH_SIZE && look.size > 24, "two long ones together: smaller letters");
+    }
 
     // Speakers everywhere, also at each edge and under the calendar.
     int reached = 0, asked = 0;
@@ -553,7 +658,7 @@ void scrolls(const char* path) {
                     for (const int y : {0, 40, 90, 150}) {
                         const SpeechTip tip{true, (viewX + x + 16) * 5, (16 + y) * 6};
                         SpeechPlace place;
-                        const SpeechLook& look = place.place(words, 3, room, tip, f.measure);
+                        const SpeechLook& look = place.place(words, 3, 1, room, tip, f.measure);
                         const std::string what = std::to_string(width) + (panel ? " mouse, " : " pad, ") + std::to_string(x) + "," +
                                                  std::to_string(y) + ": " + words;
                         checkScroll(f, look, words, room, what);
@@ -575,27 +680,34 @@ void scrolls(const char* path) {
     // he does, and its words and height stay as they are.
     const SpeechRoom room = roomAt(f, 384, true);
     SpeechPlace walk;
-    SpeechLook before = walk.place(longest[30], 3, room, {true, 700, 900}, f.measure);
+    SpeechLook before = walk.place(longest[30], 3, 1, room, {true, 700, 900}, f.measure);
     for (int x = 700; x <= 1840; x += 4) {
-        const SpeechLook now = walk.place(longest[30], 3, room, {true, x, 900}, f.measure);
+        const SpeechLook now = walk.place(longest[30], 3, 1, room, {true, x, 900}, f.measure);
         check(std::abs(now.sheet.x - before.sheet.x) <= 4 && now.sheet.y == before.sheet.y && now.lines == before.lines,
               "the scroll follows evenly");
         checkScroll(f, now, longest[30], room, "walking");
         if (x < now.sheet.x + now.sheet.w) check(now.tail.h > 0 && std::abs(now.tail.x + 20 - x) <= 36, "and the tail with it");
         before = now;
     }
+    // He is removed in the middle of it, or before the first frame: no tail, and the scroll in its place.
+    const SpeechLook alone = walk.place(longest[30], 3, 1, room, {}, f.measure);
+    check(alone.tail.h == 0 && alone.sheet.x == before.sheet.x && alone.sheet.y == before.sheet.y, "removed as he speaks");
+    SpeechPlace never;
+    const SpeechLook gone = never.place("Quack!", 3, 1, room, {}, f.measure);
+    check(gone.tail.h == 0 && std::abs(gone.sheet.x + gone.sheet.w / 2 - (room.left + room.canvasW) / 2) <= 1,
+          "removed before the first frame: in the middle, without a tail");
     // A later date is longer; the scroll stays unless that would touch it.
     SpeechPlace dated;
-    const SpeechLook first = dated.place("Quack!", 3, roomAt(f, 384, true, "Year 1   Spring   Day 9"), {true, 1000, 900}, f.measure);
-    const SpeechLook later = dated.place("Quack!", 3, roomAt(f, 384, true, "Year 1   Spring   Day 10"), {true, 1000, 900}, f.measure);
+    const SpeechLook first = dated.place("Quack!", 3, 1, roomAt(f, 384, true, "Year 1   Spring   Day 9"), {true, 1000, 900}, f.measure);
+    const SpeechLook later = dated.place("Quack!", 3, 1, roomAt(f, 384, true, "Year 1   Spring   Day 10"), {true, 1000, 900}, f.measure);
     check(first.sheet.x == later.sheet.x, "a new day doesn't move the scroll");
     // To the pad and to another window.
-    checkScroll(f, dated.place("Quack!", 3, roomAt(f, 384, false), {true, 1000, 900}, f.measure), "Quack!", roomAt(f, 384, false), "to the pad");
-    checkScroll(f, dated.place("Quack!", 3, roomAt(f, 320, true), {true, 1000, 900}, f.measure), "Quack!", roomAt(f, 320, true), "to 4:3");
+    checkScroll(f, dated.place("Quack!", 3, 1, roomAt(f, 384, false), {true, 1000, 900}, f.measure), "Quack!", roomAt(f, 384, false), "to the pad");
+    checkScroll(f, dated.place("Quack!", 3, 1, roomAt(f, 320, true), {true, 1000, 900}, f.measure), "Quack!", roomAt(f, 320, true), "to 4:3");
     // The list: tail, scroll, words, each centred.
     UiList list;
-    const SpeechLook look = dated.place("Quack!", 3, roomAt(f, 384, true), {true, 1000, 900}, f.measure);
-    addSpeech(list, look, f.measure);
+    const SpeechLook look = dated.place("Quack!", 3, 1, roomAt(f, 384, true), {true, 1000, 900}, f.measure);
+    addSpeech(list, look);
     check(list.size() == 3 && list[0].name == "tail" && list[1].name == "scroll" && list[1].kind == UiItem::Plate &&
               list[2].name == "Quack!", "the tail under the scroll under the words");
 }
@@ -606,6 +718,7 @@ int main(int argc, char** argv) {
     if (argc < 2) return std::printf("usage: speech_test DATA [FONT]\n"), 2;
     for (const char language : {'E', 'F', 'G', 'I'}) run(argv[1], language, language == 'E');
     accents();
+    tips();
     if (argc > 2 && *argv[2]) scrolls(argv[2]);
     else std::printf("SKIPPED: the scroll, without a font\n");
     std::printf("%d checks, %d failed\n", checks, failures);

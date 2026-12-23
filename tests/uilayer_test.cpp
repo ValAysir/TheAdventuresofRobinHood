@@ -373,6 +373,7 @@ void speech(const fs::path& dir) {
     s.speech.shown = s.speech.traces = true;
     s.speech.words = "I am the Sheriff of Nottingham Shire, and I am the new lord of this castle!";
     s.speech.speaker = 9;
+    s.speech.serial = 1;
     s.speech.tip = {true, 1000, 700};
     bubble(g);
     const Pixels px = g.show(s);
@@ -396,6 +397,7 @@ void speech(const fs::path& dir) {
     UiState next = s;
     next.speech.words = "Quack!";
     next.speech.speaker = 4;
+    next.speech.serial = 2;
     next.speech.tip.x = 1300;
     const Pixels second = g.show(next);
     check(extent(second, SCROLL).n < scroll.n && extent(second, SCROLL).n > 5000 && extent(second, TAIL).x0 == 1280,
@@ -442,7 +444,23 @@ void speech(const fs::path& dir) {
     UiState crowded = s;
     crowded.speech.tip = {true, CW - 100, 900};  // under the calendar
     check(extent(g.show(crowded), SCROLL).y0 < 20, "speech: it stays where it is while it shows");
-    g.show(none);
+    // The save window over it, or F8, and back: still where it was.
+    UiState window = crowded;
+    window.speech.covered = true;
+    const Pixels hidden = g.show(window);
+    check(count(hidden, SCROLL) == 0 && count(hidden, old) == 0, "speech: nothing of either under the save window");
+    check(extent(g.show(crowded), SCROLL).y0 < 20, "speech: in its place when the save window closes");
+    g.layer.switchOn(false);
+    g.show(crowded);
+    g.layer.switchOn(true);
+    check(extent(g.show(crowded), SCROLL).y0 < 20, "speech: in its place after F8 twice");
+    // The game shows nothing instead of one Italian text, but leaves its bubble.
+    UiState empty = s;
+    empty.speech.words.clear();
+    empty.speech.serial = 3;
+    const Pixels nothing = g.show(empty);
+    check(count(nothing, SCROLL) == 0 && count(nothing, TAIL) == 0 && count(nothing, old) == 0, "speech: no words, no scroll");
+    crowded.speech.serial = 4;
     const Pixels both = g.show(crowded);  // said anew
     check(extent(both, SCROLL).y0 >= 106 && count(both, HD) >= count(px, HD) && extent(both, TAIL).x0 > CW - 160,
           "speech: below the calendar, with the note beside that");

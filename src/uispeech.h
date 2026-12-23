@@ -4,12 +4,14 @@
 #include <string>
 #include <vector>
 
+#include "scene.h"
 #include "uilist.h"
 
 namespace rh {
 
-// Capitals of this size are as tall as the game's own letters (7 of its pixels, 42 here).
-constexpr int SPEECH_SIZE = 69;
+// Capitals of this size are 34 pixels tall, four fifths of the game's own (7 of its
+// pixels, 42 here). As tall as those, the scroll hides too much of the world.
+constexpr int SPEECH_SIZE = 56;
 
 struct SpeechRoom {
     int canvasW = 0;
@@ -24,8 +26,15 @@ struct SpeechTip {
     int x = 0, y = 0;    // above his head, as he is drawn
 };
 
+// poses: where the characters are drawn, nullptr = where the game has them (4:3, which shows
+// only its own view). originX, originY: the view-buffer origin on the canvas. centred: his
+// feet are drawn in the middle of his 16 columns.
+SpeechTip speakerTip(const recomp::ViewSnapshot& s, const std::vector<CharPose>* poses, int speaker, int originX,
+                     int originY, const uint8_t* mem, bool centred);
+
 struct SpeechLook {
     std::vector<std::string> lines;
+    std::vector<int> widths;  // of the lines
     int size = SPEECH_SIZE;
     UiRect sheet;        // the written part of the scroll
     bool below = false;  // the calendar; otherwise beside it, at the top
@@ -36,19 +45,21 @@ struct SpeechLook {
 // Keeps the scroll still while one text shows, but for what it takes to reach a speaker who walks.
 class SpeechPlace {
 public:
-    const SpeechLook& place(const std::string& words, int speaker, const SpeechRoom& room, const SpeechTip& tip,
-                            const UiMeasure& measure);
+    // serial: Speech::serial. The same words said anew find their place anew.
+    const SpeechLook& place(const std::string& words, int speaker, uint32_t serial, const SpeechRoom& room,
+                            const SpeechTip& tip, const UiMeasure& measure);
 
 private:
     void choose(const std::string& words, const SpeechTip& tip, const UiMeasure& measure);
     SpeechLook look_;
     std::string words_;
     int speaker_ = -1;
+    uint32_t serial_ = 0;
     SpeechRoom room_;
     int from_ = 0, to_ = 0;  // the sheet stays between these columns
 };
 
 // Needs UiGroup::Speech.
-void addSpeech(UiList& list, const SpeechLook& look, const UiMeasure& measure);
+void addSpeech(UiList& list, const SpeechLook& look);
 
 }  // namespace rh

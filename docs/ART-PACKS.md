@@ -266,9 +266,9 @@ its edges are stretched along and its middle both ways. The border is how far th
 | status | `status-bar.png` | 60 x 40 | 6 |
 | status | `status-on.png` | 100 x 100 | 16 |
 
-Speech is written in letters of size 69, whose capitals are as tall as the original's if the typeface is about as wide
-and tall as Grenze (capitals 0.61 of the size). A text gets up to three lines, and smaller letters only if it doesn't
-fit in those. Under a story picture the game's own caption stays.
+Speech is written in letters of size 56. In Grenze their capitals are 34 pixels tall, about four fifths of the
+original's 42. A text gets up to three lines, and smaller letters only if it doesn't fit in those; with Grenze every
+text does. Under a story picture the game's own caption stays.
 
 The typeface may be any TrueType font (not OpenType with PostScript outlines); keep its licence beside
 it, as `font-licence.txt`. Its lining figures (feature `lnum`) are used if it has them. The game checks

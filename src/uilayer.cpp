@@ -11,7 +11,8 @@ namespace rh {
 namespace {
 
 constexpr int H = 200;
-constexpr int BOX_H = 14, BOX_RIGHT = 6, CALENDAR_Y = 6, NOTE_Y = 24;  // of the 8-bit boxes; the note is at the top without a calendar
+// Of the 8-bit boxes; the note is at the top without a calendar.
+constexpr int BOX_H = 14, BOX_RIGHT = 6, CALENDAR_Y = 6, NOTE_Y = 24;
 
 int boxWidth(const std::string& text) { return textWidth(text.c_str()) + 12; }
 
@@ -40,7 +41,8 @@ void drawBox(uint8_t* frame, int width, const Palette& pal, const OnTop& onTop, 
 
 void drawNotes(uint8_t* out, int width, const Palette& pal, const OnTop& onTop,
                const UiState& state, UiLayer* without) {
-    const bool pointer = !(without && without->on(UiGroup::Pointer)), speech = !(without && without->on(UiGroup::Speech));
+    const bool pointer = !(without && without->on(UiGroup::Pointer));
+    const bool speech = !(without && without->on(UiGroup::Speech));
     if (state.date.valid() && !(without && without->on(UiGroup::Calendar)))
         drawBox(out, width, pal, onTop, pointer, speech, formatDate(state.date), CALENDAR_Y);
     if (state.saved && !(without && without->on(UiGroup::Base)))
@@ -62,7 +64,8 @@ bool UiLayer::shows(const UiState& state) {
     return !made.list.empty() || !made.top.empty();
 }
 
-UiRect UiLayer::placeNotice(UiList& list, int canvasW, const UiRect& calendar, bool ownCalendar, const SpeechLook* speech) {
+UiRect UiLayer::placeNotice(UiList& list, int canvasW, const UiRect& calendar, bool ownCalendar,
+                            const SpeechLook* speech) {
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
     constexpr int RIGHT = 30, AIR = 6;  // addNotice keeps it that far from canvasW
     // Below the calendar, if there is a high-resolution one or none; the 8-bit one ends lower.
@@ -109,19 +112,20 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
         calendar = {(width - w - BOX_RIGHT) * SX, CALENDAR_Y * SY, w * SX, BOX_H * SY};
     }
     const SpeechLook* speech = nullptr;
-    if (state.speech.shown && on(UiGroup::Speech)) {
+    // One Italian message is empty at times: the game shows a bubble with nothing in it.
+    if (state.speech.shown && !state.speech.covered && !state.speech.words.empty() && on(UiGroup::Speech)) {
         SpeechRoom room;
         room.canvasW = canvasW;
         // The 8-bit panel is wider than the parchment.
-        room.left = state.view != UiState::View::Panel ? SPEECH_LEFT_FREE : on(UiGroup::Panel) ? SPEECH_LEFT_PANEL : 64 * SX;
+        const bool panel = state.view == UiState::View::Panel;
+        room.left = !panel ? SPEECH_LEFT_FREE : on(UiGroup::Panel) ? SPEECH_LEFT_PANEL : 64 * SX;
         room.calendar = calendar;
-        speech = &place_.place(state.speech.words, state.speech.speaker, room, state.speech.tip, measure);
-    } else {
-        place_ = SpeechPlace();  // the same words again find their place anew
+        speech = &place_.place(state.speech.words, state.speech.speaker, state.speech.serial, room, state.speech.tip,
+                               measure);
     }
     if (state.saved && on(UiGroup::Base)) addSlip(placeNotice(made.list, canvasW, calendar, ownCalendar, speech));
     if (speech) {
-        addSpeech(made.list, *speech, measure);
+        addSpeech(made.list, *speech);
         made.under.push_back(speech->whole());
         if (speech->tail.h > 0) made.under.push_back(speech->tail);
     }
@@ -134,7 +138,9 @@ bool UiLayer::showsAll(const UiState& state) {
     using View = UiState::View;
     return (state.view != View::Panel || on(UiGroup::Panel)) && (state.view != View::Pad || on(UiGroup::Pad)) &&
            (!state.bracket.shown || on(UiGroup::Pad)) && (!state.date.valid() || on(UiGroup::Calendar)) &&
-           (!state.saved || on(UiGroup::Base)) && ((!state.speech.shown && !state.speech.traces) || on(UiGroup::Speech)) && (!state.pointer.shown || on(UiGroup::Pointer));
+           (!state.saved || on(UiGroup::Base)) &&
+           ((!state.speech.shown && !state.speech.traces) || on(UiGroup::Speech)) &&
+           (!state.pointer.shown || on(UiGroup::Pointer));
 }
 
 // False if it isn't all there.

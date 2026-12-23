@@ -462,20 +462,16 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         // Not under a story picture: that keeps the game's own caption.
         if (wide.liveView() && !statusUp) {
             state.speech.traces = wide.onTop().speech || m.viewSnapshot().marker >= 0;
-            state.speech.shown = speech.shown && !menu.isOpen();  // the save window covers it
+            state.speech.shown = speech.shown;
+            state.speech.covered = menu.isOpen();
             state.speech.words = speech.words;
             state.speech.speaker = speech.speaker;
-            const auto& chars = m.viewSnapshot().chars;
-            const size_t who = size_t(std::max(0, speech.speaker));
-            if (speech.speaker >= 0 && who < chars.size() && (!poses || who < poses->size()) && !newGamePrompt) {
-                // Above the middle of him as he is drawn: of his 16 columns if his feet are centred there.
-                const bool centred = poses && opt.centreSprites;
-                const int middle = 8 - (centred ? 0 : spriteShift(const_cast<recomp::Machine&>(m).memory(), m.viewSnapshot(), int(who)));
+            state.speech.serial = speech.serial;
+            if (!newGamePrompt) {
                 const SDL_Point origin = poses ? SceneDraw::viewOrigin(layout)
                                                : SDL_Point{(layout.pictureX + 64) * SX, 16 * SY};
-                const SpritePos at = spritePos(m.viewSnapshot(), poses ? (*poses)[who] : restPoses(m.viewSnapshot())[who]);
-                state.speech.tip = {true, origin.x + int(std::lround((at.x + middle) * SX)),
-                                    origin.y + int(std::lround(at.y * SY))};
+                state.speech.tip = speakerTip(m.viewSnapshot(), poses, speech.speaker, origin.x, origin.y,
+                                              const_cast<recomp::Machine&>(m).memory(), poses && opt.centreSprites);
             }
         }
         state.pointer.shown = hand.hand == PointerChoice::AtGame || hand.hand == PointerChoice::AtMouse;

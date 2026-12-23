@@ -15,7 +15,7 @@ struct Speech {
     std::string words;               // the whole message, also what the game cut off; UTF-8
     std::vector<std::string> lines;  // as the game shows it: at most two
     int speaker = -1;                // a character; -1 is nobody, as under a story picture
-    uint32_t serial = 0;             // changes with the words
+    uint32_t serial = 0;             // another one each time something is said, the same words too
 };
 
 // The game's letters (one of its 4x8 glyphs per byte) in UTF-8. Bytes that no message has give '?'.
@@ -46,7 +46,7 @@ public:
     // What of that screen is speech, also while it is only half drawn or half gone:
     // SCREEN_W x STRIP_H, -1 = nothing. Empty if there is none.
     const std::vector<int16_t>& pixels() const { return seen_; }
-    void reset() { *this = SpeechWatch(); }  // another machine
+    void reset();  // another machine; the serial goes on
 
 private:
     struct Text {
