@@ -11,19 +11,21 @@ namespace rh {
 namespace {
 
 constexpr int H = 200;
-constexpr int BOX_H = 14, CALENDAR_Y = 6, NOTE_Y = 24;  // of the 8-bit boxes; the note is at the top without a calendar
+constexpr int BOX_H = 14, BOX_RIGHT = 6, CALENDAR_Y = 6, NOTE_Y = 24;  // of the 8-bit boxes; the note is at the top without a calendar
 
-// A short note in the top right corner, 8-bit.
+int boxWidth(const std::string& text) { return textWidth(text.c_str()) + 12; }
+
+// A short note in the top right corner, 8-bit. pointer, speech: the game's own go on top.
 void drawBox(uint8_t* frame, int width, const Palette& pal, const OnTop& onTop, bool pointer,
-             const std::string& text, int y0) {
+             bool speech, const std::string& text, int y0) {
     const uint8_t bg = nearestColour(pal, 40, 26, 14), edge = nearestColour(pal, 210, 170, 70);
     const uint8_t ink = nearestColour(pal, 245, 230, 190);
-    const int w = textWidth(text.c_str()) + 12, x0 = width - w - 6;
+    const int w = boxWidth(text), x0 = width - w - BOX_RIGHT;
     for (int y = y0; y < y0 + BOX_H; ++y)
         for (int x = x0; x < x0 + w; ++x)
             frame[y * width + x] = (y == y0 || y == y0 + BOX_H - 1 || x == x0 || x == x0 + w - 1) ? edge : bg;
     drawText(frame, width, x0 + 6, y0 + 3, text.c_str(), ink);
-    const std::vector<int16_t>& overlays = onTop.overlays;
+    const std::vector<int16_t>& overlays = onTop.over(!speech);
     if (overlays.size() != size_t(width) * H) return;
     for (int y = y0; y < y0 + BOX_H; ++y)  // speech bubbles on top
         for (int x = x0; x < x0 + w; ++x)
@@ -38,17 +40,47 @@ void drawBox(uint8_t* frame, int width, const Palette& pal, const OnTop& onTop, 
 
 void drawNotes(uint8_t* out, int width, const Palette& pal, const OnTop& onTop,
                const UiState& state, UiLayer* without) {
-    const bool pointer = !(without && without->on(UiGroup::Pointer));
+    const bool pointer = !(without && without->on(UiGroup::Pointer)), speech = !(without && without->on(UiGroup::Speech));
     if (state.date.valid() && !(without && without->on(UiGroup::Calendar)))
-        drawBox(out, width, pal, onTop, pointer, formatDate(state.date), CALENDAR_Y);
+        drawBox(out, width, pal, onTop, pointer, speech, formatDate(state.date), CALENDAR_Y);
     if (state.saved && !(without && without->on(UiGroup::Base)))
-        drawBox(out, width, pal, onTop, pointer, "Saved", state.date.valid() ? NOTE_Y : CALENDAR_Y);
+        drawBox(out, width, pal, onTop, pointer, speech, "Saved", state.date.valid() ? NOTE_Y : CALENDAR_Y);
 }
 
 void UiLayer::prepare() {
     if (!on_) return;
-    for (const UiGroup group : {UiGroup::Base, UiGroup::Calendar, UiGroup::Panel, UiGroup::Pad, UiGroup::Pointer})
+    for (const UiGroup group :
+         {UiGroup::Base, UiGroup::Calendar, UiGroup::Panel, UiGroup::Pad, UiGroup::Pointer, UiGroup::Speech})
         draw_.ready(group);
+}
+
+bool UiLayer::shows(const UiState& state) {
+    if ((state.speech.shown || state.speech.traces) && on(UiGroup::Speech)) return true;
+    UiState rest = state;
+    rest.speech.shown = false;
+    const Made made = make(rest, 0);
+    return !made.list.empty() || !made.top.empty();
+}
+
+UiRect UiLayer::placeNotice(UiList& list, int canvasW, const UiRect& calendar, bool ownCalendar, const SpeechLook* speech) {
+    const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
+    constexpr int RIGHT = 30, AIR = 6;  // addNotice keeps it that far from canvasW
+    // Below the calendar, if there is a high-resolution one or none; the 8-bit one ends lower.
+    int top = calendar.w > 0 && !ownCalendar ? (CALENDAR_Y + BOX_H + 2) * SY : NOTICE_TOP;
+    if (speech && speech->below) {  // the scroll is there: beside the calendar
+        top = CALENDAR_TOP;
+        canvasW = calendar.x - AIR - SLIP_MARGIN + RIGHT;
+    } else if (speech && calendar.w == 0) {
+        const UiRect scroll = speech->whole();
+        top = std::max(top, scroll.y + scroll.h + AIR + SLIP_MARGIN);
+        // The tail may come down there.
+        if (const UiRect& tail = speech->tail; tail.h > 0) {
+            UiList trial;
+            const UiRect at = addNotice(trial, canvasW, top, "Saved", -1, measure);
+            if (tail.x + tail.w > at.x - SLIP_MARGIN) canvasW = tail.x - AIR - SLIP_MARGIN + RIGHT;
+        }
+    }
+    return addNotice(list, canvasW, top, "Saved", -1, measure);
 }
 
 UiLayer::Made UiLayer::make(const UiState& state, int width) {
@@ -67,14 +99,32 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
     auto addSlip = [&](const UiRect& r) {  // with its shadow
         made.under.push_back({r.x - SLIP_MARGIN, r.y - SLIP_MARGIN, r.w + 2 * SLIP_MARGIN, r.h + 2 * SLIP_MARGIN});
     };
-    int top = NOTICE_TOP;
-    if (state.date.valid() && on(UiGroup::Calendar)) {
+    UiRect calendar;  // with its shadow
+    const bool ownCalendar = on(UiGroup::Calendar);
+    if (state.date.valid() && ownCalendar) {
         addSlip(addCalendar(made.list, canvasW, state.date, measure));
+        calendar = made.under.back();
     } else if (state.date.valid()) {
-        top = (CALENDAR_Y + BOX_H + 2) * SY;  // below the 8-bit one
+        const int w = boxWidth(formatDate(state.date));
+        calendar = {(width - w - BOX_RIGHT) * SX, CALENDAR_Y * SY, w * SX, BOX_H * SY};
     }
-    if (state.saved && on(UiGroup::Base))
-        addSlip(addNotice(made.list, canvasW, top, "Saved", -1, measure));
+    const SpeechLook* speech = nullptr;
+    if (state.speech.shown && on(UiGroup::Speech)) {
+        SpeechRoom room;
+        room.canvasW = canvasW;
+        // The 8-bit panel is wider than the parchment.
+        room.left = state.view != UiState::View::Panel ? SPEECH_LEFT_FREE : on(UiGroup::Panel) ? SPEECH_LEFT_PANEL : 64 * SX;
+        room.calendar = calendar;
+        speech = &place_.place(state.speech.words, state.speech.speaker, room, state.speech.tip, measure);
+    } else {
+        place_ = SpeechPlace();  // the same words again find their place anew
+    }
+    if (state.saved && on(UiGroup::Base)) addSlip(placeNotice(made.list, canvasW, calendar, ownCalendar, speech));
+    if (speech) {
+        addSpeech(made.list, *speech, measure);
+        made.under.push_back(speech->whole());
+        if (speech->tail.h > 0) made.under.push_back(speech->tail);
+    }
     if (state.pointer.shown && on(UiGroup::Pointer))
         addPointer(made.top, state.pointer.x, state.pointer.y, state.pointer.green);
     return made;
@@ -84,14 +134,15 @@ bool UiLayer::showsAll(const UiState& state) {
     using View = UiState::View;
     return (state.view != View::Panel || on(UiGroup::Panel)) && (state.view != View::Pad || on(UiGroup::Pad)) &&
            (!state.bracket.shown || on(UiGroup::Pad)) && (!state.date.valid() || on(UiGroup::Calendar)) &&
-           (!state.saved || on(UiGroup::Base)) && (!state.pointer.shown || on(UiGroup::Pointer));
+           (!state.saved || on(UiGroup::Base)) && ((!state.speech.shown && !state.speech.traces) || on(UiGroup::Speech)) && (!state.pointer.shown || on(UiGroup::Pointer));
 }
 
 // False if it isn't all there.
 bool UiLayer::paint(SceneDraw& stage, const Frame& frame, const Made& made, SDL_Texture* canvas) {
     if (!made.list.empty()) {
         if (!draw_.draw(made.list, canvas, frame.light)) return false;
-        const OnTop::Box& box = frame.onTop.box;
+        const bool ownSpeech = on(UiGroup::Speech);
+        const OnTop::Box& box = frame.onTop.boxOf(ownSpeech);
         const SDL_Rect drawn{box.x, box.y, box.w, box.h};
         for (const UiRect& r : made.under) {
             // In whole original pixels.
@@ -100,7 +151,7 @@ bool UiLayer::paint(SceneDraw& stage, const Frame& frame, const Made& made, SDL_
             const SDL_Rect part{x0, y0, x1 - x0, y1 - y0};
             SDL_Rect both;
             if (SDL_IntersectRect(&part, &drawn, &both) &&
-                !stage.drawOver(both, frame.onTop.overlays, frame.pal))
+                !stage.drawOver(both, frame.onTop.over(ownSpeech), frame.pal))
                 return false;
         }
         // Drawn with the rest already, but it goes above all of this.

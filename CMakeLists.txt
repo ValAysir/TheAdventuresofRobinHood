@@ -134,6 +134,8 @@ add_executable(robinhood
   src/uiart.cpp
   src/uilist.cpp
   src/uipanel.cpp
+  src/speech.cpp
+  src/uispeech.cpp
   src/uidraw.cpp
   src/uilayer.cpp
   src/report.cpp)
@@ -210,6 +212,7 @@ add_test(NAME ui COMMAND ui_test "${RH_TEST_FONT}")
 set_tests_properties(ui PROPERTIES TIMEOUT 60)
 
 add_executable(uilayer_test tests/uilayer_test.cpp src/uilayer.cpp src/uifont.cpp src/uiart.cpp src/uilist.cpp src/uipanel.cpp
+  src/uispeech.cpp
   src/uidraw.cpp src/artpack.cpp src/artcache.cpp src/calendar.cpp src/savemenu.cpp src/scenedraw.cpp src/glide.cpp
   src/scene.cpp src/widescreen.cpp src/video.cpp src/padmap.cpp)
 target_link_libraries(uilayer_test PRIVATE rh_machine)
@@ -264,6 +267,16 @@ set_tests_properties(panel PROPERTIES TIMEOUT 120)
 add_executable(saves_test tests/saves_test.cpp src/saves.cpp)
 target_include_directories(saves_test PRIVATE src)
 add_test(NAME saves COMMAND saves_test)
+
+# What is said, as read from the game's memory, against its own printer; and on the scroll.
+add_executable(speech_test tests/speech_test.cpp src/speech.cpp src/uispeech.cpp src/uilist.cpp src/uifont.cpp
+  src/calendar.cpp src/gamepointer.cpp src/widescreen.cpp)
+target_link_libraries(speech_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(speech_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME speech COMMAND speech_test "${RH_TEST_DATA}" "${RH_TEST_FONT}")
+set_tests_properties(speech PROPERTIES TIMEOUT 180)
 
 add_executable(savemenu_test tests/savemenu_test.cpp src/savemenu.cpp src/saves.cpp src/calendar.cpp)
 target_include_directories(savemenu_test PRIVATE src src/generated)

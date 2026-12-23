@@ -33,6 +33,7 @@
 #include "calendar.h"
 #include "savemenu.h"
 #include "saves.h"
+#include "speech.h"
 #include "uilayer.h"
 
 namespace rh {
@@ -236,6 +237,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     PointerLifter lifter;
     GamePointer pointer;
     PanelWatch panelWatch;
+    SpeechWatch speechWatch;
+    Speech speech;
     PanelState panel;
     // With the pad in use, the button HUD replaces the icon panel.
     auto hudShown = [&](const recomp::Machine& m) { return scheme.active() && !ControllerScheme::mapMode(m); };
@@ -254,11 +257,12 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const uint32_t icons = uint32_t(m.ds16(0x2174)) * 16 + m.ds16(0x2172);
         pointer = lifter.lift(ds, icons ? m.memory() + icons : nullptr, screen320.data());
         panel = panelWatch.read(ds, screen320.data());
+        speech = speechWatch.look(m.memory(), screen320.data());
         int w = Video::W;
         if (opt.widescreen) w = opt.width > 0 ? opt.width : (opt.headless ? 426 : video.widthForWindow());
         video.setWidth(w);
         wide.setHidePanel(hudShown(m));
-        layout = wide.prepare(m, screen320.data(), video.width(), cdt, lifter.lifted());
+        layout = wide.prepare(m, screen320.data(), video.width(), cdt, lifter.lifted(), speechWatch.pixels());
         video.setPalette(m.palette());
         return cdt;
     };
@@ -269,7 +273,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     };
     // Of what lies on the frame's 8-bit part, `without` draws this.
     auto leftOut = [](UiLayer* without) {
-        return Widescreen::Without{without && without->on(UiGroup::Panel), without && without->on(UiGroup::Pointer)};
+        return Widescreen::Without{without && without->on(UiGroup::Panel), without && without->on(UiGroup::Pointer),
+                                   without && without->on(UiGroup::Speech)};
     };
     // Paint the prepared frame the classic way, into `out`: the game's screen,
     // widened, + HUD and target bracket. Leaves out what `without` draws.
@@ -454,6 +459,25 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 }
             }
         }
+        // Not under a story picture: that keeps the game's own caption.
+        if (wide.liveView() && !statusUp) {
+            state.speech.traces = wide.onTop().speech || m.viewSnapshot().marker >= 0;
+            state.speech.shown = speech.shown && !menu.isOpen();  // the save window covers it
+            state.speech.words = speech.words;
+            state.speech.speaker = speech.speaker;
+            const auto& chars = m.viewSnapshot().chars;
+            const size_t who = size_t(std::max(0, speech.speaker));
+            if (speech.speaker >= 0 && who < chars.size() && (!poses || who < poses->size()) && !newGamePrompt) {
+                // Above the middle of him as he is drawn: of his 16 columns if his feet are centred there.
+                const bool centred = poses && opt.centreSprites;
+                const int middle = 8 - (centred ? 0 : spriteShift(const_cast<recomp::Machine&>(m).memory(), m.viewSnapshot(), int(who)));
+                const SDL_Point origin = poses ? SceneDraw::viewOrigin(layout)
+                                               : SDL_Point{(layout.pictureX + 64) * SX, 16 * SY};
+                const SpritePos at = spritePos(m.viewSnapshot(), poses ? (*poses)[who] : restPoses(m.viewSnapshot())[who]);
+                state.speech.tip = {true, origin.x + int(std::lround((at.x + middle) * SX)),
+                                    origin.y + int(std::lround(at.y * SY))};
+            }
+        }
         state.pointer.shown = hand.hand == PointerChoice::AtGame || hand.hand == PointerChoice::AtMouse;
         state.pointer.green = mouseHand.green() && !menu.isOpen() && !newGamePrompt;
         state.pointer.x = mouseHand.tipX();
@@ -483,11 +507,14 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const int w = video.width(), target = scheme.target();
         const SDL_Point origin = SceneDraw::viewOrigin(layout);
         const SceneView view{w, origin.x, origin.y, opt.centreSprites};
-        const std::vector<Piece> pieces = buildScene(s, poses, m.memory(), view);
+        std::vector<Piece> pieces = buildScene(s, poses, m.memory(), view);
         if (artPack) stage->setCast(castNear(s, poses, view, m.ds16(0x0004)), dt);
         const Widescreen::Without left = leftOut(without);
+        if (left.speech)
+            pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [](const Piece& p) { return p.kind == Piece::Beam; }),
+                         pieces.end());
         // Mostly there is no 8-bit UI: all of it is drawn in high resolution, over this.
-        if (without && without->showsAll(uiState(m, &poses)) && wide.onTop().box.w == 0 &&
+        if (without && without->showsAll(uiState(m, &poses)) && wide.onTop().boxOf(left.speech).w == 0 &&
             (left.pointer || wide.onTop().pointer.empty()) && !statusUp && !menu.isOpen() && !newGamePrompt)
             return stage->draw(m, pieces, layout, wide.viewExtras(), screenArt, pal, nullptr, nullptr);
         // The UI routines only write pixels, so what they cover is what comes
@@ -1131,6 +1158,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             lifter.reset();
             mouseHand.restarted();
             panelWatch.reset();
+            speechWatch.reset();
             scheme = ControllerScheme();
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;

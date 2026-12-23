@@ -43,6 +43,9 @@ public:
     // pointer (PointerLifter). A frame can fall into the middle of the game's
     // printing: then what was there before still counts.
     const Speech& look(const uint8_t* mem, const uint8_t* screen);
+    // What of that screen is speech, also while it is only half drawn or half gone:
+    // SCREEN_W x STRIP_H, -1 = nothing. Empty if there is none.
+    const std::vector<int16_t>& pixels() const { return seen_; }
     void reset() { *this = SpeechWatch(); }  // another machine
 
 private:
@@ -52,9 +55,11 @@ private:
     };
     void findCandidates(const uint8_t* mem);
     void adopt(const uint8_t* mem, const Text& text);
+    bool find(const uint8_t* mem, const uint8_t* screen);
 
     Speech speech_;
     std::vector<int16_t> pixels_;  // of the one shown last
+    std::vector<int16_t> seen_;
     // What may be on the strip instead: the buffer, then every wording of the message
     // said last. The buffer alone isn't enough: the game writes the number of
     // coins with the same routine, over the words while they still show (0080:83E6).

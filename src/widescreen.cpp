@@ -298,9 +298,26 @@ const uint8_t* Widescreen::expectedRow(const recomp::Machine& m, int y) const {
     return vy >= 0 && vy < VH ? m.viewSnapshot().buffer.data() + vy * VW : frame_.pixels.data() + y * 320 + VIEW_SCREEN_X;
 }
 
+// The game's view as it would be with nobody speaking.
+const std::vector<uint8_t>& Widescreen::viewWithoutBeam(const recomp::Machine& m) {
+    const ViewSnapshot& s = m.viewSnapshot();
+    if (s.marker < 0) return s.buffer;
+    if (noBeamSerial_ == s.serial) return noBeam_;
+    if (extrasSerial_ != s.serial) findExtras(m);
+    ViewSnapshot silent = s;
+    silent.marker = -1;
+    noBeam_ = s.backdrop;
+    renderWorld(noBeam_.data(), VW, VH, 0, 0, const_cast<recomp::Machine&>(m).memory(), silent, true);
+    for (size_t k = 0; k < extras_.size(); ++k)
+        if (extras_[k] >= 0) noBeam_[k] = uint8_t(extras_[k]);
+    noBeamSerial_ = s.serial;
+    return noBeam_;
+}
+
 // Pixels the game drew over the view or its frame after copying the view, `shift`
 // to the right.
-void Widescreen::findOverlays(const recomp::Machine& m, const uint8_t* screen, int shift) {
+void Widescreen::findOverlays(const recomp::Machine& m, const uint8_t* screen, int shift,
+                              const std::vector<int16_t>& speech) {
     int x0 = 320, x1 = 0, y0 = H, y1 = 0;
     for (int y = 0; y < H; ++y) {
         const uint8_t* const expect = expectedRow(m, y);
@@ -317,16 +334,37 @@ void Widescreen::findOverlays(const recomp::Machine& m, const uint8_t* screen, i
         }
     }
     if (x1 > x0) top_.box = {VIEW_SCREEN_X + shift + x0, y0, x1 - x0, y1 - y0};
+    if (speech.empty()) return;
+    top_.speech = true;
+    top_.rest = top_.overlays;
+    const OnTop::Box& b = top_.box;
+    x0 = b.x + b.w, x1 = b.x, y0 = b.y + b.h, y1 = b.y;
+    for (int y = b.y; y < b.y + b.h; ++y)
+        for (int x = b.x; x < b.x + b.w; ++x) {
+            int16_t& c = top_.rest[size_t(y * layout_.width + x)];
+            if (c < 0) continue;
+            const size_t k = size_t(y * 320 + x - shift);
+            if (k < speech.size() && speech[k] == c) {
+                c = -1;
+                continue;
+            }
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x + 1);
+            y0 = std::min(y0, y);
+            y1 = y + 1;
+        }
+    if (x1 > x0) top_.restBox = {x0, y0, x1 - x0, y1 - y0};
 }
 
 Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* screen, int width, float dt,
-                                       const std::vector<ScreenPixel>& pointer) {
+                                       const std::vector<ScreenPixel>& pointer, const std::vector<int16_t>& speech) {
     Layout& L = layout_;
     L = Layout();
     L.width = width = std::max(320, width);
     live_ = worldVisible(m, screen, dt);
     top_.overlays.assign(size_t(width) * H, -1);
-    top_.box = OnTop::Box();
+    top_.box = top_.restBox = OnTop::Box();
+    top_.speech = false;
     top_.pointer.clear();
     auto placePointer = [&] {
         for (const ScreenPixel& p : pointer) {
@@ -343,7 +381,7 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
         visValid_ = false;  // entering the world view again starts without a scroll
         lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
         L.pictureX = (width - 320) / 2;
-        if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH) findOverlays(m, screen, L.pictureX);
+        if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH) findOverlays(m, screen, L.pictureX, speech);
         placePointer();
         return L;
     }
@@ -352,7 +390,7 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
     L.panel = !hidePanel_;
     updateScroll(m.viewSnapshot(), dt, L);
     if (m.viewSnapshot().serial != extrasSerial_) findExtras(m);
-    findOverlays(m, screen, L.viewX - VIEW_SCREEN_X);
+    findOverlays(m, screen, L.viewX - VIEW_SCREEN_X, speech);
     placePointer();
     return L;
 }
@@ -363,6 +401,23 @@ void Widescreen::paint(const recomp::Machine& m, const uint8_t* screen, uint8_t*
     if (!L.world) {
         std::memset(out, 0, size_t(width) * H);
         for (int y = 0; y < H; ++y) std::memcpy(out + y * width + L.pictureX, screen + y * 320, 320);
+        if (without.speech && live_) {
+            if (top_.speech)  // what is beneath the bubble
+                for (int y = top_.box.y; y < top_.box.y + top_.box.h; ++y)
+                    for (int x = top_.box.x; x < top_.box.x + top_.box.w; ++x)
+                        if (const size_t k = size_t(y * width + x); top_.overlays[k] >= 0 && top_.rest[k] < 0)
+                            out[k] = expectedRow(m, y)[x - L.pictureX - VIEW_SCREEN_X];
+            if (m.viewSnapshot().marker >= 0) {
+                const std::vector<uint8_t>& with = m.viewSnapshot().buffer;
+                const std::vector<uint8_t>& view = viewWithoutBeam(m);
+                for (int y = 0; y < VH; ++y)
+                    for (int x = 0; x < VW; ++x)
+                        if (const size_t k = size_t(y * VW + x); view[k] != with[k]) {
+                            uint8_t& p = out[(VIEW_SCREEN_Y + y) * width + L.pictureX + VIEW_SCREEN_X + x];
+                            if (p == with[k]) p = view[k];  // else the game drew something over it
+                        }
+            }
+        }
         if (!without.pointer)
             for (const ScreenPixel& p : top_.pointer) out[p.at] = p.colour;
         return;
@@ -379,10 +434,11 @@ void Widescreen::paintOverlays(uint8_t* out, const uint8_t* screen, Without with
     // Left panel straight from the game (unless something replaces it).
     if (layout_.panel && !without.panel)
         for (int y = 0; y < H; ++y) std::memcpy(out + y * width, screen + y * 320, VIEW_SCREEN_X);
-    const OnTop::Box& b = top_.box;
+    const OnTop::Box& b = top_.boxOf(without.speech);
+    const std::vector<int16_t>& overlays = top_.over(without.speech);
     for (int y = b.y; y < b.y + b.h; ++y)
         for (int x = b.x; x < b.x + b.w; ++x)
-            if (const int16_t c = top_.overlays[size_t(y * width + x)]; c >= 0) out[y * width + x] = uint8_t(c);
+            if (const int16_t c = overlays[size_t(y * width + x)]; c >= 0) out[y * width + x] = uint8_t(c);
     if (!without.pointer)
         for (const ScreenPixel& p : top_.pointer) out[p.at] = p.colour;
 }

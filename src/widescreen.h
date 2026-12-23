@@ -44,6 +44,13 @@ struct OnTop {
     // The part of the frame they are in; w is 0 if there are none.
     struct Box { int x = 0, y = 0, w = 0, h = 0; } box;
     std::vector<ScreenPixel> pointer;
+    // The same two without speech, which somebody else may draw. Only if there is any:
+    // ask with these.
+    bool speech = false;
+    std::vector<int16_t> rest{};
+    Box restBox{};
+    const std::vector<int16_t>& over(bool withoutSpeech) const { return speech && withoutSpeech ? rest : overlays; }
+    const Box& boxOf(bool withoutSpeech) const { return speech && withoutSpeech ? restBox : box; }
 };
 
 class Widescreen {
@@ -69,11 +76,11 @@ public:
     // extras. Once per frame. dt: seconds since the previous one (drives smooth
     // scrolling, and tells when the game has stopped updating its view).
     // screen320 is without the game's pointer; `pointer` is what was lifted off it
-    // (PointerLifter::lifted).
+    // (PointerLifter::lifted), `speech` what of it is speech (SpeechWatch::pixels), empty = nothing.
     Layout prepare(const recomp::Machine& m, const uint8_t* screen320, int width, float dt,
-                   const std::vector<ScreenPixel>& pointer = {});
-    // What somebody else draws instead.
-    struct Without { bool panel = false, pointer = false; };
+                   const std::vector<ScreenPixel>& pointer = {}, const std::vector<int16_t>& speech = {});
+    // What somebody else draws instead. Speech: the bubble, and the line from the speaker to it.
+    struct Without { bool panel = false, pointer = false, speech = false; };
     // Paint the frame of the last prepare, with the same screen320. Without the
     // panel the world shows there (world mode only).
     void paint(const recomp::Machine& m, const uint8_t* screen320, uint8_t* out, Without without);
@@ -109,6 +116,7 @@ public:
         visValid_ = false;
         velX_ = velY_ = 0;
         builtViewX_ = -1;
+        noBeamSerial_ = ~0u;
         lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
         live_ = false;
     }
@@ -119,13 +127,16 @@ private:
     void findExtras(const recomp::Machine& m);
     bool worldVisible(const recomp::Machine& m, const uint8_t* screen320, float dt);
     const uint8_t* expectedRow(const recomp::Machine& m, int y) const;
-    void findOverlays(const recomp::Machine& m, const uint8_t* screen320, int shift);
+    void findOverlays(const recomp::Machine& m, const uint8_t* screen320, int shift, const std::vector<int16_t>& speech);
+    const std::vector<uint8_t>& viewWithoutBeam(const recomp::Machine& m);
 
     const Picture& frame_;
     Layout layout_;  // of the last prepare
     std::vector<uint8_t> base_;  // world + extras for the current snapshot
     std::vector<int16_t> extras_ = std::vector<int16_t>(recomp::ViewSnapshot::VW * recomp::ViewSnapshot::VH, -1);
     uint32_t extrasSerial_ = ~0u;
+    std::vector<uint8_t> noBeam_;  // the game's view without the line to a speaker, of this snapshot:
+    uint32_t noBeamSerial_ = ~0u;
     uint32_t serial_ = ~0u;
     int baseWidth_ = 0;
     int mismatch_ = 0;

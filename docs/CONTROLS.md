@@ -180,7 +180,8 @@ F8 switches between the pack's art and the original while playing (`docs/ART-PAC
 nothing without a pack. The world's art shows only on the widescreen live view, the interface's (`ui/`)
 at 4:3 and on the status screen too. The interface is a list of items in canvas pixels (`src/uilist.h`),
 painted over the finished canvas (`src/uidraw.h`), a group at a time (`src/uiart.h`): the panel or the pad's view, the
-target's bracket, calendar and notices. What the game drew itself (speech) is then put back over them, and the pointer comes last. `src/uilayer.h` fits that together with the
+target's bracket, calendar, notices and speech (docs/RECOMP.md). What else the game drew itself is then put back over them (its
+speech bubble too, if the speech group is off), and the pointer comes last. `src/uilayer.h` fits that together with the
 8-bit drawing of the parts that are off.
 
 ## Saving (`src/saves.cpp`, `src/savemenu.cpp`, `src/original.cpp`)

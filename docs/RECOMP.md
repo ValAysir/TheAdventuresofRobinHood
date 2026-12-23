@@ -152,6 +152,32 @@ matching the last snapshot buffer; other screens (title, pictures, aerial map) a
 centred. The original view sits in the middle of the world area. Mouse coordinates are mapped
 back to the original screen, so clicks work where the original view is.
 
+## Speech (`src/speech.cpp`, `src/uispeech.cpp`)
+
+**Text.** A rules file has some 380 messages: `DS:217E` points to their offsets (`DS:2182` of them) into the text at `DS:217A`.
+A message begins with one `[` for each further wording, and has `]` after each but the last; 0 ends it. Action 2 and its like take a
+wording at random (`833C`), 3 and 4 a certain one (`837C`). Bytes from 80h up are words and parts of words: FFh is the first of a list
+of 96 at `DS:[801F]` with `|` after each. `@#` would be the number in `DS:8023`, but no message has it. Below 20h are accented letters: 01 â,
+02 ä, 04 ç, 05 Ç, 06 è, 07 é, 0B ì, 0C ï, 0D ò, 0E ô, 0F ö, 10 ù, 11 ü, 12 ß, 13 ê, 15 î, 16 û, 17 à, and for one prayer in Old English
+1B+1C æ, 1D þ, 1E ī, 1F ð. There are no other control codes. Names of pictures are messages too (action 83).
+
+**Printing.** `8256` unpacks into `DS:7F78` (A0h bytes), and `81F5` breaks it: the 61st letter of a line starts the next line at the last space
+(a `|` there), but on the second line ends the text. No English message is that long; eight in the other languages are, and lose their
+end. `81B8` sets the time `DS:801D` to letters / `DS:801E` + 4 updates, `5196` draws the bubble over the strip above the view (rows 0 to 15) and
+`520D` the letters. `81DE` counts down once per update, puts the strip back (kept at `DS:215E`) and sets the speaker `DS:801B` to FFFF. Nothing
+fades. A map or picture covers the words while their time stands still, and coming back from it (`54BC`) draws a clean strip. The line to the
+speaker is in the view (`4C6F`). Also in that strip: captions under story pictures (action 84, no speaker). `83E6` prints numbers (coins, status screen)
+through the **same buffer**, so that may hold "4" while the words show. `5875` prints disk errors elsewhere, by itself.
+
+**Reading it.** `SpeechWatch` looks at memory once per frame, with no hook: what the buffer and the wordings of the last message (`DS:7F76`)
+would look like is compared with the strip. Only a whole match counts as showing. A frame can fall into the middle of printing; then the words before
+stay, and the pixels are still known to be speech. The whole message is told, also what the game cut off. `tests/speech_test.cpp` prints every
+wording in all four languages with the game's own code and reads the letters back off its screen.
+
+**Drawing it.** `Widescreen::Without::speech` leaves out the bubble and the line; `UiLayer` draws the scroll. `SpeechPlace` puts it beside the
+calendar, or below it if three lines don't fit there or the speaker can't be reached from there, and keeps it still while one text shows, except to
+follow a speaker who walks out from under it. The "Saved" note makes room.
+
 ## Scene canvas, gliding and pacing
 
 The widescreen live view is drawn by `SceneDraw` (`src/scenedraw.cpp`) on an off-screen

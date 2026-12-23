@@ -49,6 +49,8 @@ png::Bytes solid(int w, int h, uint8_t green = 0, int clear = 9999) {
     return png::encode(w, h, 8, 6, px);
 }
 constexpr uint32_t HD = 0xFFFA00FA, HAND = 0xFFFA32FA, STRIP = 0xFFFA64FA;  // the pointer 50 green, panel.png 100
+constexpr uint8_t SCROLL_GREEN = 150, TAIL_GREEN = 220;
+constexpr uint32_t SCROLL = 0xFFFA96FA, TAIL = 0xFFFADCFA;
 
 // The game around it, as original.cpp has it for a frame without a scene.
 struct Game {
@@ -81,7 +83,7 @@ struct Game {
             for (size_t k = 0; k < f.size(); ++k)
                 if (k % W < 64) f[k] = OLD_PANEL;
         for (size_t k = 0; k < f.size(); ++k)
-            if (onTop.overlays[k] >= 0) f[k] = uint8_t(onTop.overlays[k]);
+            if (const int16_t c = onTop.over(on(UiGroup::Speech))[k]; c >= 0) f[k] = uint8_t(c);
         if (!on(UiGroup::Pointer))
             for (const ScreenPixel& p : onTop.pointer) f[size_t(p.at)] = p.colour;
         drawNotes(f.data(), W, pal, onTop, state, without);
@@ -336,6 +338,135 @@ void oneOff(const fs::path& dir) {
     }
 }
 
+struct Extent { int x0 = CW, y0 = CH, x1 = 0, y1 = 0, n = 0; };
+Extent extent(const Pixels& px, uint32_t colour) {
+    Extent e;
+    for (int k = 0; k < CW * CH; ++k)
+        if (px[size_t(k)] == colour) {
+            e.x0 = std::min(e.x0, k % CW), e.x1 = std::max(e.x1, k % CW + 1);
+            e.y0 = std::min(e.y0, k / CW), e.y1 = std::max(e.y1, k / CW + 1);
+            ++e.n;
+        }
+    return e;
+}
+
+// The game's bubble on its screen, with something else of its own.
+void bubble(Game& g) {
+    std::fill(g.onTop.overlays.begin(), g.onTop.overlays.end(), int16_t(-1));
+    g.onTop.rest = g.onTop.overlays;
+    for (int y = 0; y < 16; ++y)
+        for (int x = 80; x < 330; ++x) g.onTop.overlays[size_t(y * W + x)] = Game::BUBBLE;
+    constexpr uint8_t OTHER = 203;
+    for (const int at : {10 * W + 200, 150 * W + 60, 40 * W + 250})
+        for (int k = 0; k < 4; ++k) g.onTop.rest[size_t(at + k)] = g.onTop.overlays[size_t(at + k)] = OTHER;
+    g.onTop.restBox = g.onTop.box;
+    g.onTop.speech = true;
+}
+
+// Speech on the scroll: nothing of the game's bubble, but all else it drew there.
+void speech(const fs::path& dir) {
+    Game g(dir / "all");
+    const auto argb = argbColours(g.pal);
+    const uint32_t old = argb[Game::BUBBLE], other = argb[203];
+    for (uint8_t& c : g.world) c = uint8_t(c % 200 == Game::BUBBLE ? 0 : c % 200);
+    UiState s = play(UiState::View::Panel);
+    s.speech.shown = s.speech.traces = true;
+    s.speech.words = "I am the Sheriff of Nottingham Shire, and I am the new lord of this castle!";
+    s.speech.speaker = 9;
+    s.speech.tip = {true, 1000, 700};
+    bubble(g);
+    const Pixels px = g.show(s);
+    const Extent scroll = extent(px, SCROLL), tail = extent(px, TAIL);
+    check(g.layer.shows(s) && g.layer.showsAll(s) && g.drawnWithout == std::vector<bool>{true}, "speech: all of it here");
+    check(count(px, old) == 0, "speech: nothing of the game's bubble");
+    check(count(px, other) == 12 * 30, "speech: what else the game drew is whole, over the scroll too");
+    check(scroll.n > 50000 && scroll.y0 >= 0 && scroll.x0 >= 290, "speech: the scroll, clear of the panel");
+    check(tail.x0 == 980 && tail.x1 == 1020 && tail.y0 >= scroll.y1 - 30 && tail.y1 == 700, "speech: the tail's tip at the speaker");
+    check(count(px, HD) == count([&] { UiState quiet = s; quiet.speech.shown = false; return g.show(quiet); }(), HD),
+          "speech: the calendar and the note are whole beside it");
+    UiState moved = s;
+    moved.speech.tip.x += 7;
+    check(extent(g.show(moved), TAIL).x0 == 987, "speech: the tail goes with him");
+    check(g.show(s) == px, "speech: and back");
+    const int made = g.layer.painter().made();
+    for (int k = 0; k < 5; ++k) g.show(s);
+    check(g.layer.painter().made() == made, "speech: its lines are kept from frame to frame");
+
+    // A shorter speech after it, with nothing in between: that and no more.
+    UiState next = s;
+    next.speech.words = "Quack!";
+    next.speech.speaker = 4;
+    next.speech.tip.x = 1300;
+    const Pixels second = g.show(next);
+    check(extent(second, SCROLL).n < scroll.n && extent(second, SCROLL).n > 5000 && extent(second, TAIL).x0 == 1280,
+          "speech: the next one in its place");
+    // Half drawn, or the line still in the view after the words went: gone too.
+    UiState none = s;
+    none.speech.shown = false;
+    const Pixels traces = g.show(none);
+    check(g.layer.shows(none) && g.layer.showsAll(none) && count(traces, old) == 0 && count(traces, SCROLL) == 0 &&
+              count(traces, other) == 12 * 30, "speech: traces of the game's are left out, without a scroll");
+    UiState bare;  // the same where nothing else of the interface shows
+    bare.speech.traces = true;
+    check(g.layer.shows(bare), "speech: traces alone are reason enough to draw the frame here");
+
+    // From the mouse to the pad.
+    UiState pad = s;
+    pad.view = UiState::View::Pad;
+    const Pixels onPad = g.show(pad);
+    check(extent(onPad, SCROLL).n > 50000 && count(onPad, old) == 0 && extent(onPad, TAIL).x0 == 980, "speech: whole with the pad");
+    // The hand goes over it.
+    UiState with = s;
+    hand(g, with, scroll.x0 / 5 + 20, 5);
+    check(count(g.show(with), HAND) == 80 * 96, "speech: the hand on top");
+    g.onTop.pointer.clear();
+    // F8, resets, a driver that refuses.
+    const Pixels classic = g.enlarged(g.classic(s, nullptr));
+    check(count(classic, old) > 100000, "speech: the bubble of old");
+    g.layer.switchOn(false);
+    check(g.show(s) == classic, "speech: switched off, the old way");
+    g.layer.switchOn(true);
+    check(g.show(s) == px, "speech: and on again");
+    g.layer.devicesReset();
+    g.stage.devicesReset();
+    check(g.show(s) == px, "speech: the same after a reset");
+    g.stage.targetsReset();
+    g.layer.retry();
+    check(g.show(s) == px, "speech: and when only the canvas was lost");
+    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 8, 8);
+    check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic, "speech: painting fails, the old frame with its bubble");
+    g.layer.retry();
+    SDL_DestroyTexture(noTarget);
+
+    // A long one that goes below the calendar: the note moves out of its way.
+    UiState crowded = s;
+    crowded.speech.tip = {true, CW - 100, 900};  // under the calendar
+    check(extent(g.show(crowded), SCROLL).y0 < 20, "speech: it stays where it is while it shows");
+    g.show(none);
+    const Pixels both = g.show(crowded);  // said anew
+    check(extent(both, SCROLL).y0 >= 106 && count(both, HD) >= count(px, HD) && extent(both, TAIL).x0 > CW - 160,
+          "speech: below the calendar, with the note beside that");
+    // No calendar: the note goes below the scroll.
+    crowded.date = GameDate();
+    crowded.speech.tip = {true, 1000, 900};
+    UiState quiet = crowded;
+    quiet.speech.shown = false;
+    check(count(g.show(crowded), HD) == count(g.show(quiet), HD), "speech: the note whole without a calendar");
+
+    // The group off alone: the game's own bubble, wholly.
+    Game without(dir / "nospeech");
+    without.world = g.world;
+    bubble(without);
+    logged.clear();
+    const Pixels its = without.show(s);
+    check(count(its, SCROLL) == 0 && count(its, TAIL) == 0 && !without.layer.showsAll(s), "no scroll.png: nothing of the new speech");
+    int whole = 0;
+    for (const int16_t c : without.onTop.overlays) whole += c == Game::BUBBLE;
+    check(count(its, old) == whole * 30, "no scroll.png: the game's bubble, whole and on top");
+    check(logged.size() == 1, "no scroll.png: one line in the log");
+    logged.clear();
+}
+
 // One group off: its part the old way, the note below the 8-bit calendar.
 void mixed(const fs::path& dir) {
     Game g(dir / "noseason");
@@ -374,17 +505,20 @@ int main(int argc, char** argv) {
                 if (s != 2 || std::string(name) == "all")
                     png::save(dir / name / ("ui/season-" + std::to_string(s) + ".png"), solid(44, 44));
             for (const char* hand : {"ui/pointer.png", "ui/pointer-green.png"}) png::save(dir / name / hand, solid(80, 96));
+            png::save(dir / name / "ui/scroll.png", solid(400, 100, SCROLL_GREEN));
+            png::save(dir / name / "ui/tail.png", solid(40, 200, TAIL_GREEN));
         }
-        for (const char* name : {"all", "nopanel", "nopad", "nopointer"}) {
+        for (const char* name : {"all", "nopanel", "nopad", "nopointer", "nospeech"}) {
             png::save(dir / name / "ui/font.ttf", font);
             const std::string off = name;
             for (const UiPiece& p : uiPieces()) {
                 const auto in = [&](UiGroup g) { return std::find(p.groups.begin(), p.groups.end(), g) != p.groups.end(); };
-                if (in(UiGroup::Speech) || in(UiGroup::Windows) || in(UiGroup::Status)) continue;
+                if (in(UiGroup::Windows) || in(UiGroup::Status)) continue;
                 if ((off == "nopanel" && p.name == "panel") || (off == "nopad" && p.name == "tab-on") ||
-                    (off == "nopointer" && p.name == "pointer-green"))
+                    (off == "nopointer" && p.name == "pointer-green") || (off == "nospeech" && p.name == "scroll"))
                     continue;
-                const uint8_t green = in(UiGroup::Pointer) ? 50 : p.name == "panel" ? 100 : 0;
+                const uint8_t green = in(UiGroup::Pointer) ? 50 : p.name == "panel" ? 100 : p.name == "scroll" ? SCROLL_GREEN
+                                    : p.name == "tail" ? TAIL_GREEN : 0;
                 png::save(dir / name / ("ui/" + p.name + ".png"), solid(p.w, p.h, green, p.name == "panel" ? 285 : 9999));
             }
         }
@@ -392,6 +526,7 @@ int main(int argc, char** argv) {
         mixed(dir);
         panelAndPointer(dir);
         oneOff(dir);
+        speech(dir);
     }
     fs::remove_all(dir);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);

@@ -1,7 +1,7 @@
 // Which parts of the interface are drawn in high resolution now, and how that
 // fits together with the 8-bit drawing: the frame is drawn without the parts
-// that are on, those are painted over it, and what the game draws itself (speech)
-// goes back on top, then the pointer. If the painting fails, the same frame is
+// that are on, those are painted over it, and what the game draws itself (its speech
+// bubble, if speech isn't one of them) goes back on top, then the pointer. If the painting fails, the same frame is
 // drawn again wholly the old way. The game's loop is in original.cpp.
 #pragma once
 #include <SDL.h>
@@ -17,6 +17,7 @@
 #include "uidraw.h"
 #include "uilist.h"
 #include "uipanel.h"
+#include "uispeech.h"
 
 namespace rh {
 
@@ -29,6 +30,15 @@ struct UiState {
     int layer = 0;       // of the pad's triggers (padmap.h)
     struct { bool shown = false, armed = false; int x = 0, y = 0; } bracket;  // the target's sprite, canvas pixels
     struct { bool shown = false, green = false; int x = 0, y = 0; } pointer;  // its fingertip, canvas pixels
+    struct {
+        bool shown = false;
+        // The game's screen has something of its bubble or beam on it, also half drawn or
+        // while no words are shown: it is left out whenever speech is drawn here.
+        bool traces = false;
+        std::string words;
+        int speaker = -1;
+        SpeechTip tip;  // canvas pixels
+    } speech;
 };
 
 class UiLayer {
@@ -45,10 +55,7 @@ public:
     void retry() { draw_.retry(); }
     void devicesReset() { draw_.devicesReset(); }
 
-    bool shows(const UiState& state) {  // any of it is drawn here
-        const Made made = make(state, 0);
-        return !made.list.empty() || !made.top.empty();
-    }
+    bool shows(const UiState& state);  // any of it is drawn, or left out, here
 
     // All of it is, so nothing of it is left for the 8-bit drawing.
     bool showsAll(const UiState& state);
@@ -71,10 +78,13 @@ private:
     // under: parts of list the game's overlays go back over; top: what goes over those.
     struct Made { UiList list; std::vector<UiRect> under; UiList top; };
     Made make(const UiState& state, int width);
+    // Left in the notice's place, or where it is clear of the scroll.
+    UiRect placeNotice(UiList& list, int canvasW, const UiRect& calendar, bool ownCalendar, const SpeechLook* speech);
     bool paint(SceneDraw& stage, const Frame& frame, const Made& made, SDL_Texture* canvas);
 
     UiArt art_;
     UiDraw draw_;
+    SpeechPlace place_;
     bool on_ = true;
 };
 

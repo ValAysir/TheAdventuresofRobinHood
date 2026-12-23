@@ -230,8 +230,8 @@ when a new game starts; the game can change the map as the story goes on.
 The folder `ui` holds a typeface and pictures for the interface, in groups. A group is used only if
 **all** its files are there and good; otherwise that part of the interface looks as in the original,
 and the log says which file was the first one wrong. Every group but the pointer needs the base
-group too. So far the game draws the **base**, **calendar**, **panel**, **pad** and **pointer** groups;
-it doesn't use the others yet.
+group too. So far the game draws the **base**, **calendar**, **panel**, **pad**, **pointer** and **speech**
+groups; it doesn't use the others yet.
 
 Pictures are 32-bit PNGs at exactly these sizes, in canvas pixels: the whole screen is 1200 high, and
 1920 wide in a 16:10 window. A **plate** is stretched to the size needed: its corners stay as drawn,
@@ -256,8 +256,8 @@ its edges are stretched along and its middle both ways. The border is how far th
 | pad | `bar-pad.png` | 160 x 28 | |
 | pad | `bracket.png`, `bracket-armed.png` | 120 x 140 | |
 | pointer | `pointer.png`, `pointer-green.png`: fingertip at (24, 4) | 80 x 96 | |
-| speech | `scroll.png` | 400 x 100 | 60 left and right, 24 top and bottom |
-| speech | `tail.png`: stretched downwards | 40 x 200 | |
+| speech | `scroll.png`: the sheet begins 33 from the left and right, 5 from the top, 20 from the bottom | 400 x 100 | 60 left and right, 24 top and bottom |
+| speech | `tail.png`: stretched downwards, its point in the middle of the lower edge at the speaker | 40 x 200 | |
 | windows | `window.png` | 400 x 400 | 48 |
 | windows | `row.png`, `row-on.png`, `row-dim.png` | 200 x 120 | 20 |
 | windows | `frame.png` | 100 x 100 | 12 |
@@ -265,6 +265,10 @@ its edges are stretched along and its middle both ways. The border is how far th
 | status | `status.png` | 1600 x 1200 | |
 | status | `status-bar.png` | 60 x 40 | 6 |
 | status | `status-on.png` | 100 x 100 | 16 |
+
+Speech is written in letters of size 69, whose capitals are as tall as the original's if the typeface is about as wide
+and tall as Grenze (capitals 0.61 of the size). A text gets up to three lines, and smaller letters only if it doesn't
+fit in those. Under a story picture the game's own caption stays.
 
 The typeface may be any TrueType font (not OpenType with PostScript outlines); keep its licence beside
 it, as `font-licence.txt`. Its lining figures (feature `lnum`) are used if it has them. The game checks

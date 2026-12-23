@@ -22,6 +22,7 @@
 #include "speech.h"
 #include "uifont.h"
 #include "uispeech.h"
+#include "widescreen.h"
 
 using namespace rh;
 using recomp::Machine;
@@ -54,6 +55,20 @@ bool stripClean(Machine& m, const Bytes8& screen) {
     for (int y = 0; y < STRIP_H; ++y)
         if (!std::equal(kept + y * 252, kept + y * 252 + 252, &screen[size_t(y * W + 66)])) return false;
     return true;
+}
+
+// Pixels of the strip that are neither its own nor told to be speech, and those told wrongly.
+int unexplained(Machine& m, const Bytes8& screen, const std::vector<int16_t>& speech) {
+    const uint8_t* const kept = m.memory() + farPtr(m, 0x215E);
+    int n = 0;
+    for (int y = 0; y < STRIP_H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const size_t k = size_t(y * W + x);
+            const int said = speech.empty() ? -1 : speech[k];
+            if (said >= 0) n += said != screen[k];
+            else if (x >= 66 && x < 318) n += kept[y * 252 + x - 66] != screen[k];
+        }
+    return n;
 }
 
 // Read a line of the game's letters off its screen; '\x7F' for what is no letter.
@@ -132,6 +147,51 @@ bool operand(Machine& m, uint16_t value) {
 }
 
 std::vector<std::string> everything;  // all that is ever said, in every language
+
+// The classic picture without speech, for whoever draws it himself: the strip as in the frame
+// art, no line to the speaker, everything else as on the game's screen.
+struct Silence {
+    Widescreen narrow, wide;
+    const Picture& art;
+    int frames = 0, lines = 0, erased = 0, line = 0, others = 0;
+    explicit Silence(const Picture& a) : narrow(a), wide(a), art(a) {}
+    void see(Machine& m, const Bytes8& screen, const std::vector<int16_t>& speech) {
+        const Widescreen::Without without{false, false, true};
+        narrow.prepare(m, screen.data(), W, 1.0f / 60, {}, speech);
+        wide.prepare(m, screen.data(), 384, 1.0f / 60, {}, speech);
+        if (!narrow.liveView() || !wide.liveView()) return;
+        ++frames;
+        others += narrow.onTop().boxOf(true).w != 0 || wide.onTop().boxOf(true).w != 0;
+        Bytes8 out(size_t(W) * H), usual(out);
+        narrow.paint(m, screen.data(), usual.data());
+        check(usual == screen, "with speech: the game's screen");
+        narrow.paint(m, screen.data(), out.data(), without);
+        for (int y = 0; y < 16; ++y)
+            check(std::equal(&out[size_t(y * W + 64)], &out[size_t(y * W + 64)] + 256, &art.pixels[size_t(y * W + 64)]),
+                  "without it: the strip of the frame art");
+        // 0080:4C6F: columns of 11h from the top of the view, halving away from his middle.
+        std::vector<bool> beam(size_t(W) * H);
+        const auto& snap = m.viewSnapshot();
+        const bool marked = snap.marker >= 0 && snap.marker < int(snap.chars.size()) && snap.chars[size_t(snap.marker)].inView;
+        if (marked) {
+            ++lines;
+            const auto& c = snap.chars[size_t(snap.marker)];  // placed as 0080:5A17 does
+            const int rx = c.wx - snap.camX * 8, ry = c.wy - snap.camY * 8;
+            const int px = 64 + (60 + rx - ry) * 2, py = 20 + rx + ry - c.height;
+            for (int k = -8; k <= 8; ++k)
+                for (int y = 0; y <= py >> std::abs(k); ++y)
+                    if (px + 8 + k < W && 16 + y < H) beam[size_t((16 + y) * W + px + 8 + k)] = true;
+        }
+        for (int y = 16; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const size_t k = size_t(y * W + x);
+                line += beam[k] && screen[k] == 0x11;
+                if (out[k] == screen[k]) continue;
+                ++erased;
+                check(beam[k] && screen[k] == 0x11, "without it: only the line is gone from the view");
+            }
+    }
+};
 
 struct Counts { int messages = 0, wordings = 0, cut = 0, longest = 0; };
 
@@ -251,10 +311,12 @@ void run(const char* data, char language, bool natural) {
     const DataDir dir(data);
     Game g;
     SimClock clock;
+    const Picture art = loadPicture(dir, "SCREEN.GFX");
+    Silence silence(art);
     recomp::MachineOptions options;
     options.sound = false;
     options.clock = &clock;
-    int live = 0, wrong = 0, worst = 0, lag = 0, speeches = 0, halfway = 0, blinks = 0, midway = 0;
+    int live = 0, wrong = 0, worst = 0, lag = 0, speeches = 0, halfway = 0, blinks = 0, midway = 0, leftovers = 0, halves = 0;
     bool testing = false, printing = false;
     uint32_t serial = 0;
     std::set<int> speakers;
@@ -279,10 +341,17 @@ void run(const char* data, char language, bool natural) {
                 checkScreen(m, g.screen, g.last, "in the game");
             }
         }
+        if (printing || (isLive && !testing)) {
+            const int n = unexplained(m, g.screen, g.watch.pixels());
+            leftovers += n > 0;
+            check(n == 0, "every pixel of the strip is its own or speech");
+            halves += !g.watch.pixels().empty() && (!g.last.shown || !stripIs(m, g.screen, g.last));
+        }
         if (printing) {
             if (before.shown && !g.last.shown) ++blinks;
             midway += g.last.shown && g.last.lines == before.lines && !stripIs(m, g.screen, before);
         }
+        if (natural && !testing) silence.see(m, g.screen, g.watch.pixels());
         if (isLive && !testing) {
             ++live;
             const bool there = !stripClean(m, g.screen);
@@ -341,9 +410,14 @@ void run(const char* data, char language, bool natural) {
     machine.run();
     std::printf("%c: %d frames fell into the middle of printing; %d without speech\n", language, midway, blinks);
     check(midway > 20 && blinks == 0, "nothing flickers while one speech follows another");
+    std::printf("%c: %d frames with half a bubble, %d with pixels of it untold\n", language, halves, leftovers);
     if (!natural) return;
     std::printf("%d live frames, %d speeches of %zu characters; wrong in %d frames, %d at a stretch, %d of them halfway\n", live,
                 speeches, speakers.size(), wrong, worst, halfway);
+    std::printf("left out in %d frames, %d with a line to the speaker: %d of its %d pixels changed\n", silence.frames, silence.lines,
+                silence.erased, silence.line);
+    check(silence.others <= 3, "nothing on top but speech, except as the game copies its view");
+    check(silence.lines > 500 && silence.erased * 10 > silence.line * 9, "the line was there, and is gone");
     check(speeches >= 40 && speakers.size() >= 8, "enough was said");
     check(worst <= 1, "it comes and goes with the game's, within a frame");
 }

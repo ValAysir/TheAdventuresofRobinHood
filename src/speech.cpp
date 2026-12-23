@@ -43,19 +43,33 @@ bool matches(const std::vector<int16_t>& pixels, const uint8_t* screen) {
     return !pixels.empty();
 }
 
-// The game is just drawing `b` over `a`: nothing else is there, and it isn't just the strip.
-bool printing(const uint8_t* mem, const uint8_t* screen, const std::vector<int16_t>& a, const std::vector<int16_t>& b) {
+// The strip has no speech on it at all.
+bool stripClean(const uint8_t* mem, const uint8_t* screen) {
+    const uint8_t* const strip = mem + farPtr(mem, STRIP);
+    for (int y = 0; y < speechformat::STRIP_H; ++y)
+        if (!std::equal(strip + y * STRIP_W, strip + (y + 1) * STRIP_W, screen + y * speechformat::SCREEN_W + STRIP_X)) return false;
+    return true;
+}
+
+// The game is just drawing `b` over `a`, or taking `a` off: there is nothing but parts of
+// those and the strip. Tells which pixels are speech; none if it is something else.
+std::vector<int16_t> halfDrawn(const uint8_t* mem, const uint8_t* screen, const std::vector<int16_t>& a,
+                               const std::vector<int16_t>& b) {
     using namespace speechformat;
     const uint8_t* const strip = mem + farPtr(mem, STRIP);
-    bool begun = false;
-    for (size_t k = 0; k < b.size(); ++k) {
-        if (b[k] < 0 && (a.empty() || a[k] < 0)) continue;
+    std::vector<int16_t> seen(size_t(SCREEN_W) * STRIP_H, -1);
+    bool any = false;
+    for (size_t k = 0; k < seen.size(); ++k) {
+        const int was = a.empty() ? -1 : a[k], is = b.empty() ? -1 : b[k];
+        if (was < 0 && is < 0) continue;
         const int x = int(k) % SCREEN_W, y = int(k) / SCREEN_W;
         if (x >= STRIP_X && x < STRIP_X + STRIP_W && screen[k] == strip[y * STRIP_W + x - STRIP_X]) continue;
-        begun = true;
-        if (screen[k] != b[k] && screen[k] != BUBBLE_COLOUR && (a.empty() || screen[k] != a[k])) return false;
+        if (screen[k] != is && screen[k] != was && screen[k] != BUBBLE_COLOUR) return {};
+        seen[k] = screen[k];
+        any = true;
     }
-    return begun;
+    if (!any) seen.clear();
+    return seen;
 }
 
 }  // namespace
@@ -234,29 +248,39 @@ void SpeechWatch::adopt(const uint8_t* mem, const Text& text) {
     ++speech_.serial;
 }
 
+// The words on the screen are known now, if they are all there.
+bool SpeechWatch::find(const uint8_t* mem, const uint8_t* screen) {
+    if (matches(pixels_, screen)) return true;
+    findCandidates(mem);
+    for (const Text& text : candidates_)
+        if (matches(text.pixels, screen)) {
+            adopt(mem, text);
+            return true;
+        }
+    return false;
+}
+
 const Speech& SpeechWatch::look(const uint8_t* mem, const uint8_t* screen) {
     const bool before = speech_.shown;
     speech_.shown = false;
-    if (mem[DS + TIME_LEFT] == 0 || farPtr(mem, FONT) == 0 || farPtr(mem, STRIP) == 0) return speech_;
-    // The time is only part of the answer: a map or picture takes the words off the screen and the time stands still.
-    bool fresh = !before;
-    if (!matches(pixels_, screen)) {
-        findCandidates(mem);
-        const auto shown = std::find_if(candidates_.begin(), candidates_.end(),
-                                        [&](const Text& t) { return matches(t.pixels, screen); });
-        if (shown == candidates_.end()) {
-            speech_.shown = before && printing(mem, screen, pixels_, candidates_[0].pixels);
-            return speech_;
-        }
-        adopt(mem, *shown);
-        fresh = true;
+    seen_.clear();
+    if (farPtr(mem, FONT) == 0 || farPtr(mem, STRIP) == 0 || stripClean(mem, screen)) return speech_;
+    // The time left is only part of the answer: a map or a picture takes the words
+    // off the screen, and the time stands still.
+    const bool timed = mem[DS + TIME_LEFT] != 0;
+    const uint32_t serial = speech_.serial;
+    if (!timed || !find(mem, screen)) {
+        seen_ = halfDrawn(mem, screen, pixels_, timed ? candidates_[0].pixels : std::vector<int16_t>());
+        speech_.shown = timed && before && !seen_.empty();
+        return speech_;
     }
+    seen_ = pixels_;
     speech_.shown = true;
     // Who speaks is noted before the words are drawn. With the same words again only that
     // changes, and is taken when it is seen twice.
     int speaker = word(mem, SPEAKER);
     if (speaker == 0xFFFF) speaker = -1;
-    if (fresh || speaker == newSpeaker_) speech_.speaker = speaker;
+    if (!before || serial != speech_.serial || speaker == newSpeaker_) speech_.speaker = speaker;
     newSpeaker_ = speaker;
     return speech_;
 }
