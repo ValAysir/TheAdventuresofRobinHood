@@ -3,6 +3,7 @@
 // held while the scene walks Robin. He must come out of it able to walk.
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -184,6 +185,7 @@ int main(int argc, char** argv) {
     auto make = [](const char* name) { Plan p; p.name = name; return p; };
     {
         Plan p = make("steady");
+        std::filesystem::remove("opening_test_walking.sav");  // an old one would hide that none was written
         p.saveWalking = "opening_test_walking.sav";
         Run run(dir, p);
         run.play();

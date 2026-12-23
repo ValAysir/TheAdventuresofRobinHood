@@ -65,9 +65,14 @@ updates themselves (pictures and pauses, `0080:7D0D`, count down `DS:6706`), and
 for ever. It counts work, not time, so a slow computer gets as much done. Measured over 5,900 updates of
 play and the opening scene: where the scripts finished before the next update, they needed at most 512
 polls in 99.9 % of them, and more than 1024 once; 2000 polls take about 2 ms. When the game keeps up nothing is ever held.
+That figure leaves out the updates whose scripts hadn't finished within the 2000 polls. Counted separately, over 11,900
+updates on a simulated clock (the opening scene, then random clicks and walking): 938 of them (8 %) ran into the bound, none
+in the opening scene. Of the rest, 99.4 % needed at most 512 polls.
 
 `MachineOptions::clock` replaces the real clock; `tests/opening_test.cpp` plays the opening scene on a
-simulated one, with slow drawing, late sleeps and a slow computer.
+simulated one, with slow drawing, late sleeps and a slow computer. The game seeds its random numbers from the
+BIOS clock (INT 1Ah), whose low word now comes from this clock too, not from SDL's: with a simulated clock the
+same input gives the same game.
 
 ### Returning past the caller
 

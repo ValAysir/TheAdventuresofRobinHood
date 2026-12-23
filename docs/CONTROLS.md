@@ -111,8 +111,9 @@ A step is split, and the facing set (below), only while Robin walks by an arrow:
 is 28 (`Machine::playerWalks`). Only the event rules of icons 14-17 give it to him, whatever he wears or
 carries and however he walks (motion program 87, or 88 when he runs), and a state below 28 keeps those rules
 from running (condition 37): scenes, talk, fights, being carried off. Clicking the ground (29) or following
-(30) walks him by himself. So a direction held during a scene does nothing until the icons work again;
-it used to bend his path, which could break the opening scene.
+(30) walks him by himself. So a direction held during a scene does nothing. The arrow is pressed once, when
+the direction is first held, so once the icons work again let go and push again (or push another way). Such a
+direction used to bend his path, which could break the opening scene.
 
 ### Turning quickly
 
