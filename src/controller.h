@@ -49,6 +49,9 @@ public:
 
     // The crystal-ball map is up (DS:6708): the left stick is the pointer.
     static bool mapMode(const recomp::Machine& m);
+    // After loading a save: if Robin was walking by an arrow nobody holds any
+    // more, let go of it.
+    void releaseWalk(recomp::Machine& m);
     // A menu or screen of the port's has the pad: remember the buttons
     // without acting, so one still held when it closes isn't a new press.
     void absorb(const PadState& p) { prev_ = p; }

@@ -792,6 +792,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                     m.setTurbo(false);
                     lastFrame = SDL_GetPerformanceCounter();
                     if (mouse.left) { mouse.left = false; m.mouseChanged(false, false, true, false, false); }
+                    scheme.releaseWalk(m);  // saved while he walked: nobody holds that arrow now
                     return;
                 }
                 // Not live yet: a click skips the title and credits. Checked on

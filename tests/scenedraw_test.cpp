@@ -978,6 +978,8 @@ private:
         };
         auto now = [&]() -> const auto& { return m.viewSnapshot().chars[size_t(robin)]; };
         m.setByte(uint16_t(0x00F9 + robin), 0xFF);  // on foot
+        const int state = 0x0FD1 + 32 * robin;      // what he's doing: 28 is walking by the arrows
+        m.setByte(uint16_t(state), 28);
         // The camera follows him a cell at a time, with a view drawn for each: no update of his.
         const int camX = m.ds16(0x2200);
         m.setExtraStep(1, 0);
@@ -1046,6 +1048,16 @@ private:
         m.setExtraStep(3, 1);
         dir = 3;
         check(update(0, 0, 0) == Heading::Up && now().wantX == -1 && now().wantY == -1, "turned to set off up");
+
+        // Held while the opening scene walks him, it asks for nothing and splits no step.
+        m.setByte(uint16_t(state), 1);
+        update(-1, -1, 1);
+        check(now().askX == 0 && now().askY == 0 && now().wantX == 0 && now().wantY == 0, "a scene walks him");
+        recomp::Cpu c = m.cpu();
+        c.si = uint16_t(robin);
+        c.set_axl(2);
+        m.hook(c, 0x6331);
+        check(c.axl() == 2, "with whole steps");
     }
 
     std::vector<uint32_t> draw(Machine& m, const Palette& pal, const std::vector<Piece>& pieces) {

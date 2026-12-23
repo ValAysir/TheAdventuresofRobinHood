@@ -149,6 +149,9 @@ public:
     // step routine 0080:6331 so collision is unchanged. extraDir < 0: off.
     enum class StepSpeed { World, Screen };
     void setExtraStep(int primaryDir, int extraDir, StepSpeed speed = StepSpeed::World);
+    // Robin walks because an arrow icon is held, not because a scene walks him.
+    // Only the event rules for the arrows give him this state (docs/CONTROLS.md).
+    bool playerWalks() const { return ds16(0x0004) < 40 && ds8(uint16_t(0x0FD1 + 32 * ds16(0x0004))) == 28; }
 
 private:
     void loadProgram();
@@ -193,8 +196,9 @@ private:
     double restX_ = 0, restY_ = 0;  // what that step still owes him
     bool stepped_ = false;     // since the first view of the last update, blocked or not
     // The way the stick asks for, -1 to 1 on each map axis.
-    int wantX() const { return (stepPrimary_ == 0 || stepExtra_ == 0) - (stepPrimary_ == 3 || stepExtra_ == 3); }
-    int wantY() const { return (stepPrimary_ == 2 || stepExtra_ == 2) - (stepPrimary_ == 1 || stepExtra_ == 1); }
+    // Nowhere while he isn't the player's to walk.
+    int wantX() const { return !playerWalks() ? 0 : (stepPrimary_ == 0 || stepExtra_ == 0) - (stepPrimary_ == 3 || stepExtra_ == 3); }
+    int wantY() const { return !playerWalks() ? 0 : (stepPrimary_ == 2 || stepExtra_ == 2) - (stepPrimary_ == 1 || stepExtra_ == 1); }
     void extraStep(Cpu& c);
     uint32_t farPtr(uint16_t at) const { return (uint32_t(ds16(uint16_t(at + 2))) << 4) + ds16(at); }
     audio::Opl opl_;

@@ -513,7 +513,7 @@ void Machine::extraStep(Cpu& c) {
     askY_ = wantY();
     restX_ = restY_ = 0;
     stepped_ = true;
-    if (stepExtra_ < 0) return;
+    if (stepExtra_ < 0 || !playerWalks()) return;
     const uint16_t dirAt = uint16_t(0x00D1 + ch);
     const uint8_t dir = ds8(dirAt);
     if (dir != stepPrimary_) return;

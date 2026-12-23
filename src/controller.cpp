@@ -130,6 +130,13 @@ void ControllerScheme::clickIcon(recomp::Machine& m, int icon, bool press) {
     m.queueClick(x, y, press);
 }
 
+void ControllerScheme::releaseWalk(recomp::Machine& m) {
+    if (!m.playerWalks()) return;
+    // The release of the icon last pressed: that one isn't in the save.
+    m.setByte(ICON_LAST, uint8_t(kArrowForDir[m.ds8(uint16_t(0x00D1 + m.ds16(PLAYER))) & 3]));
+    m.queueClick(0, 0, false);
+}
+
 void ControllerScheme::clickCharacter(recomp::Machine& m, int ch) {
     // Centre of the sprite, in the same coordinates 0080:29B2 hit-tests.
     const int x = m.ds8(uint16_t(CHAR_SX + ch)) + VIEW_X + 8;
@@ -263,7 +270,7 @@ void ControllerScheme::update(recomp::Machine& m, const PadState& p, float dt) {
             // reads the facing on every step (0080:6331), so the next step goes
             // the new way without waiting for the press to be processed.
             const int pl = m.ds16(PLAYER);
-            if (walkIcon_ >= 0 && m.ds8(uint16_t(ICON_STATE + walkIcon_)) == 3 && pl < 40)
+            if (walkIcon_ >= 0 && m.ds8(uint16_t(ICON_STATE + walkIcon_)) == 3 && m.playerWalks())
                 m.setByte(uint16_t(0x00D1 + pl), uint8_t(primary));
             clickIcon(m, want, true);
         }

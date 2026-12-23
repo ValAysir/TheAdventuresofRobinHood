@@ -66,7 +66,8 @@ for ever. It counts work, not time, so a slow computer gets as much done. Measur
 play and the opening scene: where the scripts finished before the next update, they needed at most 512
 polls in 99.9 % of them, and more than 1024 once; 2000 polls take about 2 ms. When the game keeps up nothing is ever held.
 
-`MachineOptions::clock` replaces the real clock in tests.
+`MachineOptions::clock` replaces the real clock; `tests/opening_test.cpp` plays the opening scene on a
+simulated one, with slow drawing, late sleeps and a slow computer.
 
 ### Returning past the caller
 

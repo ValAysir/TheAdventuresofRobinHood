@@ -107,13 +107,20 @@ Robin already had, so he doesn't turn. An art pack can have pictures for walking
 (`docs/ART-PACKS.md`); `Glide` works out the heading. Only Robin is affected: NPCs, scripted walks and the
 original A/S/Z/X keys are unchanged.
 
+A step is split, and the facing set (below), only while Robin walks by an arrow: his state `DS:0FD1+32*3`
+is 28 (`Machine::playerWalks`). Only the event rules of icons 14-17 give it to him, whatever he wears or
+carries and however he walks (motion program 87, or 88 when he runs), and a state below 28 keeps those rules
+from running (condition 37): scenes, talk, fights, being carried off. Clicking the ground (29) or following
+(30) walks him by himself. So a direction held during a scene does nothing until the icons work again;
+it used to bend his path, which could break the opening scene.
+
 ### Turning quickly
 
 The game reads one click per update (~4.5 per second), so releasing one arrow and pressing
 the next cost two updates and showed Robin stopping in his standing frame between them. Now:
 
 * switching arrows sends only the press; the game un-presses the old icon itself (`28B6`);
-* while he's walking, his facing (`DS:00D1`) is set at once. His walk program reads it on
+* while he's walking by the arrows, his facing (`DS:00D1`) is set at once. His walk program reads it on
   every step, so the next step already goes the new way.
 
 Measured: from the input to the first step in the new direction went from 33 frames (~0.55 s,
@@ -150,6 +157,7 @@ The port keeps seven saves in that format: `quick.sav`, `auto.sav`, `slot1.sav` 
 * **Loading** restarts the machine with the chosen file served as `STATUS.DTA`
   (`MachineOptions::statusFile`), runs it in turbo (a virtual clock, no sound) and clicks
   through the title until the live view appears: about a quarter of a second.
+  If he was saved while walking, the arrow is let go (`ControllerScheme::releaseWalk`): nobody holds it now.
 * **Launch** resumes the newest save; `--new-game` doesn't. An old `STATUS.DTA` in the
   save folder becomes Slot 1.
 * **Status screen:** recognised by comparing the floppy area with PAUSE.GFX. F1 / click /
