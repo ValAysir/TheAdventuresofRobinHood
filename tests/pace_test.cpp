@@ -1,8 +1,9 @@
 // Running in the real game: the heart pressed while Robin walks by the arrows takes effect at his next step, and
 // so does its end, however he is walked; he doesn't stop for it, and nobody else is touched. Then arrows, icons and
-// targets in quick succession: he stops when all is let go, and an icon waiting for its target gets it.
+// targets in quick succession: he stops when all is let go, and an icon waiting for its target gets it. And the pad's
+// target, clicked while he, Robin or the view moves.
 // Usage: pace_test DATA_DIR [FIRST_SEED SEEDS [x]]: with seeds only the random part, a line for each; x: without
-// the heart.
+// the heart. pace_test DATA_DIR targets: only the pad's targets, more of them, and how many were hit.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -46,8 +47,10 @@ constexpr int SOMEBODY = 12;  // to click on
 constexpr int WALK = 87, RUN = 88, WALKING = 28, IDLE = 38;
 
 // The game after an update, once the scripts have had a turn.
-struct Update { int x, y, state, motion, picture, left, health, facing, armed, last, lit, used; };
-// lit: the state of the icon pressed last. used: a bit for each icon that recovers.
+struct Update { int x, y, state, motion, picture, left, health, facing, armed, last, lit, used, aim, other, camX,
+        camY, seen; };
+// lit: the state of the icon pressed last. used: a bit for each icon that recovers. aim: whom the pad has marked.
+// other: whom Robin has to do with. seen: SOMEBODY is in the view.
 
 struct Case {
     std::string name;
@@ -82,8 +85,9 @@ void tell(const std::vector<Update>& seen) {
     for (size_t k = 1; k < seen.size(); ++k) {
         const Update& u = seen[k];
         std::printf("  %zu: at %d,%d facing %d state %d motion %d picture %d left %d health %d armed %d last %d lit %d "
-                    "used %x\n", k, u.x, u.y, u.facing, u.state, u.motion, u.picture, u.left, u.health, u.armed, u.last,
-                    u.lit, u.used);
+                    "used %x aim %d seen %d view %d,%d\n", k, u.x, u.y, u.facing, u.state, u.motion, u.picture,
+                    u.left, u.health, u.armed, u.last,
+                    u.lit, u.used, u.aim, u.seen, u.camX, u.camY);
     }
 }
 
@@ -155,8 +159,10 @@ private:
         phase_ = phase;
         first_ = true;
         seen_.push_back({m.ds16(X), m.ds16(Y), m.ds8(STATE), m.ds8(MOTION), m.ds8(PICTURE), m.ds8(LEFT), m.ds8(HEALTH),
-                         m.ds8(FACING), m.ds8(0x27CE), m.ds8(0x27E4), 
-                         m.ds8(uint16_t(ICONS + std::min<int>(m.ds8(0x27E4), 19))), usedIcons(m)});
+                         m.ds8(FACING), m.ds8(0x27CE), m.ds8(0x27E4),
+                         m.ds8(uint16_t(ICONS + std::min<int>(m.ds8(0x27E4), 19))), usedIcons(m), scheme_.target(),
+                         m.ds8(STATE + 6), m.ds16(0x2200), m.ds16(0x2202),
+                         m.ds8(0x5973 + SOMEBODY) != 0xFF});
         if (int(seen_.size()) <= cases_[at_].updates) return;
         const int before = fails;
         cases_[at_].judge(seen_);
@@ -628,21 +634,128 @@ Case random(int seed, bool tell, bool hearts = true) {
     });
 }
 
+// ---- the pad's target ----
+
+void putAt(Machine& m, int who, int x, int y) {
+    word(m, 0x0009 + 2 * who, x);
+    word(m, 0x0059 + 2 * who, y);
+}
+
+// out: he was out of the view for an update between the press and the game's reading the click.
+struct Tally { 
+    int tries = 0, hits = 0, others = 0, out = 0, outHits = 0, scrolled = 0, scrolledHits = 0, updates = 0;
+};
+struct Aimed {
+    const char* name;
+    int robin, his;             // units an update of Robin, and of the one he aims at: 0, 2 or 4
+    bool opposite = false;      // the other way than Robin's
+    int beside = -1;            // somebody on the same spot, who was not marked
+    bool gone = false;          // the marked one is taken off the map as soon as the icon waits for him
+};
+constexpr Aimed AIMED[] = {{"both stand", 0, 0},
+                           {"he walks", 0, 2},
+                           {"he runs", 0, 4},
+                           {"Robin walks", 2, 0},
+                           {"Robin runs", 4, 0},
+                           {"both run the same way", 4, 4},
+                           {"both run, opposite ways", 4, 4, true},
+                           {"somebody lower on the spot", 0, 0, false, 11},
+                           {"somebody higher on the spot", 0, 0, false, 13},
+                           {"on the spot, Robin runs", 4, 0, false, 11},
+                           {"he is taken away", 0, 0, false, -1, true},
+                           {"he is taken away, somebody is there", 0, 0, false, 11, true}};
+Tally tallies[sizeof AIMED / sizeof *AIMED];
+
+std::vector<Case> targets(bool many) {
+    std::vector<Case> all;
+    for (size_t kind = 0; kind < sizeof AIMED / sizeof *AIMED; ++kind)
+        for (int d = 0; d < 8; ++d)
+            for (int press = 8 * 13; press < 12 * 13; press += many ? 5 : 17) {
+                const Aimed& a = AIMED[kind];
+                const Way& way = WAYS[d];
+                struct Now { int frame = 0, x = 0, y = 0; bool off = false; };
+                auto now = std::make_shared<Now>();
+                const std::string name = std::string(a.name) + ", " + way.name + ", pressed at " +
+                                         std::to_string(press);
+                auto play = [=](Machine& m, PadState& pad, int update, bool first) {
+                    if (now->frame == 0 && a.robin == 4) m.setByte(LEFT, 6);
+                    if (a.robin && update >= SET_OFF && m.ds8(STATE) != 22)
+                        pad.lx = way.keyX * 0.7f, pad.ly = way.keyY * 0.7f;
+                    if (first && update <= press / 13 - 2) {  // at Robin's side
+                        now->x = m.ds16(X) + (way.x && way.y ? 8 * way.x : way.y ? 8 : 0);
+                        now->y = m.ds16(Y) + (way.x && way.y ? -8 * way.y : way.y ? 0 : 8);
+                    } else if (first) {
+                        const int by = a.opposite ? -a.his : a.his;
+                        const double part = way.x && way.y ? 0.70710678 : 1;
+                        now->x += int(std::lround(by * way.x * part));
+                        now->y += int(std::lround(by * way.y * part));
+                    }
+                    if (a.gone && m.ds8(0x27CE) == 1) now->off = true;
+                    if (now->off) putAt(m, SOMEBODY, 0xFFFF, 0xFFFF);
+                    else if (first) putAt(m, SOMEBODY, now->x, now->y);
+                    if (first && a.beside >= 0 && now->frame >= press - 13) putAt(m, a.beside, now->x, now->y);
+                    pad.a = now->frame >= press && now->frame < press + 4;
+                    ++now->frame;
+                };
+                auto judge = [=](const std::vector<Update>& u) {
+                    const size_t at = size_t(press / 13);
+                    size_t hit = 0;
+                    for (size_t k = at; k < u.size() && !hit; ++k)
+                        if (u[k].used >> LIPS & 1) hit = k;
+                    check(u[at].aim == SOMEBODY, name + ": he is marked");
+                    Tally& t = tallies[kind];
+                    const bool his = hit && u[hit].other == SOMEBODY;
+                    const size_t end = at + 2;  // about when the game reads the click
+                    const bool scrolled = u[at].camX != u[end].camX || u[at].camY != u[end].camY;
+                    bool out = false;
+                    for (size_t k = at; k <= at + 3; ++k) out |= !u[k].seen;
+                    ++t.tries;
+                    t.out += out && !a.gone;
+                    t.outHits += out && his;
+                    t.hits += his;
+                    t.others += hit && !his;
+                    t.scrolled += scrolled;
+                    t.scrolledHits += scrolled && his;
+                    if (his) t.updates += int(hit - at);
+                    if (many) return;
+                    if (a.gone) check(!hit && u.back().armed == 1, name + ": nobody is hit, the icon still waits");
+                    else check(his || (out && !hit), name + ": he is hit");
+                };
+                const int back = a.robin == 4 ? -4 : 0;
+                all.push_back({name, press / 13 + 8, play, judge, back * way.x, back * way.y});
+            }
+    return all;
+}
+
+void tellTargets() {
+    for (size_t kind = 0; kind < sizeof AIMED / sizeof *AIMED; ++kind) {
+        const Tally& t = tallies[kind];
+        std::printf("%-36s %3d of %3d hit, %2d somebody else; %2d were out of the view, %2d hit; "
+                    "it moved in %2d, %2d hit; %.2f updates\n", AIMED[kind].name, t.hits, t.tries, t.others, t.out,
+                    t.outHits, t.scrolled, t.scrolledHits, t.hits ? double(t.updates) / t.hits : 0.0);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 1024);
     if (argc < 2) { std::puts("usage: pace_test DATA_DIR [FIRST_SEED SEEDS]"); return 2; }
     std::vector<Case> all;
-    if (argc > 3) {
+    const bool aiming = argc == 3 && std::string(argv[2]) == "targets";
+    if (aiming) {
+        all = targets(true);
+    } else if (argc > 3) {
         for (int k = 0; k < std::atoi(argv[3]); ++k) all.push_back(random(std::atoi(argv[2]) + k, true, argc < 5));
         all.back().told = all.size() == 1 && std::atoi(argv[3]) == 1;
     } else {
         all = cases();
         for (Case& c : succession()) all.push_back(std::move(c));
+        for (Case& c : targets(false)) all.push_back(std::move(c));
         for (int seed = 1; seed <= 150; ++seed) all.push_back(random(seed, false));
     }
     Game(argv[1], std::move(all)).play();
+    if (argc < 4) tellTargets();
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

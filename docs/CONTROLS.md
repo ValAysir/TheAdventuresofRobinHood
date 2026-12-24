@@ -47,7 +47,10 @@ Everything is sent as the clicks above, so the game behaves exactly as with a mo
 * Icons flagged in `27BA` (used on someone) take one press: the icon is pressed, and once the
   game has armed it (`27CE`) the selected character is clicked. With nobody in the game's
   view nothing happens; if the target leaves the view before the game arms the icon, the icon
-  is pressed again to disarm it.
+  is pressed again to disarm it. The click is on the character, not on a place (`Machine::queueTarget`): the game reads
+  clicks once an update, after it has moved the view and everybody in it, and finds the first character in its list whose
+  box (17 x 17) is there (`29B2`). The port gives it a click on nothing, and as it is read tells the rules what a hit
+  would (`21A0`, event 3 or 4), if he is in the view then. If he isn't, nobody is clicked and the icon goes on waiting.
 * With no icons shown at all (speech, "click to continue"), A clicks the middle of the screen.
 * **D-pad:** the nearest character within 45° of that direction from Robin (sprite centres on
   screen); the same direction again moves to the next one that way, nearest first, wrapping.

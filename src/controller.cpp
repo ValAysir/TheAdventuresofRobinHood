@@ -21,7 +21,6 @@ constexpr uint16_t CHAR_X = 0x0009, CHAR_Y = 0x0059;   // word[]: world 1/8 cell
 constexpr uint16_t CHAR_FRAME = 0x0261;                // word[]: 0xFFFF = invisible
 constexpr uint16_t CHAR_VIEWX = 0x5973;                // byte[]: 0xFF = not in view
 constexpr uint16_t CHAR_SX = 0x59C3, CHAR_SY = 0x59EB; // byte[]: sprite pos in view buffer
-constexpr int VIEW_X = 64, VIEW_Y = 16;
 constexpr uint16_t ICON_TARGETED = 0x27BA;  // byte[]: 1 = "use on someone" (arms, then a character click)
 constexpr int ICON_BOW = 0, ICON_HEART = 3, ICON_PORTRAIT = 18;
 constexpr int LAST_ACTION = 13;
@@ -139,11 +138,8 @@ void ControllerScheme::releaseWalk(recomp::Machine& m) {
 }
 
 void ControllerScheme::clickCharacter(recomp::Machine& m, int ch) {
-    // Centre of the sprite, in the same coordinates 0080:29B2 hit-tests.
-    const int x = m.ds8(uint16_t(CHAR_SX + ch)) + VIEW_X + 8;
-    const int y = m.ds8(uint16_t(CHAR_SY + ch)) + VIEW_Y + 8;
-    m.queueClick(x, y, true);
-    m.queueClick(x, y, false);
+    m.queueTarget(ch);  // he may have moved by the time the game reads it
+    m.queueClick(0, 0, false);
 }
 
 void ControllerScheme::pickToward(recomp::Machine& m, const std::vector<int>& targets, float dx, float dy) {

@@ -26,6 +26,7 @@ constexpr uint32_t BIOS_IRET = 0xF000FF53u;
 constexpr uint16_t ICON_LAST = 0x27E4;   // the icon pressed last
 constexpr uint16_t ICON_WAITS = 0x27CE;  // 1: it is for a target, and waits for one
 constexpr uint16_t EVENT = 0x6707;       // 1: an icon was pressed and the rules haven't heard yet
+constexpr uint16_t MAP = 0x6708;         // 1: the crystal ball's map is up
 constexpr uint16_t BUTTON = 0x3F5C;      // the mouse's, as the game last heard
 constexpr uint16_t KEYMAP = 0x27CF;      // the scancode of each icon's key
 
@@ -210,13 +211,26 @@ void Machine::updateWorld() {
     const bool armed = ds8(ICON_WAITS) == 1;
     const uint8_t last = ds8(ICON_LAST);
     if (icon >= 0 && !armed) setByte(ICON_LAST, uint8_t(icon));
+    if (target_ >= 0 && ds8(MAP) == 1) setByte(0x219A, 0);  // there it would be a place
     runIsr(8);
+    if (target_ >= 0 && ds8(0x219A) != 1) {  // it has read the press, on nothing, if no key came first
+        if (ds8(MAP) != 1) hitTarget(target_);
+        target_ = -1;
+    }
     if (!armed || ds8(ICON_WAITS) != 1) return;
     if (nextRelease() != release) letGo(icon);
     if (const uint8_t key = ds8(ICON_LAST); key != last) {
         setByte(ICON_LAST, last);
         letGo(key);
     }
+}
+
+void Machine::hitTarget(int who) {
+    // As 0080:29DA does for the first character it finds under a click, in this same update: it has
+    // moved the view and placed everybody in it (0080:5A17) before it read the click.
+    if (ds8(uint16_t(0x5973 + who)) == 0xFF || ds16(uint16_t(0x0261 + 2 * who)) == 0xFFFF) return;
+    setByte(0x21A0, uint8_t(who));
+    setByte(EVENT, ds8(ICON_WAITS) == 1 ? 3 : 4);
 }
 
 void Machine::stopWalk() {
@@ -417,6 +431,7 @@ void Machine::feedClickQueue() {
         cpu_.wr16(CODE_SEG, 0x219B, uint16_t(k.x));
         cpu_.wr16(CODE_SEG, 0x219D, uint16_t(k.y));
         cpu_.wr8(CODE_SEG, 0x219A, 1);
+        target_ = k.who;  // at 0,0 there is nothing
     } else {
         cpu_.wr8(CODE_SEG, 0x219A, 2);
         releaseIcon_ = k.icon;

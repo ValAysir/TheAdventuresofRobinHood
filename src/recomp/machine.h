@@ -126,10 +126,13 @@ public:
     // Inject a left-button press (at x,y in 320x200 space) or release into the
     // game's click slot (DS:219A-219D), the way the mouse callback does.
     // Queued, and released only after the game consumed the previous one.
-    void queueClick(int x, int y, bool press) { queue({x, y, press, -1}); }
+    void queueClick(int x, int y, bool press) { queue({x, y, press, -1, -1}); }
+    // A press on this character, wherever he is in the view when the game reads it, and whoever
+    // else is there. If he isn't in the view then, it is on nothing.
+    void queueTarget(int who) { queue({0, 0, true, -1, who}); }
     // The release of this icon, whichever was pressed since. The game itself takes any for the
     // last icon pressed (0080:2923), so a heart pressed on the way kept him walking for ever.
-    void queueRelease(int icon) { clickQueue_.push_back({0, 0, false, icon}); }  // never dropped
+    void queueRelease(int icon) { clickQueue_.push_back({0, 0, false, icon, -1}); }  // never dropped
     bool clickQueueEmpty() const { return clickQueue_.empty(); }
 
     Cpu& cpu() { return cpu_; }
@@ -173,6 +176,7 @@ private:
     void saveRelease();
     void letGo(int icon);
     void updateWorld();
+    void hitTarget(int who);
     void stopWalk();
     void keepPace();
     void int21(Cpu& c);
@@ -231,13 +235,14 @@ private:
     uint8_t port60_ = 0;
     MouseState mouse_;
     uint16_t mouseHandlerSeg_ = 0, mouseHandlerOff_ = 0, mouseMask_ = 0, mousePending_ = 0;
-    struct Click { int x, y; bool press; int icon; };
+    struct Click { int x, y; bool press; int icon, who; };
     void queue(const Click& k) { if (clickQueue_.size() < 16) clickQueue_.push_back(k); }
     std::deque<Click> clickQueue_;
     int mouseIcon_ = -1;       // the icon the mouse's button went down on, -1 none
     bool pressLost_ = false;   // the game missed that press, so its release is nobody's
     // Whose the releases in DS:219A and DS:219F are; -1: the icon's pressed last, as the game has it.
     int releaseIcon_ = -1, lateIcon_ = -1;
+    int target_ = -1;          // the press in DS:219A is on this character, -1: on a place
     unsigned letGo_ = 0;       // arrows, a bit for each icon, of which the game can't be told by a click
     bool inIsr_ = false;
     bool quit_ = false;
