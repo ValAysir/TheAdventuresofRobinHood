@@ -166,9 +166,9 @@ const SpeechLook& SpeechPlace::place(const std::string& words, int speaker, uint
                                      const SpeechTip& tip, const UiMeasure& measure) {
     // The calendar's date gets longer now and then: that alone doesn't move the scroll,
     // unless it is in the way.
-    const bool same = !look_.lines.empty() && picture_.empty() && words == words_ && speaker == speaker_ && serial ==
-        serial_ &&
-                      room.canvasW == room_.canvasW && room.left == room_.left &&
+    const bool same = !look_.lines.empty() && picture_.empty() && words == words_ &&
+                      speaker == speaker_ && serial == serial_ && room.canvasW == room_.canvasW &&
+                      room.left == room_.left &&
                       (room.calendar.w > 0) == (room_.calendar.w > 0) &&
                       !(room.calendar.w > 0 && overlap(look_.whole(), room.calendar));
     if (!same) {
