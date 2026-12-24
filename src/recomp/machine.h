@@ -129,7 +129,7 @@ public:
     void queueClick(int x, int y, bool press) { queue({x, y, press, -1}); }
     // The release of this icon, whichever was pressed since. The game itself takes any for the
     // last icon pressed (0080:2923), so a heart pressed on the way kept him walking for ever.
-    void queueRelease(int icon) { queue({0, 0, false, icon}); }
+    void queueRelease(int icon) { clickQueue_.push_back({0, 0, false, icon}); }  // never dropped
     bool clickQueueEmpty() const { return clickQueue_.empty(); }
 
     Cpu& cpu() { return cpu_; }
@@ -164,8 +164,16 @@ private:
     void runTimerTick();
     void runMouseHandler();
     void feedClickQueue();
-    bool releaseWaits() const { return ds8(0x219A) == 2 || (ds8(0x219A) == 0 && ds8(0x219F) == 1); }
+    // The release the next update reads: the one in DS:219A, or the mouse's behind its press, DS:219F.
+    enum class Release { None, Now, Late };
+    Release nextRelease() const {
+        return ds8(0x219A) == 2 ? Release::Now : ds8(0x219A) == 0 && ds8(0x219F) == 1 ? Release::Late : Release::None;
+    }
     int iconUnderMouse() const;
+    void saveRelease();
+    void letGo(int icon);
+    void updateWorld();
+    void stopWalk();
     void keepPace();
     void int21(Cpu& c);
     void int33(Cpu& c);
@@ -226,8 +234,11 @@ private:
     struct Click { int x, y; bool press; int icon; };
     void queue(const Click& k) { if (clickQueue_.size() < 16) clickQueue_.push_back(k); }
     std::deque<Click> clickQueue_;
-    int mouseIcon_ = -1;    // the icon the mouse's button went down on
-    int releaseIcon_ = -1;  // the release the game hasn't seen yet is this one's; -1: as the game has it
+    int mouseIcon_ = -1;       // the icon the mouse's button went down on, -1 none
+    bool pressLost_ = false;   // the game missed that press, so its release is nobody's
+    // Whose the releases in DS:219A and DS:219F are; -1: the icon's pressed last, as the game has it.
+    int releaseIcon_ = -1, lateIcon_ = -1;
+    unsigned letGo_ = 0;       // arrows, a bit for each icon, of which the game can't be told by a click
     bool inIsr_ = false;
     bool quit_ = false;
     std::function<void(Machine&)> safePoint_;

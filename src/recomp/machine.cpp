@@ -23,8 +23,11 @@ namespace {
 const bool kTrace = std::getenv("RH_TRACE") != nullptr;
 // Fake BIOS addresses handed out for vectors we don't own.
 constexpr uint32_t BIOS_IRET = 0xF000FF53u;
-constexpr uint16_t ICON_LAST = 0x27E4;  // the icon pressed last
-constexpr uint16_t KEYMAP = 0x27CF;     // the scancode of each icon's key
+constexpr uint16_t ICON_LAST = 0x27E4;   // the icon pressed last
+constexpr uint16_t ICON_WAITS = 0x27CE;  // 1: it is for a target, and waits for one
+constexpr uint16_t EVENT = 0x6707;       // 1: an icon was pressed and the rules haven't heard yet
+constexpr uint16_t BUTTON = 0x3F5C;      // the mouse's, as the game last heard
+constexpr uint16_t KEYMAP = 0x27CF;      // the scancode of each icon's key
 
 struct RealClock : Clock {
     uint64_t now() override { return SDL_GetPerformanceCounter(); }
@@ -106,6 +109,7 @@ void Machine::run() {
         inMainLoop_ = true;
         for (;;) {         // 0080:683A main loop
             if (!scriptsDone_ && !scriptsWaiting()) scriptsDone_ = true;
+            stopWalk();
             callNear(f_6842);
             callNear(f_6883);
             keepPace();
@@ -185,15 +189,59 @@ void Machine::runTimerTick() {
     const bool updates = inMainLoop_ && ds8(0x2205) == 0 && ds8(0x2208) == 0;
     const bool hold = updates && scriptsBehind();
     if (hold) setByte(0x2208, 1);
-    // The update reads one click (0080:28EE). Not sooner: a script may still ask which icon was pressed.
-    if (updates && !hold && releaseIcon_ >= 0 && releaseWaits()) setByte(ICON_LAST, uint8_t(releaseIcon_));
-    runIsr(8);  // the AdLib driver's tick runs inside (0080:264D)
+    // The AdLib driver's tick runs inside (0080:264D).
+    if (updates && !hold) updateWorld();
+    else runIsr(8);
     if (hold) {
         setByte(0x2208, 0);
     } else if (updates) {
         scriptsDone_ = false;
         scriptWork_ = 0;
     }
+}
+
+void Machine::updateWorld() {
+    // It reads one click or key (0080:28EE), and a release counts for the icon pressed last, DS:27E4.
+    // Say whose it is. Not sooner: a script may still ask which icon was pressed.
+    const Release release = nextRelease();
+    const int icon = release == Release::Now ? releaseIcon_ : release == Release::Late ? lateIcon_ : -1;
+    // But while an icon waits for its target, DS:27E4 is how the rules know which (condition 28).
+    // The game reads releases then and does nothing with them; a key's leaves its own icon there.
+    const bool armed = ds8(ICON_WAITS) == 1;
+    const uint8_t last = ds8(ICON_LAST);
+    if (icon >= 0 && !armed) setByte(ICON_LAST, uint8_t(icon));
+    runIsr(8);
+    if (!armed || ds8(ICON_WAITS) != 1) return;
+    if (nextRelease() != release) letGo(icon);
+    if (const uint8_t key = ds8(ICON_LAST); key != last) {
+        setByte(ICON_LAST, last);
+        letGo(key);
+    }
+}
+
+void Machine::stopWalk() {
+    // As the game and its rules do it when an arrow is let go.
+    if (!letGo_) return;
+    bool lit = false;
+    for (int icon = 14; icon <= 17; ++icon) {
+        const uint16_t at = uint16_t(0x1AE9 + icon);
+        if (!(letGo_ >> icon & 1) || ds8(at) != 3) continue;
+        setByte(at, 2);
+        lit = true;
+    }
+    letGo_ = 0;
+    if (lit) {
+        const Cpu saved = cpu_;
+        cpu_.ifl = false;
+        callNear(f_2817);  // draws the panel
+        cpu_ = saved;
+    }
+    if (!playerWalks()) return;
+    // Action 36: state 38, from its beginning.
+    const uint16_t who = ds16(0x0004), state = uint16_t(0x0FD1 + 32 * who);
+    setByte(state, 38);
+    for (int k = 1; k < 4; ++k) setByte(uint16_t(state + k), 0);
+    setByte(uint16_t(0x0329 + who), 1);  // his script's turn
 }
 
 void Machine::poll(Cpu& c) {
@@ -280,6 +328,9 @@ void Machine::runMouseHandler() {
     if (kTrace) std::fprintf(stderr, "[mouse] events=%X mask=%X handler=%04X:%04X at %d,%d\n", events, mouseMask_,
                              mouseHandlerSeg_, mouseHandlerOff_, mouse_.x, mouse_.y);
     if (!events || mouseHandlerSeg_ != CODE_SEG || !hasFunction(mouseHandlerOff_)) return;
+    const bool wasDown = ds8(BUTTON) == 1;
+    if (mouse_.left != wasDown) saveRelease();
+    const uint8_t now = ds8(0x219A), late = ds8(0x219F);
     Cpu saved = cpu_;
     inIsr_ = true;
     cpu_.ax = events;
@@ -299,8 +350,34 @@ void Machine::runMouseHandler() {
     dispatch(cpu_, mouseHandlerOff_);  // far routine, ends in RETF
     inIsr_ = false;
     cpu_ = saved;
-    if (events & 2) mouseIcon_ = iconUnderMouse();
-    if (events & 4) releaseIcon_ = mouseIcon_;
+    const bool down = ds8(BUTTON) == 1;
+    if (down == wasDown) return;
+    if (down) {
+        mouseIcon_ = iconUnderMouse();
+        pressLost_ = now == 1;  // another hasn't been read yet
+    }
+    if (pressLost_) {  // the game takes it, and its release, for a release of the other
+        setByte(0x219A, now);
+        setByte(0x219F, late);
+    } else if (!down) {
+        (now == 1 ? lateIcon_ : releaseIcon_) = mouseIcon_;
+    }
+}
+
+void Machine::saveRelease() {
+    // Another click is about to use DS:219A or 219F. If a release waits there, the game would never
+    // hear of it, or too late, and he would walk on. A press stays, and the mouse's is lost, as ever.
+    const Release release = nextRelease();
+    if (release == Release::None) return;
+    letGo(release == Release::Now ? releaseIcon_ : lateIcon_);
+    setByte(release == Release::Now ? 0x219A : 0x219F, 0);
+}
+
+void Machine::letGo(int icon) {
+    // Without the game's click slot: stopWalk does it. The rules ask for no other icon's release.
+    if (icon < 14 || icon > 17) return;
+    letGo_ |= 1u << icon;
+    if (ds8(EVENT) == 1 && ds8(ICON_LAST) == icon) setByte(EVENT, 0);  // before he set off
 }
 
 void Machine::renderAudio(double seconds) {
@@ -323,8 +400,17 @@ int Machine::iconUnderMouse() const {
 void Machine::feedClickQueue() {
     // DS:219A: 0 = no click pending, 1 = press pending (coords at 219B/219D),
     // 2 = release pending (consumed by 0080:28EE once per game update).
-    // DS:219F: the mouse was let go before its press was read; that release comes next.
-    if (clickQueue_.empty() || ds8(0x219A) != 0 || ds8(0x219F) != 0) return;
+    if (ds8(0x219A) != 0) return;
+    // While an icon waits for its target the game would read a release for nothing, and what is
+    // behind it, the click on the target, an update later.
+    while (ds8(ICON_WAITS) == 1 && !clickQueue_.empty()) {
+        const Click& next = clickQueue_.front();
+        if (next.press || next.icon < 0) break;
+        letGo(next.icon);
+        clickQueue_.pop_front();
+    }
+    if (clickQueue_.empty()) return;
+    saveRelease();  // the mouse's, let go before its press was read (DS:219F), comes first
     const Click k = clickQueue_.front();
     clickQueue_.pop_front();
     if (k.press) {

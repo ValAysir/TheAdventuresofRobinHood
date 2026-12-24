@@ -182,11 +182,16 @@ picture in the pack; he glides on, and the picture changes with the step.
 
 A release ends the walk only if it is the arrow's, and the game takes any release of the mouse's button for that of the icon
 last pressed (`27E4`). With the heart pressed on the way he went on for ever when the stick or the arrow was let go. The
-port says whose release it is just before the update that reads it (`Machine::queueRelease`; for the mouse, the icon the
-button went down on). So the heart can also be clicked while a key or the pad walks him. Who holds an arrow icon with the mouse
+port says whose release it is just before the update that reads it (`Machine::updateWorld`; for the mouse, the icon the
+button went down on). Not while an icon waits for its target (`27CE`): the rules then ask `27E4` which one that is, and the
+game reads releases for nothing. Nor can the game be told of a release still in its one slot (`219A`, `219F`) when the next
+click comes. In both cases the port does what the release would have done (`Machine::stopWalk`: icon up, state 38). A letter
+let go while an icon waits left its own arrow in `27E4`: the target was lost and he walked off; that is put right too. So the heart
+can also be clicked while a key or the pad walks him. Who holds an arrow icon with the mouse
 has the pad's button, or H: the port gives the heart that key in the game's keymap (`27CF`), where it had none.
 
-`tests/pace_test.cpp` walks him in all eight directions with the pad, the arrow keys, the letters and the mouse.
+`tests/pace_test.cpp` walks him in all eight directions with the pad, the arrow keys, the letters and the mouse, and plays
+arrows, icons and targets at random: when all is let go he stops, and the icon that waits stays the one that was pressed.
 
 The HUD and the target bracket are drawn on the presented frame only. They appear once the
 pad is used and hide when the mouse moves. Keyboard and mouse work as in the original.
@@ -279,7 +284,7 @@ written beside the old one and renamed.
 * **"Overwrite Slot 1?"** is answered like "Start a new game?": Yes, A or Enter overwrites; No, B, Escape or the right
   button cancels, and the window stays. A click anywhere else, on any row, on a tab or beside the window, does nothing. The
   answers lie over the rows, so once a click has brought up the question or answered it, the further ones of a double click
-  don't count (SDL counts those within half a second and 32 pixels).
+  don't count for half a second.
 
 Script commands for tests: `press X Y` and `rpress X Y` click there in the window, for the port's
 own windows, and `press2 X Y` is the second click of a double click; `mouse X Y` moves the mouse there in the window (`click` and `move` put the game's

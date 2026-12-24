@@ -1,6 +1,8 @@
 // Running in the real game: the heart pressed while Robin walks by the arrows takes effect at his next step, and
-// so does its end, however he is walked; he doesn't stop for it, and nobody else is touched.
-// Usage: pace_test DATA_DIR
+// so does its end, however he is walked; he doesn't stop for it, and nobody else is touched. Then arrows, icons and
+// targets in quick succession: he stops when all is let go, and an icon waiting for its target gets it.
+// Usage: pace_test DATA_DIR [FIRST_SEED SEEDS [x]]: with seeds only the random part, a line for each; x: without
+// the heart.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -8,6 +10,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -38,11 +41,13 @@ struct SimClock : recomp::Clock {
 constexpr int ROBIN = 3, X = 0x0009 + 2 * ROBIN, Y = 0x0059 + 2 * ROBIN, FACING = 0x00D1 + ROBIN;
 constexpr int STATE = 0x0FD1 + 32 * ROBIN, HEALTH = STATE + 14;
 constexpr int LEFT = 0x0FD1 + 32 + 15;  // how much longer he may run
-constexpr int MOTION = 0x2039 + ROBIN, PICTURE = 0x02B1 + ROBIN, ICONS = 0x1AE9, HEART = 3;
+constexpr int MOTION = 0x2039 + ROBIN, PICTURE = 0x02B1 + ROBIN, ICONS = 0x1AE9, HEART = 3, LIPS = 4;
+constexpr int SOMEBODY = 12;  // to click on
 constexpr int WALK = 87, RUN = 88, WALKING = 28, IDLE = 38;
 
 // The game after an update, once the scripts have had a turn.
-struct Update { int x, y, state, motion, picture, left, health, facing; };
+struct Update { int x, y, state, motion, picture, left, health, facing, armed, last, lit, used; };
+// lit: the state of the icon pressed last. used: a bit for each icon that recovers.
 
 struct Case {
     std::string name;
@@ -52,6 +57,7 @@ struct Case {
     std::function<void(const std::vector<Update>&)> judge;  // [1] is the first update
     int fromX = 0, fromY = 0;  // cells from the middle of the open ground
     bool even = false;         // from update 8 to 26 what is drawn moves on in every frame
+    bool told = false;         // each update printed, whatever the judge says
 };
 
 void word(Machine& m, int at, int value) {
@@ -59,11 +65,26 @@ void word(Machine& m, int at, int value) {
     m.setByte(uint16_t(at + 1), uint8_t(value >> 8));
 }
 
+int usedIcons(const Machine& m) {
+    int used = 0;
+    for (int icon = 0; icon < 14; ++icon) used |= (m.ds8(uint16_t(ICONS + icon)) == 1) << icon;
+    return used;
+}
+
 void mouseOn(Machine& m, int icon, bool down) {
     m.mouse().x = m.ds16(uint16_t(0x276A + 2 * icon)) + 3;
     m.mouse().y = m.ds16(uint16_t(0x2792 + 2 * icon)) + 7;
     m.mouse().left = down;
     m.mouseChanged(true, down, !down, false, false);
+}
+
+void tell(const std::vector<Update>& seen) {
+    for (size_t k = 1; k < seen.size(); ++k) {
+        const Update& u = seen[k];
+        std::printf("  %zu: at %d,%d facing %d state %d motion %d picture %d left %d health %d armed %d last %d lit %d "
+                    "used %x\n", k, u.x, u.y, u.facing, u.state, u.motion, u.picture, u.left, u.health, u.armed, u.last,
+                    u.lit, u.used);
+    }
 }
 
 class Game {
@@ -84,7 +105,7 @@ public:
 private:
     void frontend(Machine& m) {
         clock_.t += 2000;
-        if (++frames_ > 60000) m.requestQuit();
+        if (++frames_ > 60000 + 1000 * int(cases_.size())) m.requestQuit();
         auto& mouse = m.mouse();
         if (!free_) {  // through the title and the opening scene
             const bool down = frames_ % 60 < 8, pressed = down && !mouse.left, released = !down && mouse.left;
@@ -115,7 +136,8 @@ private:
         if (!cases_[at_].even || update < 8 || update > 26) return;
         // A step may arrive a little after the one before was drawn to its end, but within the frame.
         check(step > 0 && step < 1.2 * 4 / 0.22,
-              cases_[at_].name + ": drawn evenly, not " + std::to_string(step) + " at update " + std::to_string(update));
+              cases_[at_].name + ": drawn evenly, not " + std::to_string(step) + " at update " +
+                  std::to_string(update));
         const auto& robin = m.viewSnapshot().chars[ROBIN];
         check(robin.frame != robin.anchorFrame, cases_[at_].name + ": no standing picture");
     }
@@ -133,15 +155,12 @@ private:
         phase_ = phase;
         first_ = true;
         seen_.push_back({m.ds16(X), m.ds16(Y), m.ds8(STATE), m.ds8(MOTION), m.ds8(PICTURE), m.ds8(LEFT), m.ds8(HEALTH),
-                         m.ds8(FACING)});
+                         m.ds8(FACING), m.ds8(0x27CE), m.ds8(0x27E4), 
+                         m.ds8(uint16_t(ICONS + std::min<int>(m.ds8(0x27E4), 19))), usedIcons(m)});
         if (int(seen_.size()) <= cases_[at_].updates) return;
         const int before = fails;
         cases_[at_].judge(seen_);
-        if (fails > before)
-            for (size_t k = 1; k < seen_.size(); ++k)
-                std::printf("  %zu: at %d,%d facing %d state %d motion %d picture %d left %d health %d\n", k, seen_[k].x,
-                            seen_[k].y, seen_[k].facing, seen_[k].state, seen_[k].motion, seen_[k].picture,
-                            seen_[k].left, seen_[k].health);
+        if (fails > before || cases_[at_].told) tell(seen_);
         if (++at_ == cases_.size()) return m.requestQuit();
         begin(m);
     }
@@ -367,7 +386,8 @@ std::vector<Case> cases() {
                    },
                    [](const std::vector<Update>& u) {
                        for (int k = 9; k <= LET_GO; ++k)
-                           check(u[size_t(k)].motion == RUN && u[size_t(k)].state == WALKING, "the heart again: he runs on");
+                           check(u[size_t(k)].motion == RUN && u[size_t(k)].state == WALKING,
+                                 "the heart again: he runs on");
                        check(u[LENGTH].state == IDLE, "the heart again: he stops when let go");
                    }});
     // Turning while he runs: at the next step, as before.
@@ -397,11 +417,232 @@ std::vector<Case> cases() {
     return all;
 }
 
+// ---- in quick succession ----
+
+// What the hands do, in frames since the case began: about 13 to an update.
+enum class Hand { Stick, ArrowKeys, Letter, MouseIcon, MouseTarget, PadButton };
+struct Act { int at; Hand hand; int what; bool down; };  // what: an icon, a face button, or a way to push
+
+void bringSomebody(Machine& m) {  // to Robin's side
+    const int x = m.ds16(X) + 8, y = m.ds16(Y) + 8;
+    word(m, 0x0009 + 2 * SOMEBODY, x);
+    word(m, 0x0059 + 2 * SOMEBODY, y);
+    m.setByte(0x5923 + SOMEBODY, uint8_t(x >> 3));
+    m.setByte(0x594B + SOMEBODY, uint8_t(y >> 3));
+}
+
+struct Hands {
+    std::vector<Act> acts;
+    int frame = 0, stick = -1, keys = -1, shown = 0;
+    bool buttons[4] = {};
+
+    void play(Machine& m, PadState& pad, bool first) {
+        if (first && (m.ds8(STATE) == IDLE || m.ds8(STATE) == WALKING)) bringSomebody(m);
+        if (frame == 0) {
+            for (int icon : {8, 9, 11}) m.setByte(uint16_t(ICONS + icon), 2);
+        }
+        if (m.ds8(0x2209) == 1) {  // a picture, as the ring shows: any key ends it
+            if (++shown % 10 == 5) m.keyEvent(1, shown % 20 == 5);
+            return;
+        }
+        for (const Act& a : acts) {
+            if (a.at != frame) continue;
+            switch (a.hand) {
+                case Hand::Stick: stick = a.down ? a.what : -1; break;
+                case Hand::ArrowKeys: keys = a.down ? a.what : -1; break;
+                case Hand::Letter: m.keyEvent(uint8_t(ARROWS[a.what - 14].key), a.down); break;
+                case Hand::PadButton: buttons[a.what] = a.down; break;
+                case Hand::MouseIcon: mouseOn(m, a.what, a.down); break;
+                case Hand::MouseTarget:
+                    if (a.down && m.ds8(0x5973 + SOMEBODY) != 0xFF) {
+                        m.mouse().x = m.ds8(0x59C3 + SOMEBODY) + 64 + 3;
+                        m.mouse().y = m.ds8(0x59EB + SOMEBODY) + 16 + 7;
+                    }
+                    m.mouse().left = a.down;
+                    m.mouseChanged(true, a.down, !a.down, false, false);
+                    break;
+            }
+        }
+        if (stick >= 0) pad.lx = WAYS[stick].keyX * 0.7f, pad.ly = WAYS[stick].keyY * 0.7f;
+        if (keys >= 0) pad.keyX = WAYS[keys].keyX, pad.keyY = WAYS[keys].keyY;
+        pad.a = buttons[0], pad.b = buttons[1], pad.x = buttons[2], pad.y = buttons[3];
+        ++frame;
+    }
+};
+
+Case handsOn(const std::string& name, std::vector<Act> acts, std::function<void(const std::vector<Update>&)> judge) {
+    int last = 0;
+    for (const Act& a : acts) last = std::max(last, a.at);
+    auto hands = std::make_shared<Hands>();
+    hands->acts = std::move(acts);
+    return {name, last / 13 + 12,
+            [hands](Machine& m, PadState& pad, int, bool first) { hands->play(m, pad, first); }, judge};
+}
+
+bool stopped(const std::vector<Update>& u) { return u.back().state != WALKING; }
+
+// While an icon waits for its target, and is lit, it is the one the rules will be told was pressed.
+bool keptArmed(const std::vector<Update>& u) {
+    return std::none_of(u.begin() + 1, u.end(), [](const Update& v) { return v.armed == 1 && v.lit != 3; });
+}
+
+bool talked(const std::vector<Update>& u) {
+    return std::any_of(u.begin() + 1, u.end(), [](const Update& v) { return (v.used >> LIPS & 1) != 0; });
+}
+
+std::vector<Case> succession() {
+    std::vector<Case> all;
+    const struct { const char* name; Hand hand; int what; } holds[] = {
+        {"stick", Hand::Stick, 0}, {"arrow key", Hand::ArrowKeys, 7}, {"letter", Hand::Letter, 17}};
+    for (const auto& h : holds) {
+        for (const int icon : {1, 4, 5, 6, 8, 9, 11})  // armed on the way, let go, and then the target
+            for (const int later : {0, 6, 13, 26, 39}) {
+                const std::string name = std::string(h.name) + ", icon " + std::to_string(icon) +
+                                         " armed, let go after " + std::to_string(later);
+                all.push_back(handsOn(name,
+                                      {{15, h.hand, h.what, true}, {90, Hand::MouseIcon, icon, true},
+                                       {96, Hand::MouseIcon, icon, false}, {96 + later, h.hand, h.what, false},
+                                       {200, Hand::MouseTarget, 0, true}, {206, Hand::MouseTarget, 0, false}},
+                                      [=](const std::vector<Update>& u) {
+                                          check(keptArmed(u), name + ": it is still that icon");
+                                          const auto armed = std::find_if(u.begin(), u.end(),
+                                                                          [](const Update& v) { return v.armed == 1; });
+                                          check(armed != u.end() && armed->last == icon, name + ": armed");
+                                          const size_t by = size_t((96 + later) / 13 + 6);
+                                          check(u[by].state != WALKING && stopped(u), name + ": he stops when let go");
+                                          if (icon == LIPS) check(talked(u), name + ": they talk");
+                                      }));
+            }
+        for (const int gap : {0, 1, 3, 8}) {  // let go, and the heart clicked at the same moment, in either order
+            for (const bool first : {true, false}) {
+                const std::string name = std::string(h.name) + (first ? " let go, the heart clicked after "
+                                                                      : " let go after the heart by ") +
+                                         std::to_string(gap);
+                for (int shift = 0; shift < 13; shift += 3)
+                    all.push_back(handsOn(name,
+                                          {{15, h.hand, h.what, true},
+                                           {90 + shift + (first ? 0 : gap), h.hand, h.what, false},
+                                           {90 + shift + (first ? gap : 0), Hand::MouseIcon, HEART, true},
+                                           {90 + shift + gap + 3, Hand::MouseIcon, HEART, false}},
+                                          [=](const std::vector<Update>& u) {
+                                              check(stopped(u), name + ": he stops");
+                                              check(u.back().health < u[1].health, name + ": the heart works");
+                                          }));
+                const std::string both = std::string(h.name) + (first ? " let go, then the heart's button after "
+                                                                       : " let go after the heart's button by ") +
+                                         std::to_string(gap);
+                for (int shift = 0; shift < 13; shift += 3)
+                    all.push_back(handsOn(both,
+                                          {{15, h.hand, h.what, true}, {60, Hand::MouseIcon, HEART, true},
+                                           {90 + shift + (first ? 0 : gap), h.hand, h.what, false},
+                                           {90 + shift + (first ? gap : 0), Hand::MouseIcon, HEART, false}},
+                                          [=](const std::vector<Update>& u) {
+                                              check(stopped(u), both + ": he stops");
+                                          }));
+            }
+        }
+    }
+    for (const int gap : {1, 3, 8, 14})  // the mouse goes from an arrow to the heart
+        for (int shift = 0; shift < 13; shift += 3) {
+            const std::string name = "from the arrow to the heart in " + std::to_string(gap);
+            all.push_back(handsOn(name,
+                                  {{15, Hand::MouseIcon, 17, true}, {90 + shift, Hand::MouseIcon, 17, false},
+                                   {90 + shift + gap, Hand::MouseIcon, HEART, true},
+                                   {90 + shift + gap + 3, Hand::MouseIcon, HEART, false}},
+                                  [=](const std::vector<Update>& u) { check(stopped(u), name + ": he stops"); }));
+        }
+    // The lips armed, and something clicked that does nothing before the target is: a heart recovering, a hidden icon.
+    for (const int idle : {HEART, 7}) {
+        const std::string name = "armed, then icon " + std::to_string(idle);
+        all.push_back(handsOn(name,
+                              {{5, Hand::MouseIcon, HEART, true}, {10, Hand::MouseIcon, HEART, false},
+                               {60, Hand::MouseIcon, LIPS, true}, {66, Hand::MouseIcon, LIPS, false},
+                               {100, Hand::MouseIcon, idle, true}, {106, Hand::MouseIcon, idle, false},
+                               {150, Hand::MouseTarget, 0, true}, {156, Hand::MouseTarget, 0, false}},
+                              [=](const std::vector<Update>& u) {
+                                  check(keptArmed(u), name + ": it is still that icon");
+                                  check(talked(u), name + ": they talk");
+                              }));
+    }
+    // With the pad alone: A while he walks, and the stick let go.
+    for (int later = 0; later < 60; later += 4) {
+        const std::string name = "A, and the stick let go after " + std::to_string(later);
+        all.push_back(handsOn(name,
+                              {{15, Hand::Stick, 0, true}, {60, Hand::PadButton, 0, true},
+                               {64, Hand::PadButton, 0, false}, {60 + later, Hand::Stick, 0, false}},
+                              [=](const std::vector<Update>& u) {
+                                  check(stopped(u) && keptArmed(u) && talked(u), name);
+                              }));
+    }
+    return all;
+}
+
+// Anything at any moment, 0 to 3 updates apart; in the end all is let go.
+Case random(int seed, bool tell, bool hearts = true) {
+    std::mt19937 dice{unsigned(seed)};
+    auto up_to = [&](int n) { return int(dice() % unsigned(n)); };
+    std::vector<Act> acts;
+    int at = 5;
+    int held[4] = {-1, -1, -1, -1};  // by stick, arrow keys, letter and the mouse's button
+    auto wait = [&] { at += up_to(3 * 13 + 1); };
+    auto letGo = [&](int by) {
+        if (held[by] < 0) return;
+        acts.push_back({at, by == 3 && held[3] == 100 ? Hand::MouseTarget : Hand(by), held[by], false});
+        held[by] = -1;
+    };
+    const int icons[] = {HEART, HEART, LIPS, LIPS, LIPS, 1, 5, 6, 7, 8, 9, 11, 14, 15, 16, 17};
+    for (int k = 0; k < 14; ++k, wait()) {
+        const int what = up_to(8);
+        if (what < 3) {
+            if (held[what] >= 0) { letGo(what); continue; }
+            held[what] = what == 2 ? 14 + up_to(4) : up_to(8);
+            acts.push_back({at, Hand(what), held[what], true});
+        } else if (what < 6) {
+            if (held[3] >= 0) { letGo(3); continue; }
+            held[3] = what == 5 ? 100 : icons[up_to(16)];
+            if (held[3] == HEART && !hearts) held[3] = 7;
+            acts.push_back({at, what == 5 ? Hand::MouseTarget : Hand::MouseIcon, held[3], true});
+        } else {
+            int button = up_to(3);
+            if (button == 1 && !hearts) button = 0;
+            acts.push_back({at, Hand::PadButton, button, true});
+            acts.push_back({at + 2, Hand::PadButton, button, false});
+        }
+    }
+    int order[4] = {0, 1, 2, 3};
+    std::shuffle(order, order + 4, dice);
+    for (const int by : order) { letGo(by); wait(); }
+    const std::string name = "seed " + std::to_string(seed);
+    std::string told;
+    for (const Act& a : acts)
+        told += " " + std::to_string(a.at) + (a.down ? "+" : "-") + "skltmp"[int(a.hand)] + std::to_string(a.what);
+    return handsOn(name, acts, [=](const std::vector<Update>& u) {
+        std::string icons;  // that took effect, and when
+        for (size_t k = 2; k < u.size(); ++k)
+            for (int icon = 0; icon < 14; ++icon)
+                if ((u[k].used & ~u[k - 1].used) >> icon & 1)
+                    icons += " " + std::to_string(icon) + "@" + std::to_string(k);
+        if (tell) std::printf("%s: %s, last %d,%s |%s\n", name.c_str(), stopped(u) ? "stops" : "WALKS ON",
+                              u.back().last, icons.c_str(), told.c_str());
+        else check(stopped(u) && keptArmed(u), name + ":" + told);
+    });
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::puts("usage: pace_test DATA_DIR"); return 2; }
-    Game(argv[1], cases()).play();
+    std::setvbuf(stdout, nullptr, _IOLBF, 1024);
+    if (argc < 2) { std::puts("usage: pace_test DATA_DIR [FIRST_SEED SEEDS]"); return 2; }
+    std::vector<Case> all;
+    if (argc > 3) {
+        for (int k = 0; k < std::atoi(argv[3]); ++k) all.push_back(random(std::atoi(argv[2]) + k, true, argc < 5));
+        all.back().told = all.size() == 1 && std::atoi(argv[3]) == 1;
+    } else {
+        all = cases();
+        for (Case& c : succession()) all.push_back(std::move(c));
+        for (int seed = 1; seed <= 150; ++seed) all.push_back(random(seed, false));
+    }
+    Game(argv[1], std::move(all)).play();
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }
