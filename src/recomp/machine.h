@@ -259,6 +259,8 @@ private:
     std::vector<Hold> held_;
     int queuedIcon_ = -1;  // that queueClick pressed last, -1 none
     void hold(Holder who, int icon, bool down);
+    bool holds(int icon) const;
+    bool walked_ = false;  // when settleWalk last looked
     bool inIsr_ = false;
     bool quit_ = false;
     std::function<void(Machine&)> safePoint_;

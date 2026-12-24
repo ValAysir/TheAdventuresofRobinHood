@@ -7,6 +7,7 @@
 // pace_test DATA_DIR waits: only what waits for a key, let go at every frame. between, holds: only those.
 // PACE_SEEDS=N in the environment: N random seeds in the whole test instead of 40.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -110,6 +111,7 @@ struct Reading {
     bool late = false;    // one waited for more than an update, since a key was read first
     bool early = false;   // the rules had a hit while it was still unread, or behind a picture
     int event = 0, map = 0;  // at the last frame; frames with the map up
+    int heart = 0, lost = 0;  // its icon at the last frame; times it was lit and went dark without having worked
 } reading;
 
 void watch(const Machine& m, int update) {
@@ -122,11 +124,15 @@ void watch(const Machine& m, int update) {
         ++r.reads;
         r.seen = m.ds8(0x5973 + SOMEBODY) != 0xFF && m.ds16(0x0261 + 2 * SOMEBODY) != 0xFFFF;
     }
-    r.thrown |= r.waits && !waits && other;
+    // Read just before the picture came, all since the last frame: then the lips have worked already.
+    r.thrown |= r.waits && !waits && other && m.ds8(ICONS + LIPS) != 1;
     const int event = m.ds8(0x6707);
     if ((waits || other) && event == 3 && r.event != 3) r.early = true;
     if (waits && r.waits && update == r.since + 1 && m.ds8(STATE) == 22) r.early = true;
     r.event = event;
+    const int heart = m.ds8(ICONS + HEART);
+    r.lost += r.heart == 3 && heart == 2;
+    r.heart = heart;
     r.waits = waits;
     r.map += m.ds8(0x6708) == 1;
 }
@@ -470,6 +476,8 @@ std::vector<Case> cases() {
 
 // ---- in quick succession ----
 
+constexpr int ARROW_BITS = 15 << 14;  // of Update::lights
+
 // What the hands do, in frames since the case began: about 13 to an update.
 enum class Hand { Stick, ArrowKeys, Letter, MouseIcon, MouseTarget, PadButton, MouseAt, Key };  // MouseAt: x * 1000 + y
 struct Act { int at; Hand hand; int what; bool down; };  // what: an icon, a face button, or a way to push
@@ -492,7 +500,7 @@ struct Hands {
     void play(Machine& m, PadState& pad, bool first) {
         if (first && (m.ds8(STATE) == IDLE || m.ds8(STATE) == WALKING)) bringSomebody(m);
         if (frame == 0) {
-            for (int icon : {8, 9, 11, 13}) m.setByte(uint16_t(ICONS + icon), 2);
+            for (int icon : {8, 9, 11, 12, 13}) m.setByte(uint16_t(ICONS + icon), 2);
         }
         if (m.ds8(0x2209) == 1) {  // a picture, as the ring shows: any key ends it
             if (++shown % 10 == 5) m.keyEvent(1, shown % 20 == 5);
@@ -706,9 +714,10 @@ Case random(int seed, bool tell, bool hearts = true) {
                     icons += " " + std::to_string(icon) + "@" + std::to_string(k);
         int stands = 0;  // updates, though an arrow has been held for three or more
         for (const Update& v : u) stands += v.state == IDLE && v.held > 40;
-        if (tell) std::printf("%s: %s, stands held %d, armed %d,%s |%s\n", name.c_str(),
-                              stopped(u) ? "stops" : "WALKS ON", stands, keptArmed(u), icons.c_str(), told.c_str());
-        else check(stopped(u) && keptArmed(u), name + ":" + told);
+        if (tell) std::printf("%s: %s, stands held %d, armed %d, lit %d, lost %d,%s |%s\n", name.c_str(),
+                              stopped(u) ? "stops" : "WALKS ON", stands, keptArmed(u),
+                              (u.back().lights & ARROW_BITS) != 0, reading.lost, icons.c_str(), told.c_str());
+        else check(stopped(u) && keptArmed(u) && !(u.back().lights & ARROW_BITS) && !reading.lost, name + ":" + told);
     });
 }
 
@@ -800,7 +809,7 @@ void tellWaits(int step) {
 
 int arrowOf(int facing) { constexpr int ARROW[4] = {17, 15, 16, 14}; return ARROW[facing & 3]; }
 
-std::vector<Case> holds() {
+std::vector<Case> holds(bool many) {
     std::vector<Case> all;
     using Seen = std::vector<Update>;
     // He walks in every update from `from` to `to`; the facing at the last one, if it matters.
@@ -826,6 +835,8 @@ std::vector<Case> holds() {
                                        {84 + shift, c.hand, c.what, false}, {180, w.hand, w.what, false}},
                                       [=](const Seen& u) {
                                           check(walks(u, 5, 13), name + ": he goes on");
+                                          if (c.hand == Hand::MouseIcon && c.what == HEART)
+                                              check(u[13].used >> HEART & 1, name + ": the heart works");
                                           check(stopped(u), name + ": he stops when let go");
                                       }));
             }
@@ -854,6 +865,97 @@ std::vector<Case> holds() {
                                           }));
                 }
         }
+    // An icon pressed around the moment when one of two is let go does what it does.
+    int n = 0;
+    for (const auto& a : hands)
+        for (const auto& b : hands) {
+            if (&a == &b || (a.hand <= Hand::ArrowKeys && b.hand <= Hand::ArrowKeys)) continue;
+            const bool mouse = a.hand == Hand::MouseIcon || b.hand == Hand::MouseIcon;  // then by pad or by H
+            for (const bool first : {true, false})
+                for (int off = -4; off <= 8; off += 2)
+                    for (int each = 0; each < (many ? 3 : 1); ++each) {
+                        const int kind = many ? each + 3 * (n % 2) : n % 6;
+                        const int down = kind % 3 == 0 ? 10 : kind % 3 == 1 ? 13 : 20;
+                        const int icon = !mouse && kind >= 3 ? 0 : HEART;
+                        const Hand by = !mouse ? Hand::MouseIcon : kind >= 3 ? Hand::PadButton : Hand::Key;
+                        const int what = by == Hand::Key ? 0x23 : by == Hand::PadButton ? 1 : icon;
+                        const auto& gone = first ? a : b;
+                        const auto& left = first ? b : a;
+                        const int at = 105 + n % 13;
+                        const std::string name = std::string(a.name) + " and " + b.name + ", the " +
+                                                 (first ? "first" : "second") + " let go, icon " +
+                                                 std::to_string(icon) +
+                                                 " by hand " + std::to_string(int(by)) + " at " + std::to_string(off) +
+                                                 " for " + std::to_string(down);
+                        all.push_back(handsOn(name,
+                                              {{15, a.hand, a.what, true}, {60, b.hand, b.what, true},
+                                               {at, gone.hand, gone.what, false}, {at + off, by, what, true},
+                                               {at + off + down, by, what, false}, {190, left.hand, left.what, false}},
+                                              [=](const Seen& u) {
+                                                  check(u[14].used >> icon & 1, name + ": it works");
+                                                  if (icon) check(walks(u, 5, 14), name + ": he goes on");
+                                                  if (icon)
+                                                      check(arrowOf(u[14].facing) == left.icon, name + ": the way");
+                                                  check(stopped(u) && !(u.back().lights & ARROW_BITS),
+                                                        name + ": he stops");
+                                              }));
+                        n += !many || each == 2;
+                    }
+        }
+    // Three, let go one by one in any order: always the way of the last one pressed that is left.
+    for (const auto& three : {std::array<int, 3>{0, 2, 3}, {2, 3, 0}, {3, 4, 2}, {4, 1, 2}})
+        for (std::array<int, 3> off{0, 1, 2}; ; ) {
+            const std::string name = std::string(hands[three[0]].name) + ", " + hands[three[1]].name + ", " +
+                                     hands[three[2]].name + ", let go " + std::to_string(off[0]) +
+                                     std::to_string(off[1]) +
+                                     std::to_string(off[2]);
+            std::vector<Act> acts;
+            for (int k = 0; k < 3; ++k) {
+                acts.push_back({15 + 39 * k, hands[three[k]].hand, hands[three[k]].what, true});
+                acts.push_back({140 + 45 * k, hands[three[off[k]]].hand, hands[three[off[k]]].what, false});
+            }
+            all.push_back(handsOn(name, acts, [=](const Seen& u) {
+                check(walks(u, 5, 17), name + ": he goes on");
+                check(arrowOf(u[13].facing) == hands[three[off[0] == 2 ? 1 : 2]].icon, name + ": the last of two left");
+                check(arrowOf(u[17].facing) == hands[three[off[2]]].icon, name + ": the one left");
+                check(stopped(u) && !(u.back().lights & ARROW_BITS), name + ": he stops");
+            }));
+            if (!std::next_permutation(off.begin(), off.end())) break;
+        }
+    // The feather lights all four arrows, to look round with: they stay lit when he stops.
+    for (int off = 80; off < 106; off += 4) {
+        const std::string name = "the feather, let go at " + std::to_string(off);
+        all.push_back(handsOn(name,
+                              {{15, Hand::Stick, 7, true}, {60, Hand::MouseIcon, 12, true},
+                               {66, Hand::MouseIcon, 12, false}, {off, Hand::Stick, 7, false},
+                               {200, Hand::Key, 0, false}},
+                              [=](const Seen& u) {
+                                  int looks = 0;
+                                  for (size_t k = 11; k < u.size(); ++k) {
+                                      if (!(u[k].used >> 12 & 1)) continue;
+                                      ++looks;  // the one let go is dark, by the game's own hand
+                                      check((u[k].lights & 7 << 14) == 7 << 14, name + ": they stay lit");
+                                  }
+                                  check(looks > 5 && stopped(u), name + ": it is in use, and he stops");
+                              }));
+    }
+    // More clicks than the queue takes: the last, dropped, are not taken for the arrow's before them.
+    {
+        auto frame = std::make_shared<int>(0);
+        all.push_back({"the queue is full", 34, [=](Machine& m, PadState&, int, bool) {
+                           const int f = (*frame)++;
+                           if (f == 20) {
+                               for (int k = 0; k < 15; ++k) m.queueClick(1, 1, true);
+                               m.queueClick(m.ds16(0x276A + 34) + 8, m.ds16(0x2792 + 34) + 8, true);
+                               m.queueClick(1, 1, true);
+                               m.queueClick(1, 1, false);
+                           }
+                           if (f == 380) m.queueRelease(17);
+                       }, [=](const Seen& u) {
+                           check(walks(u, 22, 28), "the queue is full: he walks by the arrow that got in");
+                           check(stopped(u), "the queue is full: he stops");
+                       }});
+    }
     // An icon waits, and he is sent off: the same push puts it away.
     const struct { const char* name; Hand hand; int what, icon; } offs[] = {
         {"stick", Hand::Stick, 7, 17}, {"arrow key", Hand::ArrowKeys, 5, 16}, {"letter", Hand::Letter, 15, 15},
@@ -966,8 +1068,9 @@ std::vector<Case> targets(bool many) {
                 auto judge = [=](const std::vector<Update>& u) {
                     const size_t at = size_t(press / 13);
                     size_t hit = 0;
+                    // If they have run apart the game breaks the talk off at once and gives the icon back.
                     for (size_t k = at; k < u.size() && !hit; ++k)
-                        if (u[k].used >> LIPS & 1) hit = k;
+                        if (u[k].used >> LIPS & 1 || u[k].other != u[at].other) hit = k;
                     check(u[at].aim == SOMEBODY, name + ": he is marked");
                     Tally& t = tallies[kind];
                     const bool his = hit && u[hit].other == SOMEBODY;
@@ -1178,7 +1281,7 @@ int main(int argc, char** argv) {
     } else if (waiting) {
         all = waits(1);
     } else if (argc == 3 && std::string(argv[2]) == "holds") {
-        all = holds();
+        all = holds(true);
     } else if (argc > 3) {
         for (int k = 0; k < std::atoi(argv[3]); ++k) all.push_back(random(std::atoi(argv[2]) + k, true, argc < 5));
         all.back().told = all.size() == 1 && std::atoi(argv[3]) == 1;
@@ -1188,7 +1291,7 @@ int main(int argc, char** argv) {
         for (Case& c : targets(false)) all.push_back(std::move(c));
         for (Case& c : waits(5)) all.push_back(std::move(c));
         for (Case& c : betweens()) all.push_back(std::move(c));
-        for (Case& c : holds()) all.push_back(std::move(c));
+        for (Case& c : holds(false)) all.push_back(std::move(c));
         const char* const seeds = std::getenv("PACE_SEEDS");  // more take long
         for (int seed = 1; seed <= (seeds ? std::atoi(seeds) : 40); ++seed) all.push_back(random(seed, false));
     }

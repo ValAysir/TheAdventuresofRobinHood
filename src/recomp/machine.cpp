@@ -295,13 +295,22 @@ void Machine::settleWalk() {
     // of those that are, and if there is none, his walk ends. A release may have been read while
     // another arrow was held (updateWorld), or got lost: what waits for a key or a click (pictures,
     // the status screen, the map, captions) throws away what it finds waiting (0080:7D03, 7D35,
-    // 25BD), or takes a letter's release for the key. Not while a press or release is on its way.
-    if (!playerWalks()) return;
+    // 25BD), or takes a letter's release for the key. Not while a press or release is on its way,
+    // or before the rules have heard of the last: they ask DS:27E4 which icon it was. While an icon
+    // waits for its target they hear of no other.
+    if (playerWalks()) walked_ = true;
+    else if (!walked_) return;
     if (!clickQueue_.empty() || !keyQueue_.empty() || ds8(0x219A) != 0 || ds8(0x219F) != 0) return;
     if (ds16(0x253D) != ds16(0x253F)) return;  // the game's own queue of keys
+    if (ds8(EVENT) != 0 && ds8(ICON_WAITS) != 1) return;
+    if (!playerWalks()) {  // any more
+        walked_ = false;
+        if (held_.empty()) lightArrow(-1);
+        return;
+    }
     const int icon = arrowFaced();
     if (held_.empty()) return letGo(icon);
-    if (std::any_of(held_.begin(), held_.end(), [&](const Hold& h) { return h.icon == icon; })) return;
+    if (holds(icon)) return;
     const int now = held_.back().icon;
     // His steps go the way he faces (0080:6331), as when the controller turns him.
     setByte(uint16_t(0x00D1 + ds16(0x0004)), uint8_t(std::find(ARROWS, ARROWS + 4, now) - ARROWS));
@@ -309,10 +318,15 @@ void Machine::settleWalk() {
     lightArrow(now);
 }
 
+bool Machine::holds(int icon) const {
+    return std::any_of(held_.begin(), held_.end(), [&](const Hold& h) { return h.icon == icon; });
+}
+
 int Machine::arrowFaced() const { return ARROWS[ds8(uint16_t(0x00D1 + ds16(0x0004))) & 3]; }
 
 void Machine::lightArrow(int icon) {
-    // Of the arrows this one is lit, or none (-1).
+    // Of the arrows this one is lit, or none (-1). With the feather in use all four are, to look round.
+    if (ds8(ICON_STATE + 12) == 1) return;
     bool changed = false;
     for (int i = 14; i <= 17; ++i) {
         const uint16_t at = uint16_t(ICON_STATE + i);
@@ -334,7 +348,7 @@ void Machine::stopWalk() {
     if (!letGo_) return;
     letGo_ = false;
     if (!held_.empty()) {
-        if (playerWalks()) lightArrow(arrowFaced());
+        if (playerWalks() && holds(arrowFaced())) lightArrow(arrowFaced());  // else settleWalk will
         return;
     }
     lightArrow(-1);
@@ -459,6 +473,7 @@ void Machine::runMouseHandler() {
         mouseIcon_ = iconAt(std::min(mouse_.x, 0x130) + 5, std::min(mouse_.y, 0xB8) + 1);
         if (ds8(MAP) == 1) mouseIcon_ = -1;  // no icons there
         pressLost_ = now == 1;  // another hasn't been read yet
+        if (!pressLost_) target_ = -1;
     }
     hold(Holder::Mouse, mouseIcon_, down && !pressLost_);
     if (pressLost_) {  // the game takes it, and its release, for a release of the other
