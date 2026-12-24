@@ -88,6 +88,11 @@ where the world is the game's own picture, the foliage of the game's frame).
   when it last rose, red (40) when it last fell; the game keeps that only as the colour, so `PanelWatch` watches it move.
 * **Coins:** Robin's attribute 13 divided by 10, written at (25, 188) by action 82: when the rules say so, and every
   few seconds. `PanelWatch` takes the new number when what is written there changes.
+* **Portrait:** his health, attribute 14 (`DS:103F`, 0 to 255, the heart bar of the status screen), if the pack has the
+  faces: weak below 50, where the heart no longer makes him run; injured below 150; else healthy. So two uses of the
+  heart from full health leave him healthy, a third soon after them doesn't, nor do four or more blows. He looks worse
+  at once and better 6 points above the limit, or at once by a leap of more than 6. The game gives him 2 every fifth tick
+  of its timekeeper, about 20 s, so 40 take some 6 minutes; food, drink and rest give 20 and more at once.
 
 `tests/panel_test.cpp` plays the real game and compares all of this with the game's own panel in every frame.
 

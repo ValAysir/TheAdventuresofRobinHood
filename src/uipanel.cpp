@@ -29,16 +29,18 @@ void addCoins(UiList& list, int coins, int middle, int baseline, const UiMeasure
     addCentred(list, words, middle, baseline, w > ROOM ? SIZE * ROOM / w : SIZE, measure);
 }
 
-const char* portraitName(const PanelState& s) {
-    return s.icon[PanelState::PORTRAIT] == PanelState::Pressed ? "portrait-red" : "portrait";
-}
-
 void addPortrait(UiList& list, const PanelState& s, int x, int y) {
-    if (s.icon[PanelState::PORTRAIT] != PanelState::Hidden)
-        list.push_back(uiPicture(portraitName(s), {x, y, PORTRAIT, PORTRAIT}));
+    const int look = s.icon[PanelState::PORTRAIT];
+    if (look != PanelState::Hidden)
+        list.push_back(uiPicture(portraitName(s.health, look == PanelState::Pressed), {x, y, PORTRAIT, PORTRAIT}));
 }
 
 }  // namespace
+
+std::string portraitName(PanelState::Health health, bool pressed) {
+    static const char* const faces[] = {"portrait", "portrait-hurt", "portrait-weak"};
+    return std::string(faces[health]) + (pressed ? "-red" : "");
+}
 
 void addPanel(UiList& list, const PanelState& s, const UiMeasure& measure) {
     list.push_back(uiPicture("panel", {0, 0, 320, CANVAS_H}));

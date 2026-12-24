@@ -1,5 +1,5 @@
 // What the original's panel shows, read from the game's memory: the icons, how
-// much of a hero Robin is, his coins. The addresses are those of 0080:2817
+// much of a hero Robin is, his coins, and his health for his portrait. The addresses are those of 0080:2817
 // (icons), 57FF (bar) and the rules' actions 82 and 89 (docs/CONTROLS.md, "Panel").
 #pragma once
 #include <array>
@@ -17,6 +17,8 @@ struct PanelState {
     int level = 0;       // of the bar, 0..LEVELS
     bool rising = true;  // when it last moved
     int coins = 0;  // as the panel shows them
+    enum Health : uint8_t { Healthy, Hurt, Weak };
+    Health health = Healthy;  // the look of his portrait
 };
 
 class PanelWatch {
@@ -33,6 +35,8 @@ private:
     bool rising_ = true;
     int coins_ = -1;
     std::array<uint8_t, 3 * 4 * 8> written_{};  // the number's three letters
+    int points_ = -1;  // his health when last seen
+    PanelState::Health health_ = PanelState::Healthy;
 };
 
 }  // namespace rh

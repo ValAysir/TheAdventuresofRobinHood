@@ -89,6 +89,13 @@ UiRect UiLayer::placeNotice(UiList& list, const std::string& words, int canvasW,
     return addNotice(list, canvasW, top, words, -1, measure);
 }
 
+PanelState::Health UiLayer::faceFor(PanelState::Health health) {
+    for (const auto face : {PanelState::Weak, PanelState::Hurt})
+        if (face <= health && draw_.hasPicture(portraitName(face, false)) && draw_.hasPicture(portraitName(face, true)))
+            return face;
+    return PanelState::Healthy;
+}
+
 // Not over the 8-bit windows: they take the keys, seen or not.
 bool UiLayer::drawsStatus(const UiState& state) {
     return state.status.shown && on(UiGroup::Status) &&
@@ -100,10 +107,14 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
     const int canvasW = width * SX;
     if (drawsStatus(state)) addStatus(made.list, canvasW, state.status);
-    if (state.view == UiState::View::Panel && on(UiGroup::Panel)) {
-        addPanel(made.list, state.panel, measure);  // left of anything in overlays()
-    } else if (state.view == UiState::View::Pad && on(UiGroup::Pad)) {
-        addPad(made.list, canvasW, state.panel, state.layer, measure);
+    const bool pad = state.view == UiState::View::Pad && on(UiGroup::Pad);
+    const bool strip = state.view == UiState::View::Panel && on(UiGroup::Panel);
+    PanelState panel = state.panel;
+    if (pad || strip) panel.health = faceFor(panel.health);
+    if (strip) {
+        addPanel(made.list, panel, measure);  // left of anything in overlays()
+    } else if (pad) {
+        addPad(made.list, canvasW, panel, state.layer, measure);
         made.under.push_back(padLeft());
         made.under.push_back(padRight(canvasW));
     }

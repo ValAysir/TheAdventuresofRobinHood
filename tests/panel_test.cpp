@@ -156,6 +156,50 @@ void panelState() {
     check(bar(3).rising, "begun again from nothing it rises, whatever it was before");
 }
 
+// His health as the portrait shows it: 150 and 50 are the limits, and getting better counts from 6 above.
+void health() {
+    using Health = PanelState::Health;
+    Bytes8 ds(0x10000), screen(W * H);
+    PanelWatch watch;
+    auto at = [&](int points) {
+        ds[0x103F] = uint8_t(points);
+        return watch.read(ds.data(), screen.data()).health;
+    };
+    for (int points = 0; points < 256; ++points) {  // nothing seen before, as after a load
+        watch.reset();
+        const Health plain = points < 50 ? Health::Weak : points < 150 ? Health::Hurt : Health::Healthy;
+        check(at(points) == plain, "health at first sight: " + std::to_string(points));
+    }
+    at(255);
+    for (int points = 255; points >= 0; --points)
+        check(at(points) == (points < 50 ? Health::Weak : points < 150 ? Health::Hurt : Health::Healthy),
+              "falling point by point: " + std::to_string(points));
+    for (int points = 0; points <= 254; points += 2)  // as the game heals him
+        check(at(points) == (points < 56 ? Health::Weak : points < 156 ? Health::Hurt : Health::Healthy),
+              "rising by twos: " + std::to_string(points));
+    at(255);
+    check(at(215) == Health::Healthy && at(175) == Health::Healthy && at(135) == Health::Hurt,
+          "the heart twice from full health: still healthy; three times: hurt");
+    // To and fro about a limit: one change.
+    for (const int limit : {50, 150}) {
+        at(limit + 20);
+        const Health below = at(limit - 1);
+        for (int k = 0; k < 50; ++k)
+            check(at(limit - 2 + k * 5 % 8) == below, "no flicker about " + std::to_string(limit));
+        check(at(limit + 5) == below && at(limit + 6) != below, "until he is clear of " + std::to_string(limit));
+    }
+    // At once: a meal, a wound, another game. The machine's memory is empty before a save is in it.
+    at(40);
+    check(at(60) == Health::Hurt && at(160) == Health::Healthy && at(20) == Health::Weak, "leaps count at once");
+    at(0);
+    check(at(52) == Health::Hurt, "a save of 52 read into empty memory");
+    at(145);
+    at(0);
+    check(at(152) == Health::Healthy, "and one of 152");
+    at(45);
+    check(at(51) == Health::Weak, "six points at once are no leap");
+}
+
 const UiItem* find(const UiList& list, const std::string& name) {
     for (const UiItem& i : list)
         if (i.name == name) return &i;
@@ -287,6 +331,31 @@ void lists() {
                 }
             }
     }
+    // The faces: the same place in both views, pressed or not, and nothing else changes with them.
+    static const char* const faces[] = {"portrait", "portrait-hurt", "portrait-weak"};
+    for (int h = 0; h < 3; ++h)
+        for (int state = 0; state < 4; ++state)
+            for (const bool pad : {false, true}) {
+                PanelState f = someState();
+                f.icon[18] = uint8_t(state);
+                auto listed = [&](PanelState::Health health) {
+                    UiList made;
+                    f.health = health;
+                    if (pad) addPad(made, 1920, f, 0, measure);
+                    else addPanel(made, f, measure);
+                    return made;
+                };
+                UiList plain = listed(PanelState::Healthy), made = listed(PanelState::Health(h));
+                const std::string name = std::string(faces[h]) + (state == 3 ? "-red" : ""), what = name + " in state " +
+                                         std::to_string(state) + (pad ? ", pad" : ", panel");
+                check(count(made, "portrait") == (state > 0), what + ": one portrait or none");
+                if (state) check(isAt(find(made, name), pad ? 1700 : 90, pad ? 876 : 980, 120, 120), what);
+                bool same = plain.size() == made.size();
+                for (size_t k = 0; same && k < made.size(); ++k)
+                    same = made[k].name.rfind("portrait", 0) == 0 || made[k].name == plain[k].name;
+                check(same, what + ": the rest as it is");
+            }
+
     PanelState t = someState();
     t.icon[1] = PanelState::Pressed;
     t.armed = 1;
@@ -849,6 +918,7 @@ void handAlone(Machine& m) {
 int main(int argc, char** argv) {
     pointer();
     panelState();
+    health();
     lists();
     mouse();
     if (argc > 1) {

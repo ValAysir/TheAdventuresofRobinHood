@@ -1,11 +1,15 @@
 // The panel, the pad's view, the bracket round the pad's target and the pointer as
 // UI items (uilist.h). Every place is that of hd-ui2/POSITIONS.txt, in canvas pixels.
 #pragma once
+#include <string>
+
 #include "panelstate.h"
 #include "uilist.h"
 
 namespace rh {
 
+// Of the portrait, pressed or not.
+std::string portraitName(PanelState::Health health, bool pressed);
 // The strip on the left, with each icon on its click area. Needs UiGroup::Panel.
 void addPanel(UiList& list, const PanelState& state, const UiMeasure& measure);
 // The buttons' icons of a trigger layer (padmap.h) at the bottom left, portrait, bar

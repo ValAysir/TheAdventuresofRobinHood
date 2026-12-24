@@ -247,6 +247,7 @@ its edges are stretched along and its middle both ways. The border is how far th
 | panel, pad | `bar-blue.png`, `bar-red.png`: the filling, bottom to top | 24 x 600 | |
 | panel, pad | `tip-blue.png`, `tip-red.png`: on its end, while it last rose or fell | 28 x 24 | |
 | panel, pad | `portrait.png`, `portrait-red.png` | 120 x 120 | |
+| panel, pad (optional) | `portrait-hurt.png`, `portrait-weak.png`, the same with `-red`: Robin injured, and too weak to run | 120 x 120 | |
 | panel, pad | `purse.png` | 70 x 90 | |
 | pad | `disc.png`, `disc-red.png` | 116 x 116 | |
 | pad, windows | `button-a.png`, `button-b.png` | 48 x 48 | |
@@ -266,6 +267,10 @@ its edges are stretched along and its middle both ways. The border is how far th
 | status | `status.png`: the whole screen with empty bars, words and buttons, everything where the original has it; black behind it | 1600 x 1200 | |
 | status | `status-bar.png`: the bars' filling | 60 x 40 | 6 |
 | status | `status-on.png`: round the button the pad would use | 100 x 100 | 16 |
+
+The four optional portraits show how Robin is (docs/CONTROLS.md, "Panel"). No group needs them. Each face counts only
+with both its pictures, the one for pressed too; without it the next better one shows, weak - hurt - ordinary. The log
+has a line for a bad picture and none for a missing one.
 
 Speech is written in letters of size 56. In Grenze their capitals are 34 pixels tall, about four fifths of the
 original's 42. A text gets up to three lines, and smaller letters only if it doesn't fit in those; with Grenze every

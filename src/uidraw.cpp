@@ -62,9 +62,15 @@ bool UiDraw::ready(UiGroup group) {
     const int before = made_;
     whole = true;
     for (const UiPiece& p : uiPieces())
-        if (std::find(p.groups.begin(), p.groups.end(), group) != p.groups.end()) whole = whole && picture(p);
+        if (std::find(p.groups.begin(), p.groups.end(), group) != p.groups.end())
+            whole = whole && (picture(p) || (p.optional && ok_));
     if (made_ != before) art_.release();  // the textures hold them now
     return whole;
+}
+
+bool UiDraw::hasPicture(const std::string& name) {
+    const UiPiece* const piece = UiArt::piece(name);
+    return piece && ok_ && picture(*piece);
 }
 
 SDL_Texture* UiDraw::memory(const std::shared_ptr<const Image>& img) {

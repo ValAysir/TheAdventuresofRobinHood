@@ -281,6 +281,8 @@ void ArtPack::reject(File& file, const std::string& key, const std::string& why)
     logLine(("Art pack: " + key + ": " + why +
              (isBetween(key)               ? ", showing the nearest frame"
               : viewIn(key) != View::Own ? ", using the ordinary frame"
+              : key.rfind("ui/portrait-hurt", 0) == 0 || key.rfind("ui/portrait-weak", 0) == 0
+                  ? ", using another portrait"
                                          : ", using the original")).c_str());
 }
 

@@ -91,6 +91,8 @@ private:
     // Left in the notice's place, or where it is clear of the scroll.
     UiRect placeNotice(UiList& list, const std::string& words, int canvasW, const UiRect& calendar, bool ownCalendar,
                        const SpeechLook* speech);
+    // The pack's face for his health, or the next better one it has, pressed and not.
+    PanelState::Health faceFor(PanelState::Health health);
     // The status screen is shown, and drawn here.
     bool drawsStatus(const UiState& state);
     bool paint(SceneDraw& stage, const Frame& frame, const Made& made, SDL_Texture* canvas);

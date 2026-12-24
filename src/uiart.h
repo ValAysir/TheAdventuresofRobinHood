@@ -1,6 +1,7 @@
 // The interface's pictures and typeface in an art pack (folder ui/), in groups.
 // A group is on when the pack has all of it and all of it is good; otherwise
-// that part of the interface is drawn the original way. No SDL here.
+// that part of the interface is drawn the original way. Optional pieces don't count
+// for that: whoever draws them asks for them first. No SDL here.
 #pragma once
 #include <memory>
 #include <set>
@@ -22,6 +23,7 @@ struct UiPiece {
     int w, h;
     int borderX, borderY;  // of a plate: left and right, top and bottom; 0 = not one
     std::vector<UiGroup> groups;
+    bool optional = false;  // the groups do without it, missing or bad
 };
 const std::vector<UiPiece>& uiPieces();
 
@@ -36,7 +38,7 @@ public:
     // nullptr for any other name.
     static const UiPiece* piece(const std::string& name);
     // Of a group that is on, until release(). If the file has gone bad since
-    // has(), nullptr, and its groups are off.
+    // has(), nullptr, and its groups are off. An optional one: nullptr if there is no good one.
     const Image* image(const UiPiece& piece);
     const UiFont* font();  // nullptr without a good one
     // The pictures can go: read again if they are asked for again.

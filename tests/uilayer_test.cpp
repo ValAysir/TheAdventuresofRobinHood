@@ -357,6 +357,64 @@ void oneOff(const fs::path& dir) {
     }
 }
 
+// Which portrait is drawn for his health, by its colour: the healthy one 10 green, hurt 11, weak 12, and
+// 20 more when pressed. Those left out or bad: the next better one, for both looks.
+void faces(const fs::path& dir) {
+    struct Case { const char* name; std::vector<const char*> missing, bad; int face[3]; size_t lines; };
+    const std::vector<Case> cases = {
+        {"all four", {}, {}, {0, 1, 2}, 0},
+        {"none", {"hurt", "hurt-red", "weak", "weak-red"}, {}, {0, 0, 0}, 0},
+        {"no weak", {"weak", "weak-red"}, {}, {0, 1, 1}, 0},
+        {"no hurt", {"hurt", "hurt-red"}, {}, {0, 0, 2}, 0},
+        {"no weak-red", {"weak-red"}, {}, {0, 1, 1}, 0},
+        {"no hurt-red", {"hurt-red"}, {}, {0, 0, 2}, 0},
+        {"bad weak", {}, {"weak"}, {0, 1, 1}, 1},
+        {"bad hurt-red, no weak", {"weak", "weak-red"}, {"hurt-red"}, {0, 0, 0}, 1},
+        {"two bad", {}, {"hurt", "weak-red"}, {0, 0, 0}, 2},
+    };
+    const fs::path ui = dir / "all/ui";
+    static const char* const names[] = {"portrait", "portrait-hurt", "portrait-weak"};
+    for (const Case& c : cases) {
+        for (int h = 0; h < 3; ++h)
+            for (const bool red : {false, true})
+                png::save(ui / (std::string(names[h]) + (red ? "-red.png" : ".png")),
+                          solid(120, 120, uint8_t(10 + h + 20 * red)));
+        for (const char* name : c.missing) fs::remove(ui / ("portrait-" + std::string(name) + ".png"));
+        for (const char* name : c.bad) png::save(ui / ("portrait-" + std::string(name) + ".png"), solid(96, 120));
+        logged.clear();
+        Game g(dir / "all");
+        g.layer.prepare();
+        for (const auto view : {UiState::View::Panel, UiState::View::Pad})
+            for (int h = 0; h < 3; ++h)
+                for (const bool pressed : {false, true}) {
+                    const bool pad = view == UiState::View::Pad;
+                    const std::string what = std::string(c.name) + (pad ? ", pad, " : ", panel, ") + names[h] +
+                                             (pressed ? ", pressed" : "");
+                    UiState s = play(view);
+                    s.panel.icon[PanelState::PORTRAIT] = pressed ? PanelState::Pressed : PanelState::Ready;
+                    s.panel.health = PanelState::Health(h);
+                    check(g.layer.showsAll(s), what + ": its group is on");
+                    const Pixels px = g.show(s);
+                    const int x = pad ? CW - 160 : 150, y = pad ? CH - 264 : 1040;
+                    const uint32_t want = 0xFFFA00FA | uint32_t(10 + c.face[h] + 20 * pressed) << 8;
+                    check(px[size_t(y * CW + x)] == want, what);
+                    if (std::string(c.name) != "all four") continue;
+                    g.layer.devicesReset();
+                    g.stage.devicesReset();
+                    check(g.show(s) == px, what + ": the same after a reset");
+                    g.layer.switchOn(false);
+                    const Pixels off = g.show(s);
+                    s.panel.health = PanelState::Healthy;
+                    check(off == g.show(s) && off == g.enlarged(g.classic(s, nullptr)), what + ": F8 off, no difference");
+                    g.layer.switchOn(true);
+                }
+        check(logged.size() == c.lines, std::string(c.name) + ": lines in the log: " + std::to_string(logged.size()));
+    }
+    for (int h = 0; h < 3; ++h)  // as the others have them
+        for (const char* end : {".png", "-red.png"}) png::save(ui / (names[h] + std::string(end)), solid(120, 120));
+    logged.clear();
+}
+
 struct Extent { int x0 = CW, y0 = CH, x1 = 0, y1 = 0, n = 0; };
 Extent extent(const Pixels& px, uint32_t colour) {
     Extent e;
@@ -803,6 +861,7 @@ int main(int argc, char** argv) {
         mixed(dir);
         panelAndPointer(dir);
         oneOff(dir);
+        faces(dir);
         speech(dir);
         windows(dir);
         statusScreen(dir);

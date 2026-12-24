@@ -37,6 +37,8 @@ std::vector<UiPiece> makePieces() {
     add(both, 24, 600, {"bar-blue", "bar-red"});
     add(both, 28, 24, {"tip-blue", "tip-red"});
     add(both, 120, 120, {"portrait", "portrait-red"});
+    for (const char* name : {"portrait-hurt", "portrait-hurt-red", "portrait-weak", "portrait-weak-red"})
+        all.push_back({name, 120, 120, 0, 0, both, true});
     add(both, 70, 90, {"purse"});
     add({G::Pad}, 116, 116, {"disc", "disc-red"});
     add({G::Pad, G::Windows}, 48, 48, {"button-a", "button-b"});
@@ -96,10 +98,10 @@ bool UiArt::check(UiGroup group) {
     // The names first: that is quick, and a group often lacks more than one.
     if (group == UiGroup::Base && !pack_.hasUiFont()) return missing("font.ttf");
     for (const UiPiece& p : uiPieces())
-        if (isIn(p, group) && !pack_.hasUi(p.name)) return missing(p.name + ".png");
+        if (isIn(p, group) && !p.optional && !pack_.hasUi(p.name)) return missing(p.name + ".png");
     if (group == UiGroup::Base && !font()) return false;
     for (const UiPiece& p : uiPieces())
-        if (isIn(p, group) && !good_.count(&p) && !image(p)) return false;
+        if (isIn(p, group) && !good_.count(&p) && !image(p) && !p.optional) return false;
     return true;
 }
 
@@ -109,7 +111,8 @@ const Image* UiArt::image(const UiPiece& piece) {
         good_.insert(&piece);
     } else {
         good_.erase(&piece);
-        for (const UiGroup group : piece.groups) state_[size_t(group)] = State::Off;
+        if (!piece.optional)
+            for (const UiGroup group : piece.groups) state_[size_t(group)] = State::Off;
     }
     return img;
 }

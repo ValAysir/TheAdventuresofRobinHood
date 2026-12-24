@@ -25,6 +25,7 @@ public:
     // first time (and after devicesReset) this reads its files and makes the
     // textures, up to 50 ms for the largest: ask before it is needed. Then it costs nothing.
     bool ready(UiGroup group);
+    bool hasPicture(const std::string& name);  // of a piece a group does without
     // Paint the list; everything in it must be of groups that are ready. light: how
     // bright the game shows its picture now (SceneDraw::dimming). False if something
     // couldn't be drawn, with one line in the log: the canvas may have part of the

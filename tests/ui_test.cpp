@@ -244,6 +244,31 @@ void groups(const fs::path& dir, const png::Bytes& font) {
             check(art.has(g) == (g != UiGroup::Panel && g != UiGroup::Pad), "a bad icon turns off panel and pad view");
         check(logged.size() == 1, "and is logged once");
     }
+    {   // the faces can be left out: nobody asks for them, nothing goes off
+        const std::vector<std::string> faces = {"portrait-hurt", "portrait-hurt-red", "portrait-weak", "portrait-weak-red"};
+        int optional = 0;
+        for (const UiPiece& p : uiPieces()) optional += p.optional;
+        check(optional == 4, "four pieces can be left out");
+        for (const std::string& name : faces) {
+            const UiPiece* const p = UiArt::piece(name);
+            check(p && p->optional && p->w == 120 && p->h == 120, name + " can be left out");
+            if (!p) return;
+        }
+        writePack(dir / "faceless", EVERY, font);
+        for (const std::string& name : faces) fs::remove(dir / "faceless/ui" / (name + ".png"));
+        for (const bool bad : {false, true}) {
+            if (bad) png::save(dir / "faceless/ui/portrait-hurt.png", solid(120, 119, {1, 2, 3, 255}));
+            logged.clear();
+            ArtPack pack((dir / "faceless").u8string());
+            UiArt art(pack);
+            for (int k = 0; k < 3; ++k) {
+                for (const UiGroup g : EVERY) check(art.has(g), "without the faces every group is on");
+                for (const std::string& name : faces) check(!art.image(*UiArt::piece(name)), "no " + name);
+            }
+            check(logged.size() == size_t(bad), "faces: a line for the bad one, none for a missing one");
+            check(!bad || logged[0].find("ui/portrait-hurt.png: ") != std::string::npos, "the line names it");
+        }
+    }
     {   // a pack from before
         png::save(dir / "old/icons/01.png", solid(80, 96, {1, 2, 3, 255}));
         logged.clear();
@@ -430,7 +455,7 @@ void drawing(const fs::path& dir, const png::Bytes& font) {
     paint(calendar);
     check(ui.made() == made + 6, "ready: only the words are left to make");
     made = ui.made();
-    check(ui.ready(UiGroup::Panel) && ui.ready(UiGroup::Pad) && ui.made() == made + 75, "shared pieces are made once");
+    check(ui.ready(UiGroup::Panel) && ui.ready(UiGroup::Pad) && ui.made() == made + 79, "shared pieces are made once");
 
     // Pixels from memory: made once, made anew for another picture, let go with it.
     auto photo = [](Rgba c) {
