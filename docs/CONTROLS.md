@@ -243,7 +243,8 @@ written beside the old one and renamed.
   closes and the note shows in play. What the player presses until then is ignored, but for F9 and
   closing the window. Quitting, a new game and loading wait for any save still asked for, a quick
   save or autosave too, with the game in turbo and Escape pressed if it waits somewhere; after
-  2 seconds they go ahead, and stderr says what was not saved.
+  2 seconds they go ahead, and `robinhood.log` says what was not saved. A picture still waiting for art (above) is taken then as
+  it is.
 * **Loading** restarts the machine with the chosen file served as `STATUS.DTA`
   (`MachineOptions::statusFile`), runs it in turbo (a virtual clock, no sound) and clicks
   through the title until the live view appears: about a quarter of a second.
@@ -286,7 +287,7 @@ pointer somewhere instead); `hkey F5` presses a key the port handles; `state` al
 `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE` the scene canvas
 (of the widescreen live view; with the pack's interface on also at 4:3, on the status screen and
 on the map), `quit` closes the window, `devicereset` acts as if the graphics device had lost its
-textures, and
+textures, `realkey Right 1` (0 to let go) sends a key as the system does, and
 `targetsreset` as if it had lost only the canvas, which Direct3D 9 does whenever the window changes
 size. `frames` lists every change from one character frame to another so far, as `AAA-BBB`, how
 often it happened, and `Robin` if it was his, then `side`, `up` or `down` if he walked straight: the

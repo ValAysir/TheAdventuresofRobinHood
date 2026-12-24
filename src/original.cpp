@@ -169,6 +169,13 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     ControllerScheme scheme;
     scheme.setStepSpeedScreen(opt.screenSpeed);
     struct { bool up = false, down = false, left = false, right = false; } arrows;
+    auto arrowKey = [&](SDL_Scancode sc) {
+        return sc == SDL_SCANCODE_UP      ? &arrows.up
+               : sc == SDL_SCANCODE_DOWN  ? &arrows.down
+               : sc == SDL_SCANCODE_LEFT  ? &arrows.left
+               : sc == SDL_SCANCODE_RIGHT ? &arrows.right
+                                          : nullptr;
+    };
     Picture screenArt;
     try {
         screenArt = loadPicture(dir, "SCREEN.GFX");
@@ -413,8 +420,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         }
         return true;
     };
-    // Leaves it due if there is more art to come.
+    // Leaves it due if there is more art to come, but not when this run ends.
     auto takePictureDue = [&](recomp::Machine& m) {
+        if (quitting || restartPending) pictureDue.age = PICTURE_WAITS;
         const Uint64 began = SDL_GetPerformanceCounter();
         Image picture;
         const bool taken = takePicture(m, picture);
@@ -448,7 +456,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         toastLeft = 1.5f;
         if (saveFailed) {
             pictureDue.slot = -1;
-            std::fprintf(stderr, "Couldn't write %s\n", store.path(slot).c_str());
+            logLine(("Couldn't write " + store.path(slot)).c_str());
             return;
         }
         if (std::getenv("RH_WATCH_SAVE"))
@@ -843,6 +851,9 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         bool moved = false, ld = false, lu = false, rd = false, ru = false;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            // An arrow key let go is let go, whatever has the keys now: nobody tells of it again.
+            if (e.type == SDL_KEYUP)
+                if (bool* const arrow = arrowKey(e.key.keysym.scancode)) *arrow = false;
             // On the way out: the game may still be led to its safe point, by the port alone.
             if ((quitting || restartPending) && e.type >= SDL_KEYDOWN && e.type <= SDL_MOUSEWHEEL) continue;
             switch (e.type) {
@@ -861,16 +872,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                     if (loading) break;  // no input reaches the game while loading
                     if (uiKey(e.key.keysym.scancode, e.type == SDL_KEYDOWN)) break;
                     if (portKey(e.key.keysym.scancode, e.type == SDL_KEYDOWN)) break;
-                    {
-                        // Arrow keys walk screen-relative (the game itself doesn't use them).
-                        const bool down = e.type == SDL_KEYDOWN;
-                        switch (e.key.keysym.scancode) {
-                            case SDL_SCANCODE_UP: arrows.up = down; continue;
-                            case SDL_SCANCODE_DOWN: arrows.down = down; continue;
-                            case SDL_SCANCODE_LEFT: arrows.left = down; continue;
-                            case SDL_SCANCODE_RIGHT: arrows.right = down; continue;
-                            default: break;
-                        }
+                    // Arrow keys walk screen-relative (the game itself doesn't use them).
+                    if (bool* const arrow = arrowKey(e.key.keysym.scancode)) {
+                        *arrow = e.type == SDL_KEYDOWN;
+                        break;
                     }
                     if (uint8_t sc = pcScancode(e.key.keysym.scancode)) m.keyEvent(sc, e.type == SDL_KEYDOWN);
                     break;
@@ -972,6 +977,11 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 const SDL_Scancode sc = SDL_GetScancodeFromName(s.a.c_str());
                 if (!uiKey(sc, true)) portKey(sc, true);
                 if (!uiKey(sc, false)) portKey(sc, false);
+            } else if (s.cmd == "realkey") {  // a key as the system sends it: realkey Right 1, realkey Right 0
+                SDL_Event k{};
+                k.type = std::atoi(s.b.c_str()) ? SDL_KEYDOWN : SDL_KEYUP;
+                k.key.keysym.scancode = SDL_GetScancodeFromName(s.a.c_str());
+                SDL_PushEvent(&k);
             } else if (s.cmd == "press" || s.cmd == "press2" || s.cmd == "rpress") {
                 // A mouse button in the window: press X Y; press2: the second click of a double click.
                 const int x = std::atoi(s.a.c_str()), y = std::atoi(s.b.c_str());
@@ -1070,6 +1080,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             recomp::framesLasting(PendingSaves::PRESS_EVERY, m.paceHz()));
         if (step.press) pressEscape(m);
         if (ending) {
+            if (pictureDue.slot >= 0) takePictureDue(m);
             if (step.end) m.requestQuit();
             else m.setTurbo(true);  // to the safe point; the window keeps the last picture
             return;
@@ -1300,7 +1311,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                              unsigned(SDL_GetPerformanceCounter() * 1000 / SDL_GetPerformanceFrequency()));
             machine->run();
             for (const int lost : pendingSaves.take())
-                std::fprintf(stderr, "Not saved, the game didn't get there in time: %s\n", store.path(lost).c_str());
+                logLine(("Not saved, the game didn't get there in time: " + store.path(lost)).c_str());
             if (!restartPending || quitting) break;
             // Restart into the requested save (or a new game: slot -1).
             restartPending = false;
