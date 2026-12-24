@@ -51,6 +51,9 @@ Everything is sent as the clicks above, so the game behaves exactly as with a mo
   clicks once an update, after it has moved the view and everybody in it, and finds the first character in its list whose
   box (17 x 17) is there (`29B2`). The port gives it a click on nothing, and as it is read tells the rules what a hit
   would (`21A0`, event 3 or 4), if he is in the view then. If he isn't, nobody is clicked and the icon goes on waiting.
+* **An icon that waits** (after a miss, or armed with the mouse): its own button uses it on whoever is marked now. With nobody
+  marked it is put away, and any other icon's button, B's heart too, or a push of the stick puts it away as well, as clicking
+  another icon does in the game; the other icon takes a second press.
 * With no icons shown at all (speech, "click to continue"), A clicks the middle of the screen.
 * **D-pad:** the nearest character within 45° of that direction from Robin (sprite centres on
   screen); the same direction again moves to the next one that way, nearest first, wrapping.

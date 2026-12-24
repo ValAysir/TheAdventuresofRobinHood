@@ -178,7 +178,9 @@ void ControllerScheme::faceButton(recomp::Machine& m, Face f, bool now, bool bef
     if (m.ds8(uint16_t(ICON_TARGETED + icon)) == 1) {
         // One press: arm the icon, then click the target once armed. Nobody
         // in view: do nothing (no arming left behind).
-        if (!inView(m, target_) || pendingIcon_ >= 0 || targeting(m)) return;
+        if (pendingIcon_ >= 0) return;
+        if (targeting(m)) return useWaiting(m, icon);
+        if (!inView(m, target_)) return;
         clickIcon(m, icon, true);
         pendingIcon_ = icon;
         pendingTarget_ = target_;
@@ -190,6 +192,15 @@ void ControllerScheme::faceButton(recomp::Machine& m, Face f, bool now, bool bef
         heldIcon_[icon] = true;
         return;
     }
+    clickIcon(m, icon, true);
+    clickIcon(m, icon, false);
+}
+
+// An icon has been waiting for its target: its own button uses it on whoever is marked now.
+// Without anybody, or by another's button, it is put away, as the game does it for any icon.
+void ControllerScheme::useWaiting(recomp::Machine& m, int icon) {
+    if (!m.clicksRead()) return;  // it may be used already: the button twice in quick succession
+    if (icon == m.ds8(ICON_LAST) && inView(m, target_)) return clickCharacter(m, target_);
     clickIcon(m, icon, true);
     clickIcon(m, icon, false);
 }

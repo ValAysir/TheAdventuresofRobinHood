@@ -95,6 +95,38 @@ void tell(const std::vector<Update>& seen) {
     }
 }
 
+// The pad's press on somebody, at 0,0 in the game's click slot, as it goes through this case, looked at in every
+// frame: one put there and read within a frame goes unnoticed.
+struct Reading {
+    bool waits = false;   // in the slot at this frame
+    int since = 0;        // the update it was put there
+    int reads = 0;        // times the game has read one: not while a picture or the map is up, which throw it away
+    bool seen = false;    // he was in the view at the last one
+    bool thrown = false;  // one was thrown away by those
+    bool late = false;    // one waited for more than an update, since a key was read first
+    bool early = false;   // the rules had a hit while it was still unread, or behind a picture
+    int event = 0, map = 0;  // at the last frame; frames with the map up
+} reading;
+
+void watch(const Machine& m, int update) {
+    Reading& r = reading;
+    const bool waits = m.ds8(0x219A) == 1 && m.ds16(0x219B) == 0 && m.ds16(0x219D) == 0;
+    const bool other = m.ds8(0x2209) == 1 || m.ds8(0x6708) == 1;
+    if (waits && !r.waits) r.since = update;
+    if (waits && update > r.since) r.late = true;
+    if (r.waits && !waits && !other) {
+        ++r.reads;
+        r.seen = m.ds8(0x5973 + SOMEBODY) != 0xFF && m.ds16(0x0261 + 2 * SOMEBODY) != 0xFFFF;
+    }
+    r.thrown |= r.waits && !waits && other;
+    const int event = m.ds8(0x6707);
+    if ((waits || other) && event == 3 && r.event != 3) r.early = true;
+    if (waits && r.waits && update == r.since + 1 && m.ds8(STATE) == 22) r.early = true;
+    r.event = event;
+    r.waits = waits;
+    r.map += m.ds8(0x6708) == 1;
+}
+
 class Game {
 public:
     Game(const char* data, std::vector<Case> cases) : cases_(std::move(cases)) {
@@ -126,6 +158,7 @@ private:
             return;
         }
         if (start_.empty() || at_ >= cases_.size()) return;
+        watch(m, int(seen_.size()));
         PadState pad;
         pad.connected = true;
         cases_[at_].play(m, pad, int(seen_.size()) - 1, first_);
@@ -186,6 +219,7 @@ private:
         m.mouse().left = false;
         glide_.reset();
         seen_.assign(1, {});
+        reading = {};
         phase_ = -1;
         first_ = true;
         last_ = clock_.t;
@@ -821,7 +855,9 @@ std::vector<Case> targets(bool many) {
                     if (his) t.updates += int(hit - at);
                     if (many) return;
                     if (a.gone) check(!hit && u.back().armed == 1, name + ": nobody is hit, the icon still waits");
-                    else check(his || (out && !hit), name + ": he is hit");
+                    else check(hit ? his : reading.reads ? !reading.seen : out,
+                               name + ": he is hit, if he is in the view as it is read");
+                    check(!reading.early, name + ": not before it is read");
                 };
                 const int back = a.robin == 4 ? -4 : 0;
                 all.push_back({name, press / 13 + 8, play, judge, back * way.x, back * way.y});
@@ -838,6 +874,165 @@ void tellTargets() {
     }
 }
 
+// ---- what may come between, and the button again ----
+
+struct Press { int at, icon; };  // frame; the pad's button for that icon
+struct Between {
+    std::vector<Press> presses;
+    int letterOff = -1;                        // S held from 20 on, until then
+    // Once the press on him is in the slot:
+    bool hidden = false, gone = false, map = false;
+    int back = 100000;                         // frame he is there again
+    int picture = -1;                          // frame a picture comes up; Escape 60 later
+    int mouse = -1;                            // frame somebody else is clicked, whom the pad has not marked
+};
+
+Case between(const std::string& name, const Between& b, int updates,
+             std::function<void(const std::vector<Update>&)> judge) {
+    struct Now { int frame = 0; bool slot = false, due = false; };  // due: the rule
+    auto now = std::make_shared<Now>();
+    constexpr int ELSE = 11;
+    auto play = [=](Machine& m, PadState& pad, int, bool first) {
+        const int f = now->frame++;
+        if (f == 0) {
+            for (int icon : {8, 9, 11}) m.setByte(uint16_t(ICONS + icon), 2);
+            m.setByte(0x0FD1 + 32 * SOMEBODY + 12, 2);  // one who can be fought, robbed and given to
+            m.setByte(0x0FD1 + 32 * SOMEBODY, 100);
+        }
+        if (reading.waits && !now->slot) {
+            now->slot = true;
+            now->due |= b.map;
+        }
+        const bool away = now->slot && b.gone && f < b.back;
+        if (away) putAt(m, SOMEBODY, 0xFFFF, 0xFFFF);
+        else if (first && (m.ds8(STATE) == IDLE || m.ds8(STATE) == WALKING)) bringSomebody(m);
+        if (now->slot && b.hidden) word(m, 0x0261 + 2 * SOMEBODY, 0xFFFF);
+        if (b.mouse >= 0 && first && f >= 40) putAt(m, ELSE, m.ds16(X) - 16, m.ds16(Y) + 8);
+        if (f == b.mouse || f == b.mouse + 4) {
+            m.mouse().x = m.ds8(0x59C3 + ELSE) + 64 + 3;
+            m.mouse().y = m.ds8(0x59EB + ELSE) + 16 + 7;
+            m.mouse().left = f == b.mouse;
+            m.mouseChanged(true, f == b.mouse, f != b.mouse, false, false);
+        }
+        if (b.letterOff >= 0 && (f == 20 || f == b.letterOff)) m.keyEvent(0x1F, f == 20);
+        const int up = b.map ? 200 : b.picture + 60;
+        if ((b.picture >= 0 || b.map) && (f == up || f == up + 6)) m.keyEvent(1, f == up);
+        for (const Press& p : b.presses) {
+            if (f < p.at || f >= p.at + 3) continue;
+            pad.lt = p.icon == 8 || p.icon == 6 || p.icon == 5;
+            pad.y = p.icon == 8;
+            pad.x = p.icon == 1 || p.icon == 6;
+            pad.a = p.icon == LIPS || p.icon == 5;
+            pad.b = p.icon == HEART;
+        }
+        if (f == b.picture) now->due = true;
+    };
+    auto rule = [=](Machine& m) {
+        if (!now->due) return;
+        now->due = false;
+        if (b.map) return action(m, recomp::f_7bfc, 0);
+        action(m, recomp::f_7caa, 79);
+        action(m, recomp::f_7cf5, 0);
+        action(m, recomp::f_7d3b, 0);
+    };
+    Case c{name, updates, play, judge};
+    c.rule = rule;
+    return c;
+}
+
+int late = 0, thrownAway = 0;
+
+std::vector<Case> betweens() {
+    std::vector<Case> all;
+    using Seen = std::vector<Update>;
+    constexpr int A = 100;  // the button's frame
+    auto used = [](const Seen& u, int icon) {
+        return std::any_of(u.begin() + 1, u.end(), [=](const Update& v) { return (v.used >> icon & 1) != 0; });
+    };
+    // Each action to its effect.
+    for (const int icon : {1, 5, 6, 8}) {
+        const std::string name = "icon " + std::to_string(icon) + " on him";
+        all.push_back(between(name, {{{A, icon}}}, 20, [=](const Seen& u) {
+            check(used(u, icon) && u.back().other == SOMEBODY && !u.back().armed, name);
+        }));
+    }
+    for (int later = 0; later < 40; later += 3) {
+        const std::string name = "a picture after " + std::to_string(later);
+        Between b{{{A, LIPS}}};
+        b.picture = A + later;
+        all.push_back(between(name, b, 20, [=](const Seen& u) {
+            thrownAway += reading.thrown;
+            check(!reading.early, name + ": no hit behind it");
+            check(!reading.thrown || !used(u, LIPS), name + ": no hit if the game doesn't read the press");
+            check(reading.thrown || !reading.reads || used(u, LIPS), name + ": a hit if it does");
+        }));
+        b.mouse = b.picture + 100;
+        all.push_back(between(name + ", then the mouse", b, 26, [=](const Seen& u) {
+            if (reading.thrown) check(used(u, LIPS) && u.back().other == 11, name + ": the mouse's own click counts");
+        }));
+    }
+    for (int sub = 0; sub < 13; sub += 3) {
+        const std::string at = " (" + std::to_string(sub) + ")";
+        Between b{{{A + sub, LIPS}}};
+        b.hidden = true;
+        all.push_back(between("hidden" + at, b, 18, [=](const Seen& u) {
+            check(reading.reads == 1 && !used(u, LIPS), "hidden meanwhile: no hit" + at);
+        }));
+        b.hidden = false;
+        b.map = true;
+        all.push_back(between("map" + at, b, 24, [=](const Seen& u) {
+            check(!used(u, LIPS) && !reading.early, "the map up meanwhile: no hit" + at);
+            check(reading.map > 40, "the map up meanwhile: no place is picked on it" + at);
+        }));
+        // A letter let go is read first, and the press an update later.
+        for (int off = 0; off < 40; off += 3) {
+            const std::string name = "S let go after " + std::to_string(off) + at;
+            Between k{{{A + sub, LIPS}}};
+            k.letterOff = A + off;
+            all.push_back(between(name, k, 20, [=](const Seen& u) {
+                late += reading.late;
+                check(!reading.early && used(u, LIPS) && u.back().other == SOMEBODY, name + ": he is hit, once read");
+            }));
+        }
+        // The button again.
+        Between g{{{A + sub, LIPS}, {A + sub + 90, LIPS}}};
+        g.gone = true;
+        g.back = A + sub + 60;
+        all.push_back(between("missed, and again" + at, g, 24, [=](const Seen& u) {
+            check(used(u, LIPS) && u.back().other == SOMEBODY && !u.back().armed,
+                  "missed, and again: he is hit" + at);
+        }));
+        g.back = 100000;
+        all.push_back(between("missed, and nobody there" + at, g, 24, [=](const Seen& u) {
+            check(u[15].armed == 1 && !used(u, LIPS) && !u.back().armed && u.back().lit == 2,
+                  "missed, and again with nobody there: the icon is put away" + at);
+        }));
+        g.back = A + sub + 60;
+        g.presses[1].icon = 1;
+        all.push_back(between("missed, and another" + at, g, 26, [=](const Seen& u) {
+            check(!used(u, LIPS) && !used(u, 1) && !u.back().armed, "another icon's button puts it away" + at);
+        }));
+        g.presses.push_back({A + sub + 150, 1});
+        all.push_back(between("missed, and another twice" + at, g, 32, [=](const Seen& u) {
+            check(!used(u, LIPS) && used(u, 1) && u.back().other == SOMEBODY && !u.back().armed,
+                  "and the second time uses that" + at);
+        }));
+        g.presses = {{A + sub, LIPS}, {A + sub + 90, HEART}};
+        all.push_back(between("missed, and the heart" + at, g, 26, [=](const Seen& u) {
+            check(!used(u, LIPS) && !used(u, HEART) && !u.back().armed, "the heart's button puts it away" + at);
+        }));
+    }
+    // Twice in quick succession is once.
+    for (int gap = 5; gap < 60; gap += 3) {
+        const std::string name = "the button again after " + std::to_string(gap);
+        all.push_back(between(name, {{{A, LIPS}, {A + gap, LIPS}}}, 24, [=](const Seen& u) {
+            check(used(u, LIPS) && u.back().other == SOMEBODY && !u.back().armed && reading.reads <= 1,
+                  name + ": once");
+        }));
+    }
+    return all;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -848,6 +1043,8 @@ int main(int argc, char** argv) {
     const bool waiting = argc == 3 && std::string(argv[2]) == "waits";
     if (aiming) {
         all = targets(true);
+    } else if (argc == 3 && std::string(argv[2]) == "between") {
+        all = betweens();
     } else if (waiting) {
         all = waits(1);
     } else if (argc > 3) {
@@ -858,10 +1055,15 @@ int main(int argc, char** argv) {
         for (Case& c : succession()) all.push_back(std::move(c));
         for (Case& c : targets(false)) all.push_back(std::move(c));
         for (Case& c : waits(5)) all.push_back(std::move(c));
+        for (Case& c : betweens()) all.push_back(std::move(c));
         for (int seed = 1; seed <= 150; ++seed) all.push_back(random(seed, false));
     }
     Game(argv[1], std::move(all)).play();
     if (argc < 4 && !waiting) tellTargets();
+    if (argc < 4 && !aiming && !waiting) {
+        check(late > 0 && thrownAway > 0, "a key was read first, and a picture threw a press away");
+        std::printf("a key read first in %d, the press thrown away in %d\n", late, thrownAway);
+    }
     if (argc < 4 && !aiming) tellWaits(waiting ? 1 : 5);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;

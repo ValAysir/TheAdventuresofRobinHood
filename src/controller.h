@@ -72,6 +72,7 @@ private:
     bool targeting(const recomp::Machine& m) const;
     void faceButton(recomp::Machine& m, Face f, bool now, bool before);
     void updatePending(recomp::Machine& m, float dt);
+    void useWaiting(recomp::Machine& m, int icon);
     void pickToward(recomp::Machine& m, const std::vector<int>& targets, float dx, float dy);
 
     PadState prev_;

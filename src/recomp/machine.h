@@ -136,6 +136,7 @@ public:
     // last icon pressed (0080:2923), so a heart pressed on the way kept him walking for ever.
     void queueRelease(int icon) { queue({0, 0, false, icon, -1}); }
     bool clickQueueEmpty() const { return clickQueue_.empty(); }
+    bool clicksRead() const;  // every click so far, and the rules have heard of a target
 
     Cpu& cpu() { return cpu_; }
     uint8_t* memory() { return mem_.data(); }

@@ -26,6 +26,7 @@ constexpr uint32_t BIOS_IRET = 0xF000FF53u;
 constexpr uint16_t ICON_LAST = 0x27E4;   // the icon pressed last
 constexpr uint16_t ICON_WAITS = 0x27CE;  // 1: it is for a target, and waits for one
 constexpr uint16_t EVENT = 0x6707;       // 1: an icon was pressed and the rules haven't heard yet
+constexpr uint16_t PICTURE = 0x2209;     // 1: a picture is up
 constexpr uint16_t MAP = 0x6708;         // 1: the crystal ball's map is up
 constexpr uint16_t BUTTON = 0x3F5C;      // the mouse's, as the game last heard
 constexpr uint16_t KEYMAP = 0x27CF;      // the scancode of each icon's key
@@ -214,10 +215,17 @@ void Machine::updateWorld() {
     const bool armed = ds8(ICON_WAITS) == 1;
     const uint8_t last = ds8(ICON_LAST);
     if (icon >= 0 && !armed) setByte(ICON_LAST, uint8_t(icon));
-    if (target_ >= 0 && ds8(MAP) == 1) setByte(0x219A, 0);  // there it would be a place
+    // A press on somebody. What waits for a key or a click has its own use for one (as above), and
+    // on the map it would be a place. While a picture is up the world stands still.
+    if (ds8(0x219A) != 1) target_ = -1;
+    if (target_ >= 0 && ds8(MAP) == 1) {
+        setByte(0x219A, 0);
+        target_ = -1;
+    }
+    const bool reads = target_ >= 0 && ds8(PICTURE) != 1 && ds16(0x219B) == 0 && ds16(0x219D) == 0;
     runIsr(8);
-    if (target_ >= 0 && ds8(0x219A) != 1) {  // it has read the press, on nothing, if no key came first
-        if (ds8(MAP) != 1) hitTarget(target_);
+    if (reads && ds8(0x219A) == 0) {  // else a key came first
+        hitTarget(target_);
         target_ = -1;
     }
     if (!armed || ds8(ICON_WAITS) != 1) return;
@@ -231,6 +239,7 @@ void Machine::updateWorld() {
 void Machine::hitTarget(int who) {
     // As 0080:29DA does for the first character it finds under a click, in this same update: it has
     // moved the view and placed everybody in it (0080:5A17) before it read the click.
+    if (who == ds16(0x0004) || who >= ds16(0x0007)) return;
     if (ds8(uint16_t(0x5973 + who)) == 0xFF || ds16(uint16_t(0x0261 + 2 * who)) == 0xFFFF) return;
     setByte(0x21A0, uint8_t(who));
     setByte(EVENT, ds8(ICON_WAITS) == 1 ? 3 : 4);
@@ -241,6 +250,10 @@ unsigned Machine::arrowsOf(uint8_t scancode) const {
     for (int icon = 14; icon <= 17; ++icon)
         if (ds8(uint16_t(KEYMAP + icon)) == scancode) icons |= 1u << icon;
     return icons;
+}
+
+bool Machine::clicksRead() const {
+    return clickQueue_.empty() && ds8(0x219A) == 0 && ds8(0x219F) == 0 && ds8(EVENT) != 3;
 }
 
 bool Machine::arrowHeld() const {
@@ -397,6 +410,7 @@ void Machine::runMouseHandler() {
         mouseIcon_ = iconAt(std::min(mouse_.x, 0x130) + 5, std::min(mouse_.y, 0xB8) + 1);
         if (ds8(MAP) == 1) mouseIcon_ = -1;  // no icons there
         pressLost_ = now == 1;  // another hasn't been read yet
+        if (!pressLost_) target_ = -1;
     }
     if (pressLost_) {  // the game takes it, and its release, for a release of the other
         setByte(0x219A, now);
