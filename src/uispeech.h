@@ -42,12 +42,25 @@ struct SpeechLook {
     UiRect whole() const { return {sheet.x - 33, sheet.y - 5, sheet.w + 66, sheet.h + 25}; }  // ribbon and shadow too
 };
 
+// Where the caption of one of the game's pictures goes: along the top, where the game has
+// it, or the bottom, if a face would be under it.
+struct CaptionSpot {
+    const char* picture;  // its file
+    bool bottom;
+    SpeechTip tip;  // of a tail, in the picture's own pixels; not shown: nobody speaks in it
+};
+// nullptr: a picture without captions.
+const CaptionSpot* captionSpot(const std::string& picture);
+
 // Keeps the scroll still while one text shows, but for what it takes to reach a speaker who walks.
 class SpeechPlace {
 public:
     // serial: Speech::serial. The same words said anew find their place anew.
     const SpeechLook& place(const std::string& words, int speaker, uint32_t serial, const SpeechRoom& room,
                             const SpeechTip& tip, const UiMeasure& measure);
+    // The same words over a picture of the game's. left: the picture's first column.
+    const SpeechLook& caption(const std::string& words, uint32_t serial, const std::string& picture, int left,
+                              const UiMeasure& measure);
 
 private:
     void choose(const std::string& words, const SpeechTip& tip, const UiMeasure& measure);
@@ -56,6 +69,7 @@ private:
     int speaker_ = -1;
     uint32_t serial_ = 0;
     SpeechRoom room_;
+    std::string picture_;    // the scroll is over this one; empty: over the live view
     int from_ = 0, to_ = 0;  // the sheet stays between these columns
 };
 

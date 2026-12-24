@@ -44,6 +44,10 @@ struct UiState {
         int speaker = -1;
         uint32_t serial = 0;  // Speech::serial
         SpeechTip tip;  // canvas pixels
+        // The file of the game's picture they are the caption of, empty over the live view
+        // (nobody speaks then, and there is no tip), and that picture's first column, canvas pixels.
+        std::string picture;
+        int pictureX = 0;
     } speech;
     StatusScreen status;
     SaveWindow saves;

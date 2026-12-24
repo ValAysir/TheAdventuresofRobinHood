@@ -358,7 +358,8 @@ void Widescreen::findOverlays(const recomp::Machine& m, const uint8_t* screen, i
 }
 
 Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* screen, int width, float dt,
-                                       const std::vector<ScreenPixel>& pointer, const std::vector<int16_t>& speech) {
+                                       const std::vector<ScreenPixel>& pointer, const std::vector<int16_t>& speech,
+                                       const uint8_t* picture) {
     Layout& L = layout_;
     L = Layout();
     L.width = width = std::max(320, width);
@@ -367,6 +368,7 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
     top_.box = top_.restBox = OnTop::Box();
     top_.speech = false;
     top_.pointer.clear();
+    uncaptioned_.clear();
     auto placePointer = [&] {
         for (const ScreenPixel& p : pointer) {
             // In 4:3 without the panel too: something else is drawn there.
@@ -385,6 +387,10 @@ Widescreen::Layout Widescreen::prepare(const recomp::Machine& m, const uint8_t* 
         lookX_ = lookY_ = lookVX_ = lookVY_ = 0;
         L.pictureX = (width - 320) / 2;
         if (live_ && m.viewSnapshot().buffer.size() == size_t(VW) * VH) findOverlays(m, screen, L.pictureX, speech);
+        if (!live_ && picture)
+            for (int k = 0; k < int(speech.size()); ++k)
+                if (speech[size_t(k)] >= 0)
+                    uncaptioned_.push_back({k / 320 * width + L.pictureX + k % 320, picture[k]});
         placePointer();
         return L;
     }
@@ -404,6 +410,8 @@ void Widescreen::paint(const recomp::Machine& m, const uint8_t* screen, uint8_t*
     if (!L.world) {
         std::memset(out, 0, size_t(width) * H);
         for (int y = 0; y < H; ++y) std::memcpy(out + y * width + L.pictureX, screen + y * 320, 320);
+        if (without.speech)
+            for (const ScreenPixel& p : uncaptioned_) out[p.at] = p.colour;
         if (without.speech && live_) {
             if (top_.speech)  // what is beneath the bubble
                 for (int y = top_.box.y; y < top_.box.y + top_.box.h; ++y)

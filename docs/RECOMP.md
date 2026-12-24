@@ -178,6 +178,25 @@ wording in all four languages with the game's own code and reads the letters bac
 calendar, or below it if three lines don't fit there or the speaker can't be reached from there, and keeps it still while one text shows, except to
 follow a speaker who walks out from under it. The "Saved" note makes room.
 
+**Captions.** Action 83 (`7CAA`) fades out, loads the picture its message names (`547A` keeps the name at `DS:546D`) and fades in; 84 prints
+a caption over it, in the same strip; 85 (`7CF5`) waits for a key, a click or its number of 0.22 s (0: no end); 86 (`7D3B`) fades back to
+the view. While `DS:2209` is 1 no time runs, so a caption stays until the next one is printed over it or the picture goes. Nothing is
+ever put back beneath it.
+
+| Picture | English messages | Wait |
+|---------|------------------|------|
+| WIZARD.GFX, the druid Aelfstan: his gift | 165, 166, 167 | 40, 40, 90 |
+| the same, his runes | two or three of 206 to 223 | 40 each, the last 90 |
+| GALLOWS.GFX: somebody hanged | 355 | 60 |
+| GALLOWS.GFX or DYING.GFX: Robin's end | 81, 82 or 83 | 0 |
+| DYING.GFX: his remorse | 335 | 0 |
+| WON1.GFX | 342 or 343 | 0 |
+| WON2.GFX | 352 | 0 |
+
+The other pictures have none. `StoryPictures` (`src/storypicture.cpp`) knows the picture by that name and by its pixels below the strip, and has
+its file's pixels for `SpeechWatch` and for `Widescreen`, which puts them where the caption was left out. `captionSpot`
+(`src/uispeech.cpp`) says for each picture where the scroll goes and what a tail points at.
+
 ## Scene canvas, gliding and pacing
 
 The widescreen live view is drawn by `SceneDraw` (`src/scenedraw.cpp`) on an off-screen

@@ -20,6 +20,7 @@
 #include "recomp/machine.h"
 #include "recomp_funcs.h"
 #include "speech.h"
+#include "storypicture.h"
 #include "uifont.h"
 #include "uispeech.h"
 #include "widescreen.h"
@@ -215,6 +216,8 @@ struct Game {
     Machine* m = nullptr;
     PointerLifter lifter;
     SpeechWatch watch;
+    std::unique_ptr<StoryPictures> stories;
+    const Picture* story = nullptr;  // on the screen
     Speech last;
     Bytes8 screen;
     int frames = 0;
@@ -223,7 +226,8 @@ struct Game {
         const uint32_t icons = farPtr(*m, 0x2172);
         screen.assign(m->vram(), m->vram() + W * H);
         lifter.lift(m->memory() + 0x800, icons ? m->memory() + icons : nullptr, screen.data());
-        last = watch.look(m->memory(), screen.data());
+        story = stories->look(m->memory(), screen.data());
+        last = watch.look(m->memory(), screen.data(), story ? story->pixels.data() : nullptr);
         ++frames;
     }
 };
@@ -423,12 +427,125 @@ void interruptions(Game& g) {
     check(!g.last.shown, "the caption goes with the picture");
 }
 
+// What the rules say over their pictures, by the numbers of the messages (tools/rulesdis.py: action 84 after 83).
+struct Captions { const char* picture; std::vector<int> messages; };
+std::vector<Captions> captionsOf(char language) {
+    struct Numbers { int hanged, end, gift, runes, remorse, won, girl; };
+    const Numbers n = language == 'E'   ? Numbers{355, 81, 165, 206, 335, 342, 352}
+                      : language == 'F' ? Numbers{361, 81, 167, 208, 341, 348, 358}
+                      : language == 'G' ? Numbers{367, 83, 171, 212, 347, 354, 364}
+                                        : Numbers{365, 82, 171, 212, 345, 352, 362};
+    std::vector<int> druid{n.gift, n.gift + 1, n.gift + 2};
+    for (int k = 0; k < 18; ++k) druid.push_back(n.runes + k);
+    const std::vector<int> end{n.end, n.end + 1, n.end + 2};
+    std::vector<int> gallows = end, dying = end;
+    gallows.push_back(n.hanged);
+    dying.push_back(n.remorse);
+    return {{"WIZARD.GFX", druid}, {"GALLOWS.GFX", gallows}, {"DYING.GFX", dying},
+            {"WON1.GFX", {n.won, n.won + 1}}, {"WON2.GFX", {n.girl}}};
+}
+
+std::map<std::string, std::set<std::string>> captioned;  // all that is said over each picture, in every language
+
+// Every frame from a picture's coming to its going, also those in the middle of a fade or of the
+// printing: without its caption the picture is what its file has, at any width.
+struct Uncaptioned {
+    Widescreen narrow, wide;
+    int frames = 0, dark = 0, partly = 0, blinks = 0;
+    std::string words;  // shown before
+    bool lit = false;   // the picture was seen, and since then the screen wasn't black
+    explicit Uncaptioned(const Picture& art) : narrow(art), wide(art) {}
+    void see(Game& g) {
+        Machine& m = *g.m;
+        const Palette now = m.palette();
+        // On a black screen the next one is drawn, piece by piece.
+        if (std::all_of(now.rgb.begin(), now.rgb.end(), [](uint8_t c) { return c == 0; })) {
+            words.clear();
+            lit = false;
+            return;
+        }
+        check(!lit || g.story, "a picture is known in every frame of it");
+        lit = g.story != nullptr;
+        if (!g.story) return;
+        ++frames;
+        const Bytes8& file = g.story->pixels;
+        const std::vector<int16_t>& speech = g.watch.pixels();
+        dark += now.rgb != g.story->palette.rgb;
+        partly += !speech.empty() && !(g.last.shown && stripIs(m, g.screen, g.last));
+        blinks += !words.empty() && !g.last.shown;
+        words = g.last.shown ? g.last.words : "";
+        for (const int width : {W, 384}) {
+            Widescreen& w = width == W ? narrow : wide;
+            w.prepare(m, g.screen.data(), width, 1.0f / 60, {}, speech, file.data());
+            Bytes8 with(size_t(width) * H), without(with);
+            w.paint(m, g.screen.data(), with.data());
+            w.paint(m, g.screen.data(), without.data(), {false, false, true});
+            const int left = (width - W) / 2;
+            bool usual = !w.liveView(), whole = true;
+            for (int y = 0; y < H; ++y) {
+                usual &= std::equal(&g.screen[size_t(y * W)], &g.screen[size_t(y * W)] + W,
+                                    &with[size_t(y * width + left)]);
+                whole &= std::equal(&file[size_t(y * W)], &file[size_t(y * W)] + W,
+                                    &without[size_t(y * width + left)]);
+            }
+            check(usual, "a picture with its caption: the game's screen");
+            check(whole, "without it: the whole picture");
+        }
+    }
+};
+
+void pictures(Game& g, char language, Uncaptioned& seen, bool& on) {
+    Machine& m = *g.m;
+    auto message = [&](const std::string& name) {
+        for (int k = 0; k < speechformat::messages(m.memory()); ++k)
+            if (const auto all = speechformat::wordings(m.memory(), k); !all.empty() && all[0] == name) return k;
+        return -1;
+    };
+    for (const Captions& c : captionsOf(language)) {
+        const std::string name = std::string(1, language) + " " + c.picture;
+        const int number = message(c.picture);
+        if (number < 0 || !operand(m, uint16_t(number))) return check(false, name + ": its message");
+        on = true;
+        call(m, recomp::f_7caa);  // action 83
+        g.look();
+        check(g.story && g.stories->name() == c.picture, name + ": known on the screen");
+        check(!g.last.shown && g.watch.pixels().empty(), name + ": nothing said yet");
+        for (const int k : c.messages) {
+            // Each wording once: action 84 takes one at random.
+            for (const std::string& glyphs : speechformat::wordings(m.memory(), k))
+                captioned[c.picture].insert(speechText(glyphs));
+            for (int tries = 0; tries < 3; ++tries) {
+                if (!operand(m, uint16_t(k))) return check(false, name + ": an operand for its caption");
+                call(m, recomp::f_7cd7);
+                g.look();
+                seen.see(g);
+                const std::string what = name + " " + std::to_string(k);
+                check(g.last.shown && captioned[c.picture].count(g.last.words) == 1, what + ": " + g.last.words);
+                checkScreen(m, g.screen, g.last, what);
+            }
+        }
+        call(m, recomp::f_7d3b);  // action 86: back to the view
+        on = false;
+        g.look();
+        check(!g.last.shown && !g.story && g.stories->name().empty() && stripClean(m, g.screen),
+              name + ": nothing left of it");
+        m.cpu().ax = 5;
+        m.cpu().cx = 0;
+        call(m, recomp::f_837c);
+        letItDraw(g);
+        check(g.last.shown && stripIs(m, g.screen, g.last), name + ": and speech goes on after it");
+    }
+}
+
 void run(const char* data, char language, bool natural) {
     const DataDir dir(data);
     Game g;
     SimClock clock;
     const Picture art = loadPicture(dir, "SCREEN.GFX");
     Silence silence(art);
+    Uncaptioned uncaptioned(art);
+    bool picture = false;  // one of the rules' is up
+    g.stories = std::make_unique<StoryPictures>([&](const std::string& name) { return loadPicture(dir, name); });
     recomp::MachineOptions options;
     options.sound = false;
     options.clock = &clock;
@@ -468,6 +585,7 @@ void run(const char* data, char language, bool natural) {
             if (before.shown && !g.last.shown) ++blinks;
             midway += g.last.shown && g.last.lines == before.lines && !stripIs(m, g.screen, before);
         }
+        if (picture) uncaptioned.see(g);
         if (natural && !testing) silence.see(m, g.screen, g.watch.pixels());
         if (isLive && !testing) {
             ++live;
@@ -521,6 +639,13 @@ void run(const char* data, char language, bool natural) {
         std::printf("%c: %d messages, %d wordings, %d cut by the game, the longest has %d letters\n", language,
                     n.messages, n.wordings, n.cut, n.longest);
         check(n.messages > 370 && n.wordings > 600, "all of them were seen");
+        clock.step = 400;
+        pictures(g, language, uncaptioned, picture);
+        clock.step = 5;
+        std::printf("%c: %d frames of pictures, %d in a fade, %d with half a caption\n", language, uncaptioned.frames,
+                    uncaptioned.dark, uncaptioned.partly);
+        check(uncaptioned.dark > 20 && uncaptioned.partly > 5, "frames fell into fades and printing");
+        check(uncaptioned.blinks == 0, "no caption goes before the picture does");
         if (natural) interruptions(g);
         if (natural) damaged(g);
         m.requestQuit();
@@ -668,6 +793,58 @@ void scrolls(const char* path) {
                 one(words, width, panel, true);
                 if (width == 320) one(words, width, panel, false);
             }
+    // Over a picture: on it, at any width, clear of the faces (of the picture's own pixels).
+    const std::map<std::string, UiRect> faces = {{"WIZARD.GFX", {150, 43, 42, 34}}, {"GALLOWS.GFX", {172, 10, 72, 134}},
+                                                 {"DYING.GFX", {33, 20, 135, 34}}, {"WON1.GFX", {88, 6, 50, 48}},
+                                                 {"WON2.GFX", {38, 33, 115, 62}}};
+    std::map<size_t, int> tall3;
+    for (const auto& [picture, face] : faces) {
+        const CaptionSpot* const spot = captionSpot(picture);
+        check(spot != nullptr, picture + ": has a place for captions");
+        auto over = [&](const std::string& words, int width, bool its) {
+            const int left = (width - W) / 2 * SX;
+            SpeechPlace place;
+            const SpeechLook look = place.caption(words, 1, picture, left, f.measure);
+            SpeechRoom room;
+            room.left = left + SPEECH_LEFT_FREE;
+            room.canvasW = left + W * SX - SPEECH_LEFT_FREE;
+            const std::string what = std::to_string(width) + " " + picture + ": " + words;
+            const UiRect whole = look.whole();
+            SpeechLook top = look;  // at the bottom it is the same scroll
+            top.sheet.y = 10;
+            top.tail = UiRect();
+            checkScroll(f, top, words, room, what);
+            check(look.size == SPEECH_SIZE, what + ": never smaller letters");
+            check(whole.y >= 0 && whole.y + whole.h <= H * SY, what + ": on the picture");
+            if (!its) return;
+            ++tall3[look.lines.size()];
+            const UiRect canvas{left + face.x * SX, face.y * SY, face.w * SX, face.h * SY};
+            check(apart(whole, canvas) && (look.tail.h == 0 || apart(look.tail, canvas)), what + ": clear of a face");
+            check((look.tail.h > 0) == (picture == "WIZARD.GFX"), what + ": a tail to the druid only");
+            if (look.tail.h > 0)
+                check(look.tail.x + 20 == left + spot->tip.x * SX && look.tail.y + look.tail.h == spot->tip.y * SY,
+                      what + ": the tail beside his mouth");
+        };
+        check(!captioned[picture].empty(), picture + ": something is said over it");
+        for (int width = 320; width <= 640; width += width == 320 ? 2 : 14)
+            for (const std::string& words : captioned[picture]) over(words, width, true);
+        for (const std::string& words : everything) over(words, 384, false);  // whatever a rule may say there
+    }
+    check(!captionSpot("PAUSE.GFX") && !captionSpot(""), "no captions on other screens");
+    std::printf("captions of 1, 2 and 3 lines: %d, %d, %d\n", tall3[1], tall3[2], tall3[3]);
+    {  // from the picture to the view and back: each finds its own place
+        SpeechPlace place;
+        const std::string words = "Turnip!";
+        const SpeechRoom room = roomAt(f, 384, true);
+        const int live = place.place(words, 3, 1, room, {}, f.measure).sheet.x;
+        const UiRect dying = place.caption(words, 1, "DYING.GFX", 160, f.measure).sheet;
+        check(dying.y > 1000 && place.caption(words, 1, "WON2.GFX", 160, f.measure).sheet.y == 10, "another picture");
+        const SpeechLook& back = place.place(words, 3, 1, room, {}, f.measure);
+        check(back.sheet.x == live && back.sheet.y == 10 && back.tail.h == 0, "and back to the view");
+        const int aside = place.place(words, 3, 1, room, {true, 420, 900}, f.measure).sheet.x;
+        check(aside < live && place.place(words, 3, 1, room, {}, f.measure).sheet.x == aside, "where it stays again");
+    }
+
     std::vector<std::string> longest = everything;
     std::sort(longest.begin(), longest.end(), [&](const std::string& a, const std::string& b) {
         return f.measure(a, 69) > f.measure(b, 69);

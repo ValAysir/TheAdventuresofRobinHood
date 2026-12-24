@@ -11,6 +11,8 @@ namespace rh {
 namespace {
 
 constexpr int TOP = 10, GAP = 6, MOST_LINES = 3, SMALLEST = 24;
+constexpr int PICTURE_WIDTH = 320, PICTURE_HEIGHT = 200;  // of the game's
+constexpr int UNDER = 15;                 // the scroll goes that much further below its sheet than above
 constexpr int RIBBON = 33;                // of the scroll beside its sheet
 constexpr int SIDES = 84, FRAME_H = 34;   // of the sheet, more than the words
 constexpr int LEAST_W = 160;
@@ -58,7 +60,58 @@ bool overlap(const UiRect& a, const UiRect& b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
+bool fits(const std::vector<std::string>& words, int size, int width, const UiMeasure& measure) {
+    const auto lines = fill(words, size, width, measure);
+    return lines.size() <= size_t(MOST_LINES) && longest(lines, size, measure) <= width;
+}
+
+// The words in look.size on a sheet up to `room` wide, which is still to be placed: no more
+// lines than it takes, and those about as long as each other.
+void layOut(SpeechLook& look, const std::vector<std::string>& words, int room, const UiMeasure& measure) {
+    int most = room - SIDES, least = 0;
+    look.lines = fill(words, look.size, most, measure);
+    while (most - least > 4) {
+        const int middle = (least + most) / 2;
+        const auto lines = fill(words, look.size, middle, measure);
+        if (lines.size() <= look.lines.size() && longest(lines, look.size, measure) <= middle) most = middle;
+        else least = middle;
+    }
+    look.lines = fill(words, look.size, most, measure);
+    int w = LEAST_W;
+    for (const std::string& line : look.lines) {
+        look.widths.push_back(measure(line, look.size));
+        w = std::max(w, look.widths.back() + SIDES);
+    }
+    look.sheet = {0, 0, w, height(look.size, look.lines.size())};
+}
+
+// The scroll, `from` .. `to` its room, so that a tail from it can reach the tip; and that tail.
+void reachTip(SpeechLook& look, const SpeechTip& tip, int from, int to) {
+    UiRect& s = look.sheet;
+    if (tip.shown) s.x = std::clamp(s.x, std::min(tip.x + TAIL_ROOM - s.w, tip.x - TAIL_ROOM), tip.x - TAIL_ROOM);
+    s.x = std::max(from, std::min(s.x, to - s.w));
+    look.tail = UiRect();
+    const int top = s.y + s.h - TAIL_UNDER;
+    if (tip.shown && tip.y - top >= TAIL_LEAST) {
+        const int x = std::clamp(tip.x, s.x + TAIL_EDGE, s.x + s.w - TAIL_EDGE);
+        if (std::abs(x - tip.x) <= TAIL_OFF) look.tail = {x - TAIL_W / 2, top, TAIL_W, tip.y - top};
+    }
+}
+
 }  // namespace
+
+const CaptionSpot* captionSpot(const std::string& picture) {
+    static constexpr CaptionSpot SPOTS[] = {
+        {"WIZARD.GFX", false, {true, 145, 52}},
+        {"GALLOWS.GFX", true, {}},
+        {"DYING.GFX", true, {}},
+        {"WON1.GFX", true, {}},
+        {"WON2.GFX", false, {}},
+    };
+    for (const CaptionSpot& spot : SPOTS)
+        if (picture == spot.picture) return &spot;
+    return nullptr;
+}
 
 SpeechTip speakerTip(const recomp::ViewSnapshot& s, const std::vector<CharPose>* poses, int speaker, int originX,
                      int originY, const uint8_t* mem, bool centred) {
@@ -86,11 +139,7 @@ void SpeechPlace::choose(const std::string& words, const SpeechTip& tip, const U
     }
     from_ = room_.left + RIBBON;
     const std::vector<std::string> all = split(words);
-    auto fits = [&](const Option& o, int size) {
-        const int width = o.to - from_ - SIDES;
-        const auto lines = fill(all, size, width, measure);
-        return lines.size() <= size_t(MOST_LINES) && longest(lines, size, measure) <= width;
-    };
+    auto fitsIn = [&](const Option& o, int size) { return fits(all, size, o.to - from_ - SIDES, measure); };
     auto reaches = [&](const Option& o) {
         return !tip.shown || (tip.x >= from_ + TAIL_EDGE - TAIL_OFF && tip.x <= o.to - TAIL_EDGE + TAIL_OFF);
     };
@@ -99,57 +148,61 @@ void SpeechPlace::choose(const std::string& words, const SpeechTip& tip, const U
     int size = SPEECH_SIZE;
     for (const bool reach : {true, false})
         for (const Option& o : options)
-            if (!best && fits(o, size) && (!reach || reaches(o))) best = &o;
+            if (!best && fitsIn(o, size) && (!reach || reaches(o))) best = &o;
     if (!best) {  // smaller letters, in the wider place
         best = &options.back();
-        while (size > SMALLEST && !fits(*best, size)) --size;
+        while (size > SMALLEST && !fitsIn(*best, size)) --size;
     }
     to_ = best->to;
     look_ = SpeechLook();
     look_.size = size;
     look_.below = best->below;
-    // No more lines than it takes, and those about as long as each other.
-    int most = to_ - from_ - SIDES, least = 0;
-    look_.lines = fill(all, size, most, measure);
-    while (most - least > 4) {
-        const int middle = (least + most) / 2;
-        const auto lines = fill(all, size, middle, measure);
-        if (lines.size() <= look_.lines.size() && longest(lines, size, measure) <= middle) most = middle;
-        else least = middle;
-    }
-    look_.lines = fill(all, size, most, measure);
-    int w = LEAST_W;
-    for (const std::string& line : look_.lines) {
-        look_.widths.push_back(measure(line, size));
-        w = std::max(w, look_.widths.back() + SIDES);
-    }
-    look_.sheet = {(room_.left + room_.canvasW - w) / 2, best->top, w, height(size, look_.lines.size())};
+    layOut(look_, all, to_ - from_, measure);
+    look_.sheet.x = (room_.left + room_.canvasW - look_.sheet.w) / 2;
+    look_.sheet.y = best->top;
 }
 
 const SpeechLook& SpeechPlace::place(const std::string& words, int speaker, uint32_t serial, const SpeechRoom& room,
                                      const SpeechTip& tip, const UiMeasure& measure) {
     // The calendar's date gets longer now and then: that alone doesn't move the scroll,
     // unless it is in the way.
-    const bool same = !look_.lines.empty() && words == words_ && speaker == speaker_ && serial == serial_ &&
+    const bool same = !look_.lines.empty() && picture_.empty() && words == words_ && speaker == speaker_ && serial ==
+        serial_ &&
                       room.canvasW == room_.canvasW && room.left == room_.left &&
                       (room.calendar.w > 0) == (room_.calendar.w > 0) &&
                       !(room.calendar.w > 0 && overlap(look_.whole(), room.calendar));
     if (!same) {
+        picture_.clear();
         words_ = words;
         speaker_ = speaker;
         serial_ = serial;
         room_ = room;
         choose(words, tip, measure);
     }
-    UiRect& s = look_.sheet;
-    if (tip.shown) s.x = std::clamp(s.x, std::min(tip.x + TAIL_ROOM - s.w, tip.x - TAIL_ROOM), tip.x - TAIL_ROOM);
-    s.x = std::max(from_, std::min(s.x, to_ - s.w));
-    look_.tail = UiRect();
-    const int top = s.y + s.h - TAIL_UNDER;
-    if (tip.shown && tip.y - top >= TAIL_LEAST) {
-        const int x = std::clamp(tip.x, s.x + TAIL_EDGE, s.x + s.w - TAIL_EDGE);
-        if (std::abs(x - tip.x) <= TAIL_OFF) look_.tail = {x - TAIL_W / 2, top, TAIL_W, tip.y - top};
+    reachTip(look_, tip, from_, to_);
+    return look_;
+}
+
+const SpeechLook& SpeechPlace::caption(const std::string& words, uint32_t serial, const std::string& picture,
+                                       int left, const UiMeasure& measure) {
+    from_ = left + SPEECH_LEFT_FREE + RIBBON;
+    to_ = left + PICTURE_WIDTH * SX - SPEECH_LEFT_FREE - RIBBON;
+    if (picture != picture_ || serial != serial_ || words != words_ || look_.lines.empty()) {
+        picture_ = picture;
+        serial_ = serial;
+        words_ = words;
+        look_ = SpeechLook();
+        const std::vector<std::string> all = split(words);
+        while (look_.size > SMALLEST && !fits(all, look_.size, to_ - from_ - SIDES, measure)) --look_.size;
+        layOut(look_, all, to_ - from_, measure);
     }
+    const CaptionSpot* const spot = captionSpot(picture);
+    look_.sheet.x = (from_ + to_ - look_.sheet.w) / 2;
+    look_.sheet.y = spot && spot->bottom ? PICTURE_HEIGHT * SY - TOP - UNDER - look_.sheet.h : TOP;
+    SpeechTip tip = spot ? spot->tip : SpeechTip();
+    tip.x = left + tip.x * SX;
+    tip.y *= SY;
+    reachTip(look_, tip, from_, to_);
     return look_;
 }
 

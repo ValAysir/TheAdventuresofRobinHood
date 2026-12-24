@@ -135,6 +135,7 @@ add_executable(robinhood
   src/uilist.cpp
   src/uipanel.cpp
   src/speech.cpp
+  src/storypicture.cpp
   src/uispeech.cpp
   src/uiwindows.cpp
   src/uistatus.cpp
@@ -291,7 +292,7 @@ add_test(NAME uistatus COMMAND uistatus_test "${RH_TEST_DATA}")
 set_tests_properties(uistatus PROPERTIES TIMEOUT 120)
 
 # What is said, as read from the game's memory, against its own printer; and on the scroll.
-add_executable(speech_test tests/speech_test.cpp src/speech.cpp src/uispeech.cpp src/uilist.cpp src/uifont.cpp
+add_executable(speech_test tests/speech_test.cpp src/speech.cpp src/storypicture.cpp src/uispeech.cpp src/uilist.cpp src/uifont.cpp
   src/calendar.cpp src/gamepointer.cpp src/scene.cpp src/widescreen.cpp)
 target_link_libraries(speech_test PRIVATE rh_machine)
 if(NOT MSVC)

@@ -67,6 +67,7 @@ struct Game {
     OnTop onTop{std::vector<int16_t>(size_t(W) * H, -1), {0, 0, W, H}, {}};
     Frame world = Frame(size_t(W) * H);
     static constexpr uint8_t OLD_PANEL = 201, OLD_HAND = 202, OLD_WINDOW = 204, BUBBLE = 9;
+    SDL_Color light{255, 255, 255, 255};
     std::vector<bool> drawnWithout;  // for each time the rest was drawn: some of it was left out
 
     explicit Game(const fs::path& dir) : pack(dir.u8string()) {
@@ -86,6 +87,8 @@ struct Game {
                 if (k % W < 64) f[k] = OLD_PANEL;
         for (size_t k = 0; k < f.size(); ++k)
             if (const int16_t c = onTop.over(on(UiGroup::Speech))[k]; c >= 0) f[k] = uint8_t(c);
+        if (state.speech.traces && !state.speech.picture.empty() && !on(UiGroup::Speech))
+            for (int y = 0; y < 16; ++y) std::fill_n(f.begin() + y * W + 102, 244, BUBBLE);  // the caption
         if (!on(UiGroup::Pointer))
             for (const ScreenPixel& p : onTop.pointer) f[size_t(p.at)] = p.colour;
         if ((state.saves.shown || state.newGame.shown) && !on(UiGroup::Windows))
@@ -103,7 +106,7 @@ struct Game {
             if (meanwhile && without) meanwhile();
             return t;
         };
-        SDL_Texture* const canvas = layer.show(stage, {W, pal, onTop, {255, 255, 255, 255}}, state, drawRest);
+        SDL_Texture* const canvas = layer.show(stage, {W, pal, onTop, light}, state, drawRest);
         Pixels px;
         if (!canvas) return px;
         px.resize(size_t(CW) * CH);
@@ -569,6 +572,91 @@ void speech(const fs::path& dir) {
     logged.clear();
 }
 
+// The caption of a picture: on the scroll, on that picture, and gone with it.
+void captions(const fs::path& dir) {
+    Game g(dir / "all");
+    for (uint8_t& c : g.world) c = uint8_t(c % 200 == Game::BUBBLE ? 0 : c % 200);
+    const uint32_t old = argbColours(g.pal)[Game::BUBBLE];
+    const Pixels bare = g.enlarged(g.world);
+    UiState s;
+    s.speech.picture = "WIZARD.GFX";
+    s.speech.pictureX = 32 * 5;
+    check(g.layer.shows(s) && g.show(s) == bare, "caption: before it the picture, nothing else");
+    s.speech.shown = s.speech.traces = true;
+    s.speech.words = "Welcome Robyn. I, Aelfstan, priest of the Sacred grove, have a gift for thee...";
+    s.speech.serial = 7;
+    const Pixels px = g.show(s);
+    const Extent scroll = extent(px, SCROLL), tail = extent(px, TAIL);
+    check(scroll.n > 50000 && scroll.x0 >= 160 && scroll.x1 <= 160 + 1600 && scroll.y1 < 250, "caption: the scroll");
+    check(tail.x0 == 160 + 145 * 5 - 20 && tail.y1 == 52 * 6, "caption: the tail beside the druid's mouth");
+    check(count(px, old) == 0 && g.drawnWithout == std::vector<bool>{true}, "caption: nothing of the game's own");
+    bool same = true;
+    for (int y = scroll.y1 + 30; y < CH; ++y)
+        for (int x = 0; x < CW; ++x)
+            if (x < tail.x0 || x >= tail.x1) same &= px[size_t(y * CW + x)] == bare[size_t(y * CW + x)];
+    check(same, "caption: the picture as it was");
+    // Half printed, nothing whole yet.
+    UiState half = s;
+    half.speech.shown = false;
+    check(g.show(half) == bare, "caption: half of the game's shows nowhere");
+    // It fades with the picture.
+    g.light = {128, 128, 128, 255};
+    const Pixels dim = g.show(s);
+    g.light = {0, 0, 0, 255};
+    const Pixels black = g.show(s);
+    g.light = {255, 255, 255, 255};
+    const size_t in = size_t((scroll.y0 + 30) * CW + scroll.x0 + 20), tip = size_t(200 * CW + tail.x0 + 20);
+    for (const size_t at : {in, tip})
+        check((dim[at] >> 16 & 255) >= 124 && (dim[at] >> 16 & 255) <= 127 && (black[at] & 0xFFFFFF) == 0,
+              "caption: darker with the picture, and black");
+    // One in the live view next, the same words even; and another picture's, at the bottom, with a note.
+    UiState live = play(UiState::View::Panel);
+    live.speech = s.speech;
+    live.speech.picture.clear();
+    live.speech.tip = {true, 1000, 700};
+    check(extent(g.show(live), TAIL).x0 == 980 && extent(g.show(live), SCROLL).x0 >= 290, "caption: speech after it");
+    check(g.show(s) == px, "caption: and back");
+    UiState dying = s;
+    dying.speech.picture = "DYING.GFX";
+    dying.saved = true;
+    const Pixels low = g.show(dying);
+    check(extent(low, SCROLL).y0 > 900 && count(low, TAIL) == 0, "caption: along the bottom, without a tail");
+    check(extent(low, HD).y1 < 250 && count(low, HD) > 1000, "caption: the note at the top as ever");
+    UiState noted = s;
+    noted.saved = true;
+    const Pixels both = g.show(noted);
+    check(count(both, HD) == count(low, HD) && extent(both, SCROLL).n == scroll.n, "caption: the note clear of it");
+    UiState window = s;
+    window.speech.covered = true;
+    check(g.show(window) == bare, "caption: not under a window of ours");
+    hand(g, s, 100, 5);
+    check(count(g.show(s), HAND) == 80 * 96, "caption: the hand on top");
+    g.onTop.pointer.clear();
+    s.pointer.shown = false;
+    // F8, resets, a driver that refuses.
+    const Pixels classic = g.enlarged(g.classic(s, nullptr));
+    check(count(classic, old) == 244 * 16 * 30, "caption: the old one");
+    g.layer.switchOn(false);
+    check(!g.layer.shows(s) && g.show(s) == classic, "caption: switched off, the old way");
+    g.layer.switchOn(true);
+    check(g.show(s) == px, "caption: and on again");
+    g.layer.devicesReset();
+    g.stage.devicesReset();
+    check(g.show(s) == px, "caption: the same after a reset");
+    g.stage.targetsReset();
+    g.layer.retry();
+    check(g.show(s) == px, "caption: and when only the canvas was lost");
+    SDL_Texture* const noTarget = SDL_CreateTexture(g.renderer.get(), SDL_PIXELFORMAT_ARGB8888,
+                                                    SDL_TEXTUREACCESS_STATIC, 8, 8);
+    check(g.show(s, [&] { g.layer.painter().draw({}, noTarget); }) == classic, "caption: painting fails, the old one");
+    SDL_DestroyTexture(noTarget);
+    // The group off alone.
+    Game without(dir / "nospeech");
+    without.world = g.world;
+    check(!without.layer.shows(s) && without.show(s) == classic, "caption: no scroll.png, the old one");
+    logged.clear();
+}
+
 std::shared_ptr<const Image> plain(uint8_t green) {
     Image img;
     img.w = 320;
@@ -863,6 +951,7 @@ int main(int argc, char** argv) {
         oneOff(dir);
         faces(dir);
         speech(dir);
+        captions(dir);
         windows(dir);
         statusScreen(dir);
     }

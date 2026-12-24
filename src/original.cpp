@@ -35,6 +35,7 @@
 #include "savemenu.h"
 #include "saves.h"
 #include "speech.h"
+#include "storypicture.h"
 #include "uilayer.h"
 #include "uistatus.h"
 #include "uiwindows.h"
@@ -249,6 +250,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
     PanelWatch panelWatch;
     SpeechWatch speechWatch;
     Speech speech;
+    StoryPictures stories([&](const std::string& name) { return loadPicture(dir, name); });
     PanelState panel;
     StatusScreen status;
     // With the pad in use, the button HUD replaces the icon panel.
@@ -268,13 +270,16 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         const uint32_t icons = uint32_t(m.ds16(0x2174)) * 16 + m.ds16(0x2172);
         pointer = lifter.lift(ds, icons ? m.memory() + icons : nullptr, screen320.data());
         panel = panelWatch.read(ds, screen320.data());
-        speech = speechWatch.look(m.memory(), screen320.data());
+        const Picture* const story = stories.look(m.memory(), screen320.data());
+        const uint8_t* const under = story ? story->pixels.data() : nullptr;
+        speech = speechWatch.look(m.memory(), screen320.data(), under);
         status = readStatus(ds, screen320.data(), pauseArt);
         int w = Video::W;
         if (opt.widescreen) w = opt.width > 0 ? opt.width : (opt.headless ? 426 : video.widthForWindow());
         video.setWidth(w);
         wide.setHidePanel(hudShown(m));
-        layout = wide.prepare(m, screen320.data(), video.width(), cdt, lifter.lifted(), speechWatch.pixels());
+        layout = wide.prepare(m, screen320.data(), video.width(), cdt, lifter.lifted(), speechWatch.pixels(),
+                              under);
         video.setPalette(m.palette());
         return cdt;
     };
@@ -554,7 +559,6 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 }
             }
         }
-        // Not under a story picture: that keeps the game's own caption.
         if (wide.liveView() && !statusUp) {
             state.speech.traces = wide.onTop().speech || m.viewSnapshot().marker >= 0;
             state.speech.shown = speech.shown;
@@ -568,6 +572,14 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 state.speech.tip = speakerTip(m.viewSnapshot(), poses, speech.speaker, origin.x, origin.y,
                                               const_cast<recomp::Machine&>(m).memory(), poses && opt.centreSprites);
             }
+        } else if (!wide.liveView() && !stories.name().empty()) {  // the caption of a picture
+            state.speech.picture = stories.name();
+            state.speech.pictureX = layout.pictureX * SX;
+            state.speech.traces = !speechWatch.pixels().empty();
+            state.speech.shown = speech.shown;
+            state.speech.covered = menu.isOpen() || newGamePrompt;
+            state.speech.words = speech.words;
+            state.speech.serial = speech.serial;
         }
         state.pointer.shown = hand.hand == PointerChoice::AtGame || hand.hand == PointerChoice::AtMouse;
         state.pointer.green = mouseHand.green() && !menu.isOpen() && !newGamePrompt;

@@ -76,10 +76,13 @@ public:
     // extras. Once per frame. dt: seconds since the previous one (drives smooth
     // scrolling, and tells when the game has stopped updating its view).
     // screen320 is without the game's pointer; `pointer` is what was lifted off it
-    // (PointerLifter::lifted), `speech` what of it is speech (SpeechWatch::pixels), empty = nothing.
+    // (PointerLifter::lifted), `speech` what of it is speech (SpeechWatch::pixels), empty = nothing;
+    // `picture` the 320x200 one the screen shows (StoryPictures), beneath that speech.
     Layout prepare(const recomp::Machine& m, const uint8_t* screen320, int width, float dt,
-                   const std::vector<ScreenPixel>& pointer = {}, const std::vector<int16_t>& speech = {});
-    // What somebody else draws instead. Speech: the bubble, and the line from the speaker to it.
+                   const std::vector<ScreenPixel>& pointer = {}, const std::vector<int16_t>& speech = {},
+                   const uint8_t* picture = nullptr);
+    // What somebody else draws instead. Speech: the bubble, and the line from the speaker to it,
+    // or the caption of a picture.
     struct Without { bool panel = false, pointer = false, speech = false; };
     // Paint the frame of the last prepare, with the same screen320. Without the
     // panel the world shows there (world mode only).
@@ -159,6 +162,7 @@ private:
     float lookInX_ = 0, lookInY_ = 0;
     bool hidePanel_ = false, live_ = false;
     OnTop top_;
+    std::vector<ScreenPixel> uncaptioned_;  // the picture where its caption is
     double lookX_ = 0, lookY_ = 0, lookVX_ = 0, lookVY_ = 0;  // eased look offset, pixels
 };
 

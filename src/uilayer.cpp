@@ -60,7 +60,9 @@ void UiLayer::prepare() {
 }
 
 bool UiLayer::shows(const UiState& state) {
-    if ((state.speech.shown || state.speech.traces) && on(UiGroup::Speech)) return true;
+    // A picture that has captions, also before and after them: it is scaled a little differently this way.
+    if ((state.speech.shown || state.speech.traces || captionSpot(state.speech.picture)) && on(UiGroup::Speech))
+        return true;
     UiState rest = state;
     rest.speech.shown = false;
     const Made made = make(rest, 0);
@@ -70,6 +72,7 @@ bool UiLayer::shows(const UiState& state) {
 UiRect UiLayer::placeNotice(UiList& list, const std::string& words, int canvasW, const UiRect& calendar,
                             bool ownCalendar, const SpeechLook* speech) {
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
+    if (speech && speech->sheet.y > H * SY / 2) speech = nullptr;  // along the bottom of a picture
     constexpr int RIGHT = 30, AIR = 6;  // addNotice keeps it that far from canvasW
     // Below the calendar, if there is a high-resolution one or none; the 8-bit one ends lower.
     int top = calendar.w > 0 && !ownCalendar ? (CALENDAR_Y + BOX_H + 2) * SY : NOTICE_TOP;
@@ -135,14 +138,19 @@ UiLayer::Made UiLayer::make(const UiState& state, int width) {
     const SpeechLook* speech = nullptr;
     // One Italian message is empty at times: the game shows a bubble with nothing in it.
     if (state.speech.shown && !state.speech.covered && !state.speech.words.empty() && on(UiGroup::Speech)) {
-        SpeechRoom room;
-        room.canvasW = canvasW;
-        // The 8-bit panel is wider than the parchment.
-        const bool panel = state.view == UiState::View::Panel;
-        room.left = !panel ? SPEECH_LEFT_FREE : on(UiGroup::Panel) ? SPEECH_LEFT_PANEL : 64 * SX;
-        room.calendar = calendar;
-        speech = &place_.place(state.speech.words, state.speech.speaker, state.speech.serial, room, state.speech.tip,
-                               measure);
+        if (!state.speech.picture.empty()) {
+            speech = &place_.caption(state.speech.words, state.speech.serial, state.speech.picture,
+                                     state.speech.pictureX, measure);
+        } else {
+            SpeechRoom room;
+            room.canvasW = canvasW;
+            // The 8-bit panel is wider than the parchment.
+            const bool panel = state.view == UiState::View::Panel;
+            room.left = !panel ? SPEECH_LEFT_FREE : on(UiGroup::Panel) ? SPEECH_LEFT_PANEL : 64 * SX;
+            room.calendar = calendar;
+            speech = &place_.place(state.speech.words, state.speech.speaker, state.speech.serial, room,
+                                   state.speech.tip, measure);
+        }
     }
     if (state.saved && on(UiGroup::Base))
         addSlip(placeNotice(made.list, noteWords(state), canvasW, calendar, ownCalendar, speech));

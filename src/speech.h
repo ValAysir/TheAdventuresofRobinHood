@@ -42,7 +42,9 @@ public:
     // Once per frame. mem: the machine's memory; screen: its 320x200 without the
     // pointer (PointerLifter). A frame can fall into the middle of the game's
     // printing: then what was there before still counts.
-    const Speech& look(const uint8_t* mem, const uint8_t* screen);
+    // under: the 320x200 picture the screen shows (StoryPictures), nullptr if none: then
+    // its pixels are beneath the words, not the strip above the view.
+    const Speech& look(const uint8_t* mem, const uint8_t* screen, const uint8_t* under = nullptr);
     // What of that screen is speech, also while it is only half drawn or half gone:
     // SCREEN_W x STRIP_H, -1 = nothing. Empty if there is none.
     const std::vector<int16_t>& pixels() const { return seen_; }

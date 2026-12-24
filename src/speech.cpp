@@ -55,16 +55,23 @@ bool matches(const std::vector<int16_t>& pixels, const uint8_t* screen) {
     return !pixels.empty();
 }
 
+// What is beneath the words, from column STRIP_X on.
+struct Beneath {
+    const uint8_t* at;
+    int pitch;
+};
+
 // The strip has no speech on it at all.
-bool stripClean(const uint8_t* strip, const uint8_t* screen) {
-    for (int y = 0; y < speechformat::STRIP_H; ++y, strip += STRIP_W)
-        if (!std::equal(strip, strip + STRIP_W, screen + y * speechformat::SCREEN_W + STRIP_X)) return false;
+bool stripClean(const Beneath& strip, const uint8_t* screen) {
+    for (int y = 0; y < speechformat::STRIP_H; ++y)
+        if (const uint8_t* const row = strip.at + y * strip.pitch;
+            !std::equal(row, row + STRIP_W, screen + y * speechformat::SCREEN_W + STRIP_X)) return false;
     return true;
 }
 
 // The game is just drawing `b` over `a`, or taking `a` off: there is nothing but parts of
 // those and the strip. Tells which pixels are speech; none if it is something else.
-std::vector<int16_t> halfDrawn(const uint8_t* strip, const uint8_t* screen, const std::vector<int16_t>& a,
+std::vector<int16_t> halfDrawn(const Beneath& strip, const uint8_t* screen, const std::vector<int16_t>& a,
                                const std::vector<int16_t>& b) {
     using namespace speechformat;
     std::vector<int16_t> seen(size_t(SCREEN_W) * STRIP_H, -1);
@@ -73,7 +80,7 @@ std::vector<int16_t> halfDrawn(const uint8_t* strip, const uint8_t* screen, cons
         const int was = a.empty() ? -1 : a[k], is = b.empty() ? -1 : b[k];
         if (was < 0 && is < 0) continue;
         const int x = int(k) % SCREEN_W, y = int(k) / SCREEN_W;
-        if (x >= STRIP_X && x < STRIP_X + STRIP_W && screen[k] == strip[y * STRIP_W + x - STRIP_X]) continue;
+        if (x >= STRIP_X && x < STRIP_X + STRIP_W && screen[k] == strip.at[y * strip.pitch + x - STRIP_X]) continue;
         if (screen[k] != is && screen[k] != was && screen[k] != BUBBLE_COLOUR) return {};
         seen[k] = screen[k];
         any = true;
@@ -283,12 +290,13 @@ bool SpeechWatch::find(const uint8_t* mem, const uint8_t* screen) {
     return false;
 }
 
-const Speech& SpeechWatch::look(const uint8_t* mem, const uint8_t* screen) {
+const Speech& SpeechWatch::look(const uint8_t* mem, const uint8_t* screen, const uint8_t* under) {
     const bool before = speech_.shown;
     speech_.shown = false;
     seen_.clear();
-    const uint8_t* const strip = block(mem, STRIP, STRIP_W * speechformat::STRIP_H);
-    if (!strip || !block(mem, FONT, FONT_SIZE) || stripClean(strip, screen)) return speech_;
+    const Beneath strip = under ? Beneath{under + STRIP_X, speechformat::SCREEN_W}
+                                : Beneath{block(mem, STRIP, STRIP_W * speechformat::STRIP_H), STRIP_W};
+    if (!strip.at || !block(mem, FONT, FONT_SIZE) || stripClean(strip, screen)) return speech_;
     // The time left is only part of the answer: a map or a picture takes the words
     // off the screen, and the time stands still.
     const bool timed = mem[DS + TIME_LEFT] != 0;
