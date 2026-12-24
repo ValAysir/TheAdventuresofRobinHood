@@ -136,15 +136,13 @@ Answer questionAt(int canvasW, double x, double y) {
 MenuSpot saveWindowAt(int canvasW, double x, double y, bool asking) {
     if (asking) {
         const Answer answer = questionAt(canvasW, x, y);
-        if (answer != Answer::None) return {answer == Answer::Yes ? MenuSpot::Confirm : MenuSpot::Back};
-        if (inside({canvasW / 2 - ASK_W / 2, ASK_Y, ASK_W, ASK_H}, x, y)) return {};
+        return {answer == Answer::Yes ? MenuSpot::Confirm : answer == Answer::No ? MenuSpot::Back : MenuSpot::Nothing};
     }
     x -= (canvasW - DESIGN_W) / 2;
     if (!inside(SHEET, x, y)) return {MenuSpot::Outside};
     if (y < TABS_BOTTOM) return {x < DESIGN_W / 2 ? MenuSpot::SaveTab : MenuSpot::LoadTab};
     for (int i = 0; i < SLOT_COUNT; ++i)
         if (inside({ROW_X, ROW_Y + ROW_PITCH * i, ROW_W, ROW_H}, x, y)) return {MenuSpot::Row, i};
-    if (asking) return {};
     if (inside(SAVE_HERE, x, y)) return {MenuSpot::Confirm};
     if (inside(CLOSE, x, y)) return {MenuSpot::Back};
     return {};

@@ -39,9 +39,12 @@ public:
     bool confirming() const { return confirm_; }
 
     MenuResult input(MenuInput in, const SlotList& slots);
-    MenuResult press(const MenuSpot& spot, const SlotList& slots);  // a click on it
-    // Where a point of the 8-bit window is, on a frame `width` wide.
-    static MenuSpot spotAt(int x, int y, int width);
+    // A click on it. While it asks to overwrite, only Confirm and Back count: the question's Yes and
+    // No. clicks: 2 for the second of a double click and so on; once one of them has brought up the
+    // question or answered it, the rest do nothing.
+    MenuResult press(const MenuSpot& spot, const SlotList& slots, int clicks = 1);
+    // Where a point of the 8-bit window is, on a frame `width` wide, or of its question.
+    MenuSpot spotAt(int x, int y, int width) const;
     MenuResult click(int x, int y, int width, const SlotList& slots) { return press(spotAt(x, y, width), slots); }
     // The slot is for this tab: Quicksave and Autosave can't be saved to by hand.
     static bool selectable(bool saveTab, int slot) { return slot >= (saveTab ? SLOT1 : 0) && slot < SLOT_COUNT; }
@@ -58,7 +61,9 @@ public:
 
 private:
     MenuResult choose(const SlotList& slots);
+    MenuResult pressed(const MenuSpot& spot, const SlotList& slots);
     bool open_ = false, saveTab_ = true, confirm_ = false;
+    bool answered_ = false;  // these clicks have already brought the question up, or answered it
     int sel_ = SLOT1;
 };
 

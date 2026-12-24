@@ -127,9 +127,9 @@ void saves(int canvasW) {
             for (int i = 0; i < SLOT_COUNT; ++i)
                 hit &= all(rows[size_t(i)].at, 0, [&](int x, int y) {
                     const MenuSpot spot = saveWindowAt(canvasW, x, y, asking);
-                    return same(spot, MenuSpot::Row, i) || (asking && !apart({x, y, 1, 1}, sheets.back().at));
+                    return asking ? spot.kind != MenuSpot::Row : same(spot, MenuSpot::Row, i);
                 });
-            check(hit, what + "a click on a row is on that row");
+            check(hit, what + "a click on a row is on that row, if nothing is asked");
             const char* const looks[2][SLOT_COUNT] = {{"row", "row", "row", "row-on", "row-dim", "row-dim", "row-dim"},
                                                       {"row-dim", "row-dim", "row", "row-on", "row", "row", "row"}};
             bool look = true;
@@ -160,9 +160,9 @@ void saves(int canvasW) {
             const auto open = named(list, "key-on"), key = named(list, "key");
             check(open.size() == 1 && (open[0].at.x < canvasW / 2) == saveTab, what + "the open tab");
             check(all(open[0].at, 0, [&](int x, int y) {
-                      return same(saveWindowAt(canvasW, x, y, asking), saveTab ? MenuSpot::SaveTab : MenuSpot::LoadTab);
+                      return same(saveWindowAt(canvasW, x, y, asking), asking ? MenuSpot::Nothing : saveTab ? MenuSpot::SaveTab : MenuSpot::LoadTab);
                   }) && all(key[0].at, 0, [&](int x, int y) {
-                      return same(saveWindowAt(canvasW, x, y, asking), saveTab ? MenuSpot::LoadTab : MenuSpot::SaveTab);
+                      return same(saveWindowAt(canvasW, x, y, asking), asking ? MenuSpot::Nothing : saveTab ? MenuSpot::LoadTab : MenuSpot::SaveTab);
                   }), what + "a click on a tab");
             const auto a = named(list, "button-a"), b = named(list, "button-b");
             const auto words = named(list, saveTab ? "Save here" : "Load this"), close = named(list, "Close");
@@ -174,12 +174,22 @@ void saves(int canvasW) {
                       what + "Save here or Load this");
             check(on(b[0].at, asking ? MenuSpot::Nothing : MenuSpot::Back) &&
                       on(boxOf(close[0]), asking ? MenuSpot::Nothing : MenuSpot::Back), what + "Close");
-            check(same(saveWindowAt(canvasW, sheet.x - 1, 600, asking), MenuSpot::Outside) &&
-                      same(saveWindowAt(canvasW, sheet.x + sheet.w, 600, asking), MenuSpot::Outside) &&
-                      same(saveWindowAt(canvasW, canvasW / 2, sheet.y - 1, asking), MenuSpot::Outside) &&
-                      same(saveWindowAt(canvasW, -50, -50, asking), MenuSpot::Outside), what + "beside the sheet");
+            const MenuSpot::Kind beside = asking ? MenuSpot::Nothing : MenuSpot::Outside;
+            check(same(saveWindowAt(canvasW, sheet.x - 1, 600, asking), beside) &&
+                      same(saveWindowAt(canvasW, sheet.x + sheet.w, 600, asking), beside) &&
+                      same(saveWindowAt(canvasW, canvasW / 2, sheet.y - 1, asking), beside) &&
+                      same(saveWindowAt(canvasW, -50, -50, asking), beside), what + "beside the sheet");
             if (asking) {
                 check(named(list, "Overwrite Slot 2?").size() == 1, what + "the question");
+                bool only = true;  // everywhere: Yes and No are the buttons, and all the rest is nothing
+                for (int y = -10; y < CANVAS_H + 10; y += 7)
+                    for (int x = -10; x < canvasW + 10; x += 7) {
+                        const Answer answer = questionAt(canvasW, x, y);
+                        only &= same(saveWindowAt(canvasW, x, y, true), answer == Answer::Yes ? MenuSpot::Confirm
+                                                                        : answer == Answer::No ? MenuSpot::Back
+                                                                                               : MenuSpot::Nothing);
+                    }
+                check(only, what + "nothing else answers it");
                 check(all(key[1].at, 8, [&](int x, int y) {
                           return same(saveWindowAt(canvasW, x, y, true), MenuSpot::Confirm); }) &&
                           all(key[2].at, 8, [&](int x, int y) {

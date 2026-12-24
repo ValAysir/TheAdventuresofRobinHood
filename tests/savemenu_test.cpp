@@ -169,8 +169,10 @@ static void test_press_on_buttons_does_what_the_keys_do() {
     m.press({MenuSpot::LoadTab}, slots());
     m.press({MenuSpot::Nothing}, slots());
     CHECK(m.confirming() && m.saveTab());
-    CHECK(m.press({MenuSpot::Row, SLOT1 + 2}, slots()).kind == MenuResult::None);  // another used one: asks anew
-    CHECK(m.confirming() && m.question() == "Overwrite Slot 3?");
+    for (const int slot : {int(SLOT1), SLOT1 + 1, SLOT1 + 2})  // an empty one, the same, another used one
+        CHECK(m.press({MenuSpot::Row, slot}, slots()).kind == MenuResult::None && m.confirming());
+    CHECK(m.press({MenuSpot::Outside}, slots()).kind == MenuResult::None && m.confirming() && m.isOpen());
+    CHECK(m.question() == "Overwrite Slot 2?");
     m.press({MenuSpot::Back}, slots());
     m.press({MenuSpot::Row, SLOT1 + 1}, slots());
     m.press({MenuSpot::Back}, slots());
@@ -186,7 +188,54 @@ static void test_press_on_buttons_does_what_the_keys_do() {
     CHECK(m.press({MenuSpot::Outside}, slots()).kind == MenuResult::Close && !m.isOpen());
 }
 
+// While it asks, a click overwrites on the word Yes only and cancels on No only, wherever else it is.
+static void test_only_yes_overwrites() {
+    for (const int W : {320, 426, 640}) {
+        int yes = 0, no = 0;
+        for (int y = -4; y < 204; y += 2)
+            for (int x = -4; x < W + 4; x += 3) {
+                SaveMenu m;
+                m.open(true);
+                m.press({MenuSpot::Row, SLOT1 + 1}, slots());
+                const Answer a = promptAt(x, y, W, "Overwrite Slot 2?");
+                const MenuResult r = m.click(x, y, W, slots());
+                CHECK((r.kind == MenuResult::Save) == (a == Answer::Yes) && (r.kind == MenuResult::Save ||
+                                                                             r.kind == MenuResult::None));
+                CHECK(m.isOpen() && m.selected() == SLOT1 + 1 && m.confirming() == (a == Answer::None));
+                yes += a == Answer::Yes, no += a == Answer::No;
+            }
+        CHECK(yes > 100 && no > 80);
+    }
+}
+
+// The answers lie over the rows: the second click of a double click must not be one, nor, after an
+// answer, fall on the row beneath.
+static void test_a_double_click_counts_once() {
+    SaveMenu m;
+    m.open(true);
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots());
+    for (const int clicks : {2, 3})
+        for (const auto kind : {MenuSpot::Confirm, MenuSpot::Back, MenuSpot::Row})
+            CHECK(m.press({kind, SLOT1 + 1}, slots(), clicks).kind == MenuResult::None && m.confirming());
+    CHECK(m.press({MenuSpot::Back}, slots()).kind == MenuResult::None && !m.confirming());
+    CHECK(m.press({MenuSpot::Row, SLOT1 + 3}, slots(), 2).kind == MenuResult::None);  // an empty one
+    CHECK(m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 2).kind == MenuResult::None && !m.confirming());
+    CHECK(m.press({MenuSpot::Row, SLOT1 + 3}, slots()).kind == MenuResult::Save);
+    // Clicks in quick succession that no question came between count as ever.
+    m.press({MenuSpot::LoadTab}, slots());
+    m.press({MenuSpot::SaveTab}, slots(), 2);
+    CHECK(m.saveTab());
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 3);
+    CHECK(m.confirming() && m.press({MenuSpot::Confirm}, slots(), 4).kind == MenuResult::None);
+    CHECK(m.press({MenuSpot::Confirm}, slots()).kind == MenuResult::Save);
+    // Opened by the pad, answered by the mouse.
+    m.input(MenuInput::Confirm, slots());
+    CHECK(m.confirming() && m.press({MenuSpot::Confirm}, slots()).kind == MenuResult::Save);
+}
+
 int main() {
+    test_only_yes_overwrites();
+    test_a_double_click_counts_once();
     test_prompt_answers_are_where_they_are_drawn();
     test_press_on_buttons_does_what_the_keys_do();
     test_save_tab_starts_on_slot1_and_skips_quick_and_auto();

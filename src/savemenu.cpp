@@ -121,7 +121,11 @@ MenuResult SaveMenu::input(MenuInput in, const SlotList& slots) {
     return {};
 }
 
-MenuSpot SaveMenu::spotAt(int x, int y, int width) {
+MenuSpot SaveMenu::spotAt(int x, int y, int width) const {
+    if (confirm_) {
+        const Answer answer = promptAt(x, y, width, question().c_str());
+        return {answer == Answer::Yes ? MenuSpot::Confirm : answer == Answer::No ? MenuSpot::Back : MenuSpot::Nothing};
+    }
     const int wx = winX(width);
     if (x < wx || x >= wx + WIN_W || y < WIN_Y || y >= WIN_Y + WIN_H) return {MenuSpot::Outside};
     if (y < WIN_Y + ROWS_Y) return {x < wx + WIN_W / 2 ? MenuSpot::SaveTab : MenuSpot::LoadTab};
@@ -133,8 +137,18 @@ MenuSpot SaveMenu::spotAt(int x, int y, int width) {
     return {};
 }
 
-MenuResult SaveMenu::press(const MenuSpot& spot, const SlotList& slots) {
+MenuResult SaveMenu::press(const MenuSpot& spot, const SlotList& slots, int clicks) {
     if (!open_) return {};
+    if (clicks <= 1) answered_ = false;
+    if (answered_) return {};
+    const bool asked = confirm_;
+    if (asked && spot.kind != MenuSpot::Confirm && spot.kind != MenuSpot::Back) return {};
+    const MenuResult result = pressed(spot, slots);
+    answered_ = confirm_ != asked;
+    return result;
+}
+
+MenuResult SaveMenu::pressed(const MenuSpot& spot, const SlotList& slots) {
     switch (spot.kind) {
         case MenuSpot::Nothing: break;
         case MenuSpot::Outside:  // the same as Back
@@ -145,7 +159,6 @@ MenuResult SaveMenu::press(const MenuSpot& spot, const SlotList& slots) {
             return (spot.kind == MenuSpot::SaveTab) != saveTab_ ? input(MenuInput::TabNext, slots) : MenuResult{};
         case MenuSpot::Row:
             if (!selectable(saveTab_, spot.slot)) break;
-            if (confirm_ && spot.slot != sel_) confirm_ = false;
             sel_ = spot.slot;
             return choose(slots);
     }

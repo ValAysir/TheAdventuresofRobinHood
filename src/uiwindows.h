@@ -43,7 +43,7 @@ struct Question {
 void addSaveWindow(UiList& list, int canvasW, const SaveWindow& window, const UiMeasure& measure);
 void addQuestion(UiList& list, int canvasW, const Question& question, const UiMeasure& measure);
 
-// What is at a point. asking: the window has a question over it.
+// What is at a point. asking: the window has a question over it, and only its answers are there.
 MenuSpot saveWindowAt(int canvasW, double x, double y, bool asking);
 Answer questionAt(int canvasW, double x, double y);
 

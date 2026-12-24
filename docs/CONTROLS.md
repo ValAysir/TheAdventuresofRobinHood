@@ -275,9 +275,13 @@ written beside the old one and renamed.
   (`MenuSpot`). On parchment "Save here", "Close" and the answers of "Overwrite Slot 1?" are buttons
   too. The row under the hand is tinted if a click there would do something; the keys and the pad
   still act on the one in the frame. While a window or question is open, F5, F8 and F9 do nothing.
+* **"Overwrite Slot 1?"** is answered like "Start a new game?": Yes, A or Enter overwrites; No, B, Escape or the right
+  button cancels, and the window stays. A click anywhere else, on any row, on a tab or beside the window, does nothing. The
+  answers lie over the rows, so once a click has brought up the question or answered it, the further ones of a double click
+  don't count (SDL counts those within half a second and 32 pixels).
 
 Script commands for tests: `press X Y` and `rpress X Y` click there in the window, for the port's
-own windows; `mouse X Y` moves the mouse there in the window (`click` and `move` put the game's
+own windows, and `press2 X Y` is the second click of a double click; `mouse X Y` moves the mouse there in the window (`click` and `move` put the game's
 pointer somewhere instead); `hkey F5` presses a key the port handles; `state` also prints `status=`,
 `menu=` and `prompt=`. `shot FILE` saves the classic picture, `shotscene FILE` the scene canvas
 (of the widescreen live view; with the pack's interface on also at 4:3, on the status screen and
