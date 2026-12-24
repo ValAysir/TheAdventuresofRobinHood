@@ -1,0 +1,407 @@
+// Running in the real game: the heart pressed while Robin walks by the arrows takes effect at his next step, and
+// so does its end, however he is walked; he doesn't stop for it, and nobody else is touched.
+// Usage: pace_test DATA_DIR
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "controller.h"
+#include "glide.h"
+#include "recomp/machine.h"
+
+using namespace rh;
+using recomp::Machine;
+
+namespace {
+
+int fails = 0;
+
+void check(bool ok, const std::string& what) {
+    if (ok) return;
+    std::printf("FAIL: %s\n", what.c_str());
+    ++fails;
+}
+
+struct SimClock : recomp::Clock {
+    uint64_t t = 1000000;
+    uint64_t now() override { return t += 5; }
+    uint64_t frequency() override { return 1000000; }
+    void sleep(uint32_t) override { t += 1060; }
+};
+
+constexpr int ROBIN = 3, X = 0x0009 + 2 * ROBIN, Y = 0x0059 + 2 * ROBIN, FACING = 0x00D1 + ROBIN;
+constexpr int STATE = 0x0FD1 + 32 * ROBIN, HEALTH = STATE + 14;
+constexpr int LEFT = 0x0FD1 + 32 + 15;  // how much longer he may run
+constexpr int MOTION = 0x2039 + ROBIN, PICTURE = 0x02B1 + ROBIN, ICONS = 0x1AE9, HEART = 3;
+constexpr int WALK = 87, RUN = 88, WALKING = 28, IDLE = 38;
+
+// The game after an update, once the scripts have had a turn.
+struct Update { int x, y, state, motion, picture, left, health, facing; };
+
+struct Case {
+    std::string name;
+    int updates = 0;
+    // Before the scheme sees the pad; `first`: the first frame since that update.
+    std::function<void(Machine&, PadState&, int update, bool first)> play;
+    std::function<void(const std::vector<Update>&)> judge;  // [1] is the first update
+    int fromX = 0, fromY = 0;  // cells from the middle of the open ground
+    bool even = false;         // from update 8 to 26 what is drawn moves on in every frame
+};
+
+void word(Machine& m, int at, int value) {
+    m.setByte(uint16_t(at), uint8_t(value));
+    m.setByte(uint16_t(at + 1), uint8_t(value >> 8));
+}
+
+void mouseOn(Machine& m, int icon, bool down) {
+    m.mouse().x = m.ds16(uint16_t(0x276A + 2 * icon)) + 3;
+    m.mouse().y = m.ds16(uint16_t(0x2792 + 2 * icon)) + 7;
+    m.mouse().left = down;
+    m.mouseChanged(true, down, !down, false, false);
+}
+
+class Game {
+public:
+    Game(const char* data, std::vector<Case> cases) : cases_(std::move(cases)) {
+        recomp::MachineOptions options;
+        options.sound = false;
+        options.clock = &clock_;
+        machine_ = std::make_unique<Machine>(DataDir(data), "pace_test_saves", 'E', [this](Machine& m) { frontend(m); },
+                                             options);
+        machine_->setSafePoint([this](Machine& m) { safePoint(m); });
+    }
+    void play() {
+        machine_->run();
+        check(at_ == cases_.size(), "all were played");
+    }
+
+private:
+    void frontend(Machine& m) {
+        clock_.t += 2000;
+        if (++frames_ > 60000) m.requestQuit();
+        auto& mouse = m.mouse();
+        if (!free_) {  // through the title and the opening scene
+            const bool down = frames_ % 60 < 8, pressed = down && !mouse.left, released = !down && mouse.left;
+            mouse.x = 160, mouse.y = 100, mouse.left = down;
+            m.mouseChanged(true, pressed, released, false, false);
+            const bool escape = m.viewSnapshot().serial > 4;
+            if (frames_ % 60 == 30 && escape) m.keyEvent(1, true);
+            if (frames_ % 60 == 34 && escape) m.keyEvent(1, false);
+            if (m.ds8(ICONS + 17) == 2 && m.ds8(STATE) == IDLE && !down && ++rest_ > 200) free_ = true;
+            return;
+        }
+        if (start_.empty() || at_ >= cases_.size()) return;
+        PadState pad;
+        pad.connected = true;
+        cases_[at_].play(m, pad, int(seen_.size()) - 1, first_);
+        first_ = false;
+        const float dt = float(clock_.t - last_) / 1e6f;
+        last_ = clock_.t;
+        scheme_.update(m, pad, dt);
+        drawn(m, dt);
+    }
+
+    void drawn(Machine& m, float dt) {
+        const CharPose& p = glide_.update(m.viewSnapshot(), dt)[ROBIN];
+        const double x = p.x + p.restX, y = p.y + p.restY, step = std::hypot(x - drawnX_, y - drawnY_) / dt;
+        drawnX_ = x, drawnY_ = y;
+        const int update = int(seen_.size()) - 1;
+        if (!cases_[at_].even || update < 8 || update > 26) return;
+        // A step may arrive a little after the one before was drawn to its end, but within the frame.
+        check(step > 0 && step < 1.2 * 4 / 0.22,
+              cases_[at_].name + ": drawn evenly, not " + std::to_string(step) + " at update " + std::to_string(update));
+        const auto& robin = m.viewSnapshot().chars[ROBIN];
+        check(robin.frame != robin.anchorFrame, cases_[at_].name + ": no standing picture");
+    }
+
+    void safePoint(Machine& m) {
+        if (!free_ || at_ >= cases_.size()) return;
+        if (start_.empty()) {
+            if (m.ds8(0x6707) != 0 || !m.clickQueueEmpty()) return;
+            placeInTheOpen(m);
+            start_.assign(m.memory(), m.memory() + 0x110000);
+            begin(m);
+        }
+        const int phase = m.ds8(0x2204);
+        if (phase == phase_) return;
+        phase_ = phase;
+        first_ = true;
+        seen_.push_back({m.ds16(X), m.ds16(Y), m.ds8(STATE), m.ds8(MOTION), m.ds8(PICTURE), m.ds8(LEFT), m.ds8(HEALTH),
+                         m.ds8(FACING)});
+        if (int(seen_.size()) <= cases_[at_].updates) return;
+        const int before = fails;
+        cases_[at_].judge(seen_);
+        if (fails > before)
+            for (size_t k = 1; k < seen_.size(); ++k)
+                std::printf("  %zu: at %d,%d facing %d state %d motion %d picture %d left %d health %d\n", k, seen_[k].x,
+                            seen_[k].y, seen_[k].facing, seen_[k].state, seen_[k].motion, seen_[k].picture,
+                            seen_[k].left, seen_[k].health);
+        if (++at_ == cases_.size()) return m.requestQuit();
+        begin(m);
+    }
+
+    // The next case, from the same moment of the game.
+    void begin(Machine& m) {
+        std::copy(start_.begin(), start_.end(), m.memory());
+        place(m, m.ds16(X) / 8 + cases_[at_].fromX, m.ds16(Y) / 8 + cases_[at_].fromY);
+        scheme_ = ControllerScheme();
+        m.setExtraStep(-1, -1);
+        m.mouse().left = false;
+        glide_.reset();
+        seen_.assign(1, {});
+        phase_ = -1;
+        first_ = true;
+        last_ = clock_.t;
+    }
+
+    static void place(Machine& m, int x, int y) {
+        word(m, X, x * 8 + 4);
+        word(m, Y, y * 8 + 4);
+        m.setByte(0x5923 + ROBIN, uint8_t(x));
+        m.setByte(0x594B + ROBIN, uint8_t(y));
+    }
+
+    // The middle of the largest square nothing blocks, or his way would depend on it.
+    static void placeInTheOpen(Machine& m) {
+        const uint8_t* const map = m.memory() + m.ds16(0x2164) * 16 + m.ds16(0x2162);
+        int ways = 0;
+        for (int d = 0; d < 4; ++d) ways |= m.ds8(uint16_t(0x6454 + d)) | m.ds8(uint16_t(0x6458 + d));
+        auto open = [&](int x, int y) {
+            const uint8_t* const cell = map + (y * 64 + x) * 4;
+            return (cell[3] & ways) == ways && !(cell[3] & 0x40) && cell[1] == 0xFF &&
+                   (m.ds8(uint16_t(0x223D + cell[0])) & (7 ^ (m.ds8(0x0301 + ROBIN) & 7))) == 0;
+        };
+        int size = 0, atX = 0, atY = 0;
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                int n = 0;
+                for (bool ok = true; ok;) {
+                    ok = x + n < 64 && y + n < 64;
+                    for (int k = 0; ok && k <= n; ++k) ok = open(x + n, y + k) && open(x + k, y + n);
+                    n += ok;
+                }
+                if (n > size) size = n, atX = x, atY = y;
+            }
+        check(size >= 12, "open ground");
+        const int x = atX + size / 2, y = atY + size / 2;
+        place(m, x, y);
+        word(m, 0x2200, x - 4);
+        word(m, 0x2202, y - 4);
+    }
+
+    SimClock clock_;
+    std::vector<Case> cases_;
+    std::unique_ptr<Machine> machine_;
+    ControllerScheme scheme_;
+    Glide glide_;
+    std::vector<uint8_t> start_;  // the memory every case begins with
+    std::vector<Update> seen_;
+    size_t at_ = 0;
+    int frames_ = 0, rest_ = 0, phase_ = -1;
+    bool free_ = false, first_ = false;
+    uint64_t last_ = 0;
+    double drawnX_ = 0, drawnY_ = 0;
+};
+
+struct Way { const char* name; int keyX, keyY, x, y; };  // on the screen and on the map
+constexpr Way WAYS[8] = {{"right", 1, 0, 1, -1},      {"up-right", 1, -1, 0, -1}, {"up", 0, -1, -1, -1},
+                         {"up-left", -1, -1, -1, 0},  {"left", -1, 0, -1, 1},     {"down-left", -1, 1, 0, 1},
+                         {"down", 0, 1, 1, 1},        {"down-right", 1, 1, 1, 0}};
+constexpr struct { int icon, key; Way way; } ARROWS[4] = {
+    {14, 0x1E, WAYS[3]}, {15, 0x1F, WAYS[1]}, {16, 0x2C, WAYS[5]}, {17, 0x2D, WAYS[7]}};
+
+// Walks from update 5 at the latest, the heart is pressed at 10, time is up at 18, let go at 27.
+constexpr int SET_OFF = 2, PRESS = 10, OVER = 18, LET_GO = 27, LENGTH = 34;
+
+std::function<void(const std::vector<Update>&)> pacesOf(const std::string& name, const Way& way) {
+    return [=](const std::vector<Update>& u) {
+        auto gone = [&](size_t k, int axis) {  // along his way
+            return axis ? (u[k].y - u[k - 1].y) * way.y : (u[k].x - u[k - 1].x) * way.x;
+        };
+        const double part = way.x && way.y ? 0.70710678 : 1;
+        size_t run = 0, walk = 0;
+        for (size_t k = 5; k <= size_t(LET_GO); ++k) {
+            const std::string what = name + ", update " + std::to_string(k) + ": ";
+            if (!run && u[k].motion == RUN) run = k;
+            if (run && !walk && u[k].motion == WALK) walk = k;
+            check(u[k].state == WALKING, what + "he walks by the arrows");
+            // His pictures: 1 2 and 3 4, with the hood 17 18 and 25 26. The motion may be newer than the step.
+            const int picture = u[k].picture;
+            const bool running = picture == 3 || picture == 4 || picture == 25 || picture == 26;
+            check(running || picture == 1 || picture == 2 || picture == 17 || picture == 18, what + "the picture");
+            check(running == (u[k].motion == RUN) || running == (u[k - 1].motion == RUN), what + "the pace");
+            const double wanted = (running ? 4 : 2) * part;
+            for (int axis = 0; axis < 2; ++axis)
+                check((axis ? way.y : way.x) ? std::abs(gone(k, axis) - wanted) < 1
+                                             : u[k].x * !axis + u[k].y * axis == u[4].x * !axis + u[4].y * axis,
+                      what + "the way a step takes him");
+            if (k > 5) check((picture + u[k - 1].picture) % 2 == 1, what + "one leg after the other");
+            check(u[k].facing == u[k - 1].facing, what + "no turn");
+        }
+        // The game reads one click or key an update: one for the press, and the next step is a run.
+        check(run > size_t(PRESS) && run <= size_t(PRESS) + 2, name + ": runs at once");
+        check(u[run].left == 1 + u[1].health / 50, name + ": as soon as the heart has worked");
+        check(walk > run && walk == size_t(OVER) + 1, name + ": walks as soon as time is up");
+        check(u[LET_GO].health == u[1].health - 40, name + ": it costs what it costs");
+        check(u[LENGTH].state == IDLE && u[LENGTH].x == u[LENGTH - 2].x && u[LENGTH].y == u[LENGTH - 2].y,
+              name + ": he stops when let go");
+    };
+}
+
+std::vector<Case> cases() {
+    std::vector<Case> all;
+    enum Heart { ByPad, ByKey, ByMouse };
+    auto common = [](Machine& m, PadState& pad, int update, bool first, Heart heart) {
+        if (heart == ByPad) pad.b = update == PRESS;
+        if (heart == ByKey && first && update == PRESS) m.keyEvent(0x23, true);
+        if (heart == ByKey && first && update == PRESS + 1) m.keyEvent(0x23, false);
+        if (heart == ByMouse && first && update == PRESS) mouseOn(m, HEART, true);
+        if (heart == ByMouse && first && update == PRESS + 2) mouseOn(m, HEART, false);
+        if (first && update == OVER) m.setByte(LEFT, 0);
+    };
+    auto walking = [](int update) { return update >= SET_OFF && update < LET_GO; };
+    for (const Way& way : WAYS) {
+        const std::string name = std::string("stick ") + way.name;
+        all.push_back({name, LENGTH,
+                       [=](Machine& m, PadState& pad, int update, bool first) {
+                           if (walking(update)) pad.lx = float(way.keyX) * 0.7f, pad.ly = float(way.keyY) * 0.7f;
+                           common(m, pad, update, first, ByPad);
+                       },
+                       pacesOf(name, way), -4 * way.x, -4 * way.y, true});
+        for (const Heart heart : {ByMouse, ByKey}) {
+            const std::string keys = std::string("arrow keys ") + way.name + (heart == ByKey ? ", H" : ", mouse");
+            all.push_back({keys, LENGTH,
+                           [=](Machine& m, PadState& pad, int update, bool first) {
+                               if (walking(update)) pad.keyX = way.keyX, pad.keyY = way.keyY;
+                               common(m, pad, update, first, heart);
+                           },
+                           pacesOf(keys, way), -4 * way.x, -4 * way.y, true});
+        }
+    }
+    for (const auto& a : ARROWS) {
+        const std::string letter = std::string("letter ") + a.way.name, mouse = std::string("mouse ") + a.way.name;
+        for (const Heart heart : {ByPad, ByMouse})
+            all.push_back({letter, LENGTH,
+                           [=](Machine& m, PadState& pad, int update, bool first) {
+                               if (first && (update == SET_OFF || update == LET_GO))
+                                   m.keyEvent(uint8_t(a.key), update == SET_OFF);
+                               common(m, pad, update, first, heart);
+                           },
+                           pacesOf(letter, a.way), -4 * a.way.x, -4 * a.way.y, true});
+        for (const Heart heart : {ByPad, ByKey})
+            all.push_back({mouse, LENGTH,
+                           [=](Machine& m, PadState& pad, int update, bool first) {
+                               if (first && (update == SET_OFF || update == LET_GO))
+                                   mouseOn(m, a.icon, update == SET_OFF);
+                               common(m, pad, update, first, heart);
+                           },
+                           pacesOf(mouse, a.way), -4 * a.way.x, -4 * a.way.y, true});
+    }
+    // With the hood on, and wounded: less health, so less time.
+    all.push_back({"with the hood", LENGTH + 20,
+                   [=](Machine& m, PadState& pad, int update, bool first) {
+                       if (first && update == 1) m.setByte(ICONS + 7, 2);
+                       if (update == 2 || update == 3) pad.rt = 1, pad.a = update == 3;
+                       if (update >= 20) pad.keyX = pad.keyY = walking(update - 20) ? 1 : 0;
+                       common(m, pad, update - 20, first, ByPad);
+                   },
+                   [](const std::vector<Update>& u) {
+                       const std::vector<Update> later(u.begin() + 20, u.end());
+                       pacesOf("with the hood", WAYS[7])(later);
+                   }, -4, 0});
+    all.push_back({"wounded", LENGTH,
+                   [=](Machine& m, PadState& pad, int update, bool first) {
+                       if (first && update == 1) m.setByte(HEALTH, 90);
+                       if (walking(update)) pad.keyX = 1;
+                       common(m, pad, update, first, ByPad);
+                   },
+                   [](const std::vector<Update>& u) {
+                       std::vector<Update> v = u;
+                       v[1].health = 90;
+                       pacesOf("wounded", WAYS[0])(v);
+                   }, -4, 4, true});
+    all.push_back({"too weak", LENGTH,
+                   [=](Machine& m, PadState& pad, int update, bool first) {
+                       if (first && update == 1) m.setByte(HEALTH, 45);
+                       if (walking(update)) pad.keyX = 1;
+                       pad.b = update == PRESS;
+                   },
+                   [](const std::vector<Update>& u) {
+                       for (size_t k = 5; k < u.size(); ++k) check(u[k].motion != RUN, "too weak: he only walks");
+                       check(u[LET_GO].left <= 1 && u[LET_GO].health == 5, "too weak: the heart worked");
+                   }});
+    // The time is the game's: as long as he runs who pressed the heart first. A run under way goes on through
+    // the last count (rule 3 of script 26), a new walk would not begin one with it.
+    auto natural = std::make_shared<std::vector<int>>();
+    for (const bool before : {true, false}) {
+        const std::string name = before ? "the heart, then off" : "the heart on the way";
+        all.push_back({name, 150,
+                       [=](Machine&, PadState& pad, int update, bool) {
+                           pad.b = update == 6;
+                           if (update >= (before ? 9 : 2) && update < 145) pad.keyX = pad.keyY = 1;
+                       },
+                       [=](const std::vector<Update>& u) {
+                           int from = 0, to = 0, up = 0;
+                           for (int k = 1; k < 145; ++k) {
+                               if (u[size_t(k)].motion == RUN) from = from ? from : k, to = k;
+                               if (u[size_t(k)].left > 0) up = k;
+                           }
+                           check(from && to == up, name + ": he runs until the time is up");
+                           natural->push_back(up);
+                           if (!before) check(std::abs((*natural)[0] - up) <= 9, name + ": no longer than that");
+                           std::printf("%s: ran from update %d to %d\n", name.c_str(), from, to);
+                       }});
+    }
+    // A click on the heart while it recovers does nothing: he goes on.
+    all.push_back({"the heart again", LENGTH,
+                   [=](Machine& m, PadState& pad, int update, bool first) {
+                       if (walking(update)) pad.keyX = 1;
+                       pad.b = update == 6;
+                       if (first && (update == 12 || update == 13)) mouseOn(m, HEART, update == 12);
+                   },
+                   [](const std::vector<Update>& u) {
+                       for (int k = 9; k <= LET_GO; ++k)
+                           check(u[size_t(k)].motion == RUN && u[size_t(k)].state == WALKING, "the heart again: he runs on");
+                       check(u[LENGTH].state == IDLE, "the heart again: he stops when let go");
+                   }});
+    // Turning while he runs: at the next step, as before.
+    all.push_back({"turning in a run", LENGTH,
+                   [=](Machine&, PadState& pad, int update, bool) {
+                       pad.b = update == 6;
+                       if (walking(update)) pad.keyX = 1, pad.keyY = update < 16 ? 1 : -1;
+                   },
+                   [](const std::vector<Update>& u) {
+                       check(u[17].facing == 1 && u[17].y < u[16].y && u[20].motion == RUN, "turning in a run");
+                   }});
+    // Walks that aren't the player's: the ground clicked, and a scene.
+    for (const int state : {29, 30}) {
+        const std::string name = "state " + std::to_string(state);
+        all.push_back({name, 12,
+                       [=](Machine& m, PadState&, int update, bool first) {
+                           if (!first || update != 4) return;
+                           m.setByte(STATE, uint8_t(state));
+                           m.setByte(STATE + 1, 1);
+                           m.setByte(MOTION, WALK);
+                           m.setByte(LEFT, 6);
+                       },
+                       [=](const std::vector<Update>& u) {
+                           for (size_t k = 5; k < u.size(); ++k) check(u[k].motion != RUN, name + ": left alone");
+                       }});
+    }
+    return all;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) { std::puts("usage: pace_test DATA_DIR"); return 2; }
+    Game(argv[1], cases()).play();
+    std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
+    return fails ? 1 : 0;
+}

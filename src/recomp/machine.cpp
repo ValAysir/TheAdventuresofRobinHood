@@ -23,6 +23,8 @@ namespace {
 const bool kTrace = std::getenv("RH_TRACE") != nullptr;
 // Fake BIOS addresses handed out for vectors we don't own.
 constexpr uint32_t BIOS_IRET = 0xF000FF53u;
+constexpr uint16_t ICON_LAST = 0x27E4;  // the icon pressed last
+constexpr uint16_t KEYMAP = 0x27CF;     // the scancode of each icon's key
 
 struct RealClock : Clock {
     uint64_t now() override { return SDL_GetPerformanceCounter(); }
@@ -98,17 +100,46 @@ void Machine::run() {
         callNear(f_4514);  // sound driver (built-in silent one)
         callNear(f_2415);  // hook INT 9
         callNear(f_24a1);  // setup: buffers, graphics, data, rules, INT 8
+        // The heart has no key, only the F that stands for none and is the sword's: H, for who
+        // walks with the mouse and has no hand left to click it.
+        if (ds8(KEYMAP + 3) == 0x21) setByte(KEYMAP + 3, 0x23);
         inMainLoop_ = true;
         for (;;) {         // 0080:683A main loop
             if (!scriptsDone_ && !scriptsWaiting()) scriptsDone_ = true;
             callNear(f_6842);
             callNear(f_6883);
+            keepPace();
             if (safePoint_) safePoint_(*this);
             c.poll();
             if (quit_) throw QuitGame{};
         }
     } catch (const QuitGame&) {
     }
+}
+
+void Machine::keepPace() {
+    // The walk by the arrows chooses between walking and running only as it begins (script 26),
+    // by what is left of the heart's time. For one under way do what that script does then: give
+    // him the other motion, for the next step. It ends a run itself, but only when something
+    // happens to wake it. Nothing else of the walk begins anew.
+    constexpr uint8_t WALK = 87, RUN = 88;
+    constexpr uint16_t LEFT = 0x0FD1 + 32 + 15;  // attribute 15 of character #1
+    if (!playerWalks()) return;
+    const uint16_t who = ds16(0x0004);
+    if (ds8(uint16_t(0x0FD1 + 32 * who + 1)) != 1) return;  // it hasn't begun yet
+    const uint16_t stepAt = uint16_t(0x2011 + who);
+    const uint8_t motion = ds8(uint16_t(0x2039 + who)), step = ds8(stepAt);
+    uint8_t pace = motion;
+    if (motion == WALK && ds8(LEFT) > 1) pace = RUN;
+    if (motion == RUN && ds8(LEFT) == 0) pace = WALK;
+    if (pace == motion) return;
+    const Cpu saved = cpu_;
+    cpu_.ifl = false;  // no update in the middle of it
+    cpu_.bx = who;
+    cpu_.cx = pace;
+    callNear(f_645c);  // as action 24
+    cpu_ = saved;
+    setByte(stepAt, step);  // both have a step of each leg: the other one's turn is still next
 }
 
 // ------------------------------------------------------------------ timing
@@ -154,6 +185,8 @@ void Machine::runTimerTick() {
     const bool updates = inMainLoop_ && ds8(0x2205) == 0 && ds8(0x2208) == 0;
     const bool hold = updates && scriptsBehind();
     if (hold) setByte(0x2208, 1);
+    // The update reads one click (0080:28EE). Not sooner: a script may still ask which icon was pressed.
+    if (updates && !hold && releaseIcon_ >= 0 && releaseWaits()) setByte(ICON_LAST, uint8_t(releaseIcon_));
     runIsr(8);  // the AdLib driver's tick runs inside (0080:264D)
     if (hold) {
         setByte(0x2208, 0);
@@ -266,6 +299,8 @@ void Machine::runMouseHandler() {
     dispatch(cpu_, mouseHandlerOff_);  // far routine, ends in RETF
     inIsr_ = false;
     cpu_ = saved;
+    if (events & 2) mouseIcon_ = iconUnderMouse();
+    if (events & 4) releaseIcon_ = mouseIcon_;
 }
 
 void Machine::renderAudio(double seconds) {
@@ -275,14 +310,21 @@ void Machine::renderAudio(double seconds) {
     audioOut_.submit(audioBuf_);
 }
 
-void Machine::queueClick(int x, int y, bool press) {
-    if (clickQueue_.size() < 16) clickQueue_.push_back({x, y, press});
+int Machine::iconUnderMouse() const {
+    // As 0080:2984 finds it, for the pointer's tip (0080:3F8A).
+    const int x = std::min(mouse_.x, 0x130) + 5, y = std::min(mouse_.y, 0xB8) + 1;
+    for (int i = std::min<int>(ds16(0x2768), 20) - 1; i >= 0; --i) {
+        const int left = ds16(uint16_t(0x276A + 2 * i)), top = ds16(uint16_t(0x2792 + 2 * i));
+        if (x >= left && x <= left + 16 && y >= top && y <= top + 16) return i;
+    }
+    return -1;
 }
 
 void Machine::feedClickQueue() {
     // DS:219A: 0 = no click pending, 1 = press pending (coords at 219B/219D),
     // 2 = release pending (consumed by 0080:28EE once per game update).
-    if (clickQueue_.empty() || ds8(0x219A) != 0) return;
+    // DS:219F: the mouse was let go before its press was read; that release comes next.
+    if (clickQueue_.empty() || ds8(0x219A) != 0 || ds8(0x219F) != 0) return;
     const Click k = clickQueue_.front();
     clickQueue_.pop_front();
     if (k.press) {
@@ -291,6 +333,7 @@ void Machine::feedClickQueue() {
         cpu_.wr8(CODE_SEG, 0x219A, 1);
     } else {
         cpu_.wr8(CODE_SEG, 0x219A, 2);
+        releaseIcon_ = k.icon;
     }
 }
 

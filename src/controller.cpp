@@ -23,7 +23,7 @@ constexpr uint16_t CHAR_VIEWX = 0x5973;                // byte[]: 0xFF = not in 
 constexpr uint16_t CHAR_SX = 0x59C3, CHAR_SY = 0x59EB; // byte[]: sprite pos in view buffer
 constexpr int VIEW_X = 64, VIEW_Y = 16;
 constexpr uint16_t ICON_TARGETED = 0x27BA;  // byte[]: 1 = "use on someone" (arms, then a character click)
-constexpr int ICON_BOW = 0, ICON_PORTRAIT = 18;
+constexpr int ICON_BOW = 0, ICON_HEART = 3, ICON_PORTRAIT = 18;
 constexpr int LAST_ACTION = 13;
 constexpr float PENDING_TIMEOUT = 2.0f;  // seconds to wait for the game to arm an icon
 
@@ -127,15 +127,15 @@ bool ControllerScheme::targeting(const recomp::Machine& m) const { return m.ds8(
 
 void ControllerScheme::clickIcon(recomp::Machine& m, int icon, bool press) {
     if (icon < 0 || icon >= 20) return;
+    if (!press) return m.queueRelease(icon);
     const int x = m.ds16(uint16_t(ICON_X + 2 * icon)) + 8, y = m.ds16(uint16_t(ICON_Y + 2 * icon)) + 8;
-    m.queueClick(x, y, press);
+    m.queueClick(x, y, true);
 }
 
 void ControllerScheme::releaseWalk(recomp::Machine& m) {
     if (!m.playerWalks()) return;
-    // The release of the icon last pressed: that one isn't in the save.
-    m.setByte(ICON_LAST, uint8_t(kArrowForDir[m.ds8(uint16_t(0x00D1 + m.ds16(PLAYER))) & 3]));
-    m.queueClick(0, 0, false);
+    // Which icon was pressed isn't in the save.
+    m.queueRelease(kArrowForDir[m.ds8(uint16_t(0x00D1 + m.ds16(PLAYER))) & 3]);
 }
 
 void ControllerScheme::clickCharacter(recomp::Machine& m, int ch) {
@@ -271,7 +271,10 @@ void ControllerScheme::update(recomp::Machine& m, const PadState& p, float dt) {
             // reads the facing on every step (0080:6331), so the next step goes
             // the new way without waiting for the press to be processed.
             const int pl = m.ds16(PLAYER);
-            if (walkIcon_ >= 0 && m.ds8(uint16_t(ICON_STATE + walkIcon_)) == 3 && m.playerWalks())
+            // The heart un-presses the arrow without ending the walk.
+            const bool walksThisWay = walkIcon_ >= 0 && (m.ds8(uint16_t(ICON_STATE + walkIcon_)) == 3 ||
+                                                         m.ds8(ICON_LAST) == ICON_HEART);
+            if (walksThisWay && m.playerWalks())
                 m.setByte(uint16_t(0x00D1 + pl), uint8_t(primary));
             clickIcon(m, want, true);
         }

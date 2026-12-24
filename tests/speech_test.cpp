@@ -293,6 +293,10 @@ void removed(Game& g) {
     check(g.last.shown && g.last.speaker == who && tip().shown, "Robin speaks, and is there");
     if (!operand(m, uint16_t(who))) return check(false, "an operand for the removal");
     const uint16_t x = m.ds16(uint16_t(0x09 + 2 * who)), y = m.ds16(uint16_t(0x59 + 2 * who));
+    // Where the random play left him somebody may carry him, and would put him back.
+    const uint16_t mountAt = uint16_t(0xF9 + who);
+    const uint8_t mount = m.ds8(mountAt);
+    m.setByte(mountAt, 0xFF);
     call(m, recomp::f_728d);
     check(m.ds16(uint16_t(0x09 + 2 * who)) == 0xFFFF, "he is removed");
     letItDraw(g);
@@ -301,6 +305,7 @@ void removed(Game& g) {
         m.setByte(uint16_t(0x09 + 2 * who + k), uint8_t(x >> 8 * k));
         m.setByte(uint16_t(0x59 + 2 * who + k), uint8_t(y >> 8 * k));
     }
+    m.setByte(mountAt, mount);
 }
 
 // Rules files gone bad: whatever the pointers and the text say, nothing outside the memory is read.

@@ -187,6 +187,15 @@ endif()
 add_test(NAME opening COMMAND opening_test "${RH_TEST_DATA}")
 set_tests_properties(opening PROPERTIES TIMEOUT 120)
 
+add_executable(pace_test tests/pace_test.cpp src/controller.cpp src/padmap.cpp src/glide.cpp src/scene.cpp
+  src/widescreen.cpp)
+target_link_libraries(pace_test PRIVATE rh_machine)
+if(NOT MSVC)
+  target_compile_options(pace_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME pace COMMAND pace_test "${RH_TEST_DATA}")
+set_tests_properties(pace PROPERTIES TIMEOUT 120)
+
 add_executable(artpack_test tests/artpack_test.cpp src/artpack.cpp)
 target_include_directories(artpack_test PRIVATE src)
 target_link_libraries(artpack_test PRIVATE ${RH_SDL2})

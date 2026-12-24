@@ -126,7 +126,10 @@ public:
     // Inject a left-button press (at x,y in 320x200 space) or release into the
     // game's click slot (DS:219A-219D), the way the mouse callback does.
     // Queued, and released only after the game consumed the previous one.
-    void queueClick(int x, int y, bool press);
+    void queueClick(int x, int y, bool press) { queue({x, y, press, -1}); }
+    // The release of this icon, whichever was pressed since. The game itself takes any for the
+    // last icon pressed (0080:2923), so a heart pressed on the way kept him walking for ever.
+    void queueRelease(int icon) { queue({0, 0, false, icon}); }
     bool clickQueueEmpty() const { return clickQueue_.empty(); }
 
     Cpu& cpu() { return cpu_; }
@@ -161,6 +164,9 @@ private:
     void runTimerTick();
     void runMouseHandler();
     void feedClickQueue();
+    bool releaseWaits() const { return ds8(0x219A) == 2 || (ds8(0x219A) == 0 && ds8(0x219F) == 1); }
+    int iconUnderMouse() const;
+    void keepPace();
     void int21(Cpu& c);
     void int33(Cpu& c);
     void loadOverlay(Cpu& c);
@@ -217,8 +223,11 @@ private:
     uint8_t port60_ = 0;
     MouseState mouse_;
     uint16_t mouseHandlerSeg_ = 0, mouseHandlerOff_ = 0, mouseMask_ = 0, mousePending_ = 0;
-    struct Click { int x, y; bool press; };
+    struct Click { int x, y; bool press; int icon; };
+    void queue(const Click& k) { if (clickQueue_.size() < 16) clickQueue_.push_back(k); }
     std::deque<Click> clickQueue_;
+    int mouseIcon_ = -1;    // the icon the mouse's button went down on
+    int releaseIcon_ = -1;  // the release the game hasn't seen yet is this one's; -1: as the game has it
     bool inIsr_ = false;
     bool quit_ = false;
     std::function<void(Machine&)> safePoint_;

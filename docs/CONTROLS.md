@@ -23,7 +23,7 @@ Icon state lives at `1AE9[i]`: 0 hidden, 1 recovering (a grey shape; `1AFD[i]` c
 | 0 | bow | Enter | action |
 | 1 | sword | | use on someone |
 | 2 | eye | Space | action |
-| 3 | heart | | action |
+| 3 | heart | H (the port's) | action |
 | 4 | lips | | use on someone |
 | 5 | open hand | | use on someone |
 | 6 | fist | | use on someone |
@@ -165,6 +165,28 @@ the next cost two updates and showed Robin stopping in his standing frame betwee
 
 Measured: from the input to the first step in the new direction went from 33 frames (~0.55 s,
 with a stop) to 4–6 frames (the next game update).
+
+### Running
+
+The heart (event rule for icon 3) sets character #1's attribute 15 (`DS:1000`) to Robin's health / 50 + 1, so 1 to 6, takes
+40 off his health (`DS:103F`) and lets the icon recover for 80 counts, about 35 s. It doesn't toggle. Character #1's script
+takes 1 off about every 4 s, so he can run for some 20 s in full health; below 50 not at all. The walk by the arrows
+(script 26) picks its motion only as it begins: 88, 4 units a step, if more than 1 is left, or else 87, 2 units a step. A
+run under way goes on until 0 is left, and then only until something wakes his script.
+
+`Machine::keepPace` looks after every turn of the scripts. While he walks by an arrow (state 28, begun) and the
+other motion is due, it gives it to him by the game's own routine (`0080:645C`, action 24): a run if more than 1 is left, a
+walk once it is 0. The next step is the first at the new pace, with the other leg. State, facing, position, health and
+time are the game's, and nobody else and no other walk is touched. There are no in-betweens from a walking to a running
+picture in the pack; he glides on, and the picture changes with the step.
+
+A release ends the walk only if it is the arrow's, and the game takes any release of the mouse's button for that of the icon
+last pressed (`27E4`). With the heart pressed on the way he went on for ever when the stick or the arrow was let go. The
+port says whose release it is just before the update that reads it (`Machine::queueRelease`; for the mouse, the icon the
+button went down on). So the heart can also be clicked while a key or the pad walks him. Who holds an arrow icon with the mouse
+has the pad's button, or H: the port gives the heart that key in the game's keymap (`27CF`), where it had none.
+
+`tests/pace_test.cpp` walks him in all eight directions with the pad, the arrow keys, the letters and the mouse.
 
 The HUD and the target bracket are drawn on the presented frame only. They appear once the
 pad is used and hide when the mouse moves. Keyboard and mouse work as in the original.
