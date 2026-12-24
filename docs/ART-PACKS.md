@@ -275,7 +275,8 @@ has a line for a bad picture and none for a missing one.
 Speech is written in letters of size 56. In Grenze their capitals are 34 pixels tall, about four fifths of the
 original's 42. A text gets up to three lines, and smaller letters only if it doesn't fit in those; with Grenze every
 text does. The captions of the game's pictures (the druid, the gallows, the ends) are on the same scroll, over the
-picture, along its top or, where a face would be covered, its bottom. Only the druid's has a tail. The pictures
+picture, along its top or, where a face would be covered, its bottom. The druid's is left of his head, on up to four
+lines (in a 4:3 window some have slightly smaller letters, 49 at least), with `tail.png` leaning to him. The pictures
 themselves, and the lettering painted into the title and the credits, stay the original's.
 
 The typeface may be any TrueType font (not OpenType with PostScript outlines); keep its licence beside

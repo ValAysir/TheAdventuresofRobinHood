@@ -26,6 +26,7 @@ struct UiItem {
     UiColour colour;     // of text and fills; it tints a picture
     double opacity = 1;
     UiRect from;         // of a picture or pixels: the part of it to show; no width = all of it
+    int lean = 0;        // of a picture: its lower edge is that much further right than its upper, at.x
     bool turned = false; // a picture or pixels turned a quarter clockwise; at is where it is then
     // Of Pixels: a picture from memory, such as a save's. UiDraw makes its texture
     // once and knows it by this pointer: never change the picture, hand over another

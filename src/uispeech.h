@@ -39,6 +39,7 @@ struct SpeechLook {
     UiRect sheet;        // the written part of the scroll
     bool below = false;  // the calendar; otherwise beside it, at the top
     UiRect tail;         // no height: none
+    int lean = 0;        // the tail's point is that much further right than its beginning
     UiRect whole() const { return {sheet.x - 33, sheet.y - 5, sheet.w + 66, sheet.h + 25}; }  // ribbon and shadow too
 };
 
@@ -48,6 +49,9 @@ struct CaptionSpot {
     const char* picture;  // its file
     bool bottom;
     SpeechTip tip;  // of a tail, in the picture's own pixels; not shown: nobody speaks in it
+    // The scroll stays left of this column of the picture, close to it, and the tail leans to
+    // the tip; it may begin beside the picture. 0: it is in the middle.
+    int to;
 };
 // nullptr: a picture without captions.
 const CaptionSpot* captionSpot(const std::string& picture);
@@ -58,7 +62,7 @@ public:
     // serial: Speech::serial. The same words said anew find their place anew.
     const SpeechLook& place(const std::string& words, int speaker, uint32_t serial, const SpeechRoom& room,
                             const SpeechTip& tip, const UiMeasure& measure);
-    // The same words over a picture of the game's. left: the picture's first column.
+    // The same words over a picture of the game's. left: the picture's first column; the canvas begins at 0.
     const SpeechLook& caption(const std::string& words, uint32_t serial, const std::string& picture, int left,
                               const UiMeasure& measure);
 

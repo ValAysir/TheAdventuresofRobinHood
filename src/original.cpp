@@ -271,7 +271,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         pointer = lifter.lift(ds, icons ? m.memory() + icons : nullptr, screen320.data());
         panel = panelWatch.read(ds, screen320.data());
         const Picture* const story = stories.look(m.memory(), screen320.data());
-        const uint8_t* const under = story ? story->pixels.data() : nullptr;
+        // Not of the status screen and others that never have a caption.
+        const uint8_t* const under = story && captionSpot(stories.name()) ? story->pixels.data() : nullptr;
         speech = speechWatch.look(m.memory(), screen320.data(), under);
         status = readStatus(ds, screen320.data(), pauseArt);
         int w = Video::W;
@@ -572,7 +573,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 state.speech.tip = speakerTip(m.viewSnapshot(), poses, speech.speaker, origin.x, origin.y,
                                               const_cast<recomp::Machine&>(m).memory(), poses && opt.centreSprites);
             }
-        } else if (!wide.liveView() && !stories.name().empty()) {  // the caption of a picture
+        } else if (!wide.liveView() && captionSpot(stories.name())) {  // the caption of a picture
             state.speech.picture = stories.name();
             state.speech.pictureX = layout.pictureX * SX;
             state.speech.traces = !speechWatch.pixels().empty();

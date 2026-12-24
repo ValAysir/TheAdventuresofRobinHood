@@ -72,7 +72,9 @@ bool UiLayer::shows(const UiState& state) {
 UiRect UiLayer::placeNotice(UiList& list, const std::string& words, int canvasW, const UiRect& calendar,
                             bool ownCalendar, const SpeechLook* speech) {
     const UiMeasure measure = [this](const std::string& words, int size) { return draw_.textWidth(words, size); };
-    if (speech && speech->sheet.y > H * SY / 2) speech = nullptr;  // along the bottom of a picture
+    // Along the bottom of a picture, or to the left: not in its way.
+    if (speech && (speech->sheet.y > H * SY / 2 || speech->whole().x + speech->whole().w <= canvasW / 2))
+        speech = nullptr;
     constexpr int RIGHT = 30, AIR = 6;  // addNotice keeps it that far from canvasW
     // Below the calendar, if there is a high-resolution one or none; the 8-bit one ends lower.
     int top = calendar.w > 0 && !ownCalendar ? (CALENDAR_Y + BOX_H + 2) * SY : NOTICE_TOP;

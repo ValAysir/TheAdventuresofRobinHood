@@ -195,7 +195,8 @@ ever put back beneath it.
 
 The other pictures have none. `StoryPictures` (`src/storypicture.cpp`) knows the picture by that name and by its pixels below the strip, and has
 its file's pixels for `SpeechWatch` and for `Widescreen`, which puts them where the caption was left out. `captionSpot`
-(`src/uispeech.cpp`) says for each picture where the scroll goes and what a tail points at.
+(`src/uispeech.cpp`) says for each picture where the scroll goes and what a tail points at. The druid's mouth moves (action 88: `7E08`, `7DB4`),
+so what is below the strip always comes from the screen.
 
 ## Scene canvas, gliding and pacing
 

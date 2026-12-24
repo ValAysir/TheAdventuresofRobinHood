@@ -62,6 +62,7 @@ private:
     SDL_Texture* picture(const UiPiece& piece);  // nullptr if the file or the driver failed
     Line* line(const std::string& words, int size);  // the same
     bool drawItem(const UiItem& item, SDL_Color light);
+    bool copyLeaning(SDL_Texture* t, const UiPiece& piece, const SDL_Rect& at, int lean);
     bool copyPlate(SDL_Texture* t, const UiPiece& piece, const SDL_Rect& at);
 
     SDL_Renderer* renderer_;

@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <exception>
 
+#include "report.h"
+#include "uispeech.h"
+
 namespace rh {
 
 namespace {
@@ -23,6 +26,8 @@ const Picture* StoryPictures::look(const uint8_t* mem, const uint8_t* screen) {
         } catch (const std::exception&) {
             picture_ = Picture();
         }
+        if (picture_.pixels.size() != size_t(W) * H && captionSpot(name) && unread_.insert(name).second)
+            logLine(("Captions: can't read " + name + ", leaving them as they were").c_str());
     }
     if (picture_.pixels.size() != size_t(W) * H) return nullptr;
     // The name stays when the picture is gone. Some of it may differ: the druid's mouth moves.

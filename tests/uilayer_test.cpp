@@ -587,8 +587,18 @@ void captions(const fs::path& dir) {
     s.speech.serial = 7;
     const Pixels px = g.show(s);
     const Extent scroll = extent(px, SCROLL), tail = extent(px, TAIL);
-    check(scroll.n > 50000 && scroll.x0 >= 160 && scroll.x1 <= 160 + 1600 && scroll.y1 < 250, "caption: the scroll");
-    check(tail.x0 == 160 + 145 * 5 - 20 && tail.y1 == 52 * 6, "caption: the tail beside the druid's mouth");
+    check(scroll.n > 50000 && scroll.x0 >= 0 && scroll.x1 <= 160 + 148 * 5 && scroll.y1 < 320, "caption: the scroll");
+    check(std::abs(tail.x1 - (160 + 146 * 5 + 30)) <= 1 && tail.y1 == 57 * 6,
+          "caption: the tail's lower edge has its middle beside the druid's mouth");
+    bool leans = true;  // evenly, a whole tail wide in every row
+    int last = 0;
+    for (int y = scroll.y1; y < tail.y1; ++y) {
+        const auto row = px.begin() + y * CW;
+        const int from = int(std::find(row, row + CW, TAIL) - row), n = int(std::count(row, row + CW, TAIL));
+        leans &= n == 60 && from >= last && (last == 0 || from <= last + 3);
+        last = from;
+    }
+    check(leans && last > tail.x0, "caption: the tail leans to the right");
     check(count(px, old) == 0 && g.drawnWithout == std::vector<bool>{true}, "caption: nothing of the game's own");
     bool same = true;
     for (int y = scroll.y1 + 30; y < CH; ++y)
@@ -605,7 +615,7 @@ void captions(const fs::path& dir) {
     g.light = {0, 0, 0, 255};
     const Pixels black = g.show(s);
     g.light = {255, 255, 255, 255};
-    const size_t in = size_t((scroll.y0 + 30) * CW + scroll.x0 + 20), tip = size_t(200 * CW + tail.x0 + 20);
+    const size_t in = size_t((scroll.y0 + 30) * CW + scroll.x0 + 20), tip = size_t((tail.y1 - 1) * CW + tail.x1 - 20);
     for (const size_t at : {in, tip})
         check((dim[at] >> 16 & 255) >= 124 && (dim[at] >> 16 & 255) <= 127 && (black[at] & 0xFFFFFF) == 0,
               "caption: darker with the picture, and black");

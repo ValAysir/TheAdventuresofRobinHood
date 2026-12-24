@@ -11,6 +11,7 @@ namespace rh {
 namespace {
 
 constexpr int TOP = 10, GAP = 6, MOST_LINES = 3, SMALLEST = 24;
+constexpr int MOST_BESIDE = 4;            // lines of a scroll beside somebody in a picture
 constexpr int PICTURE_WIDTH = 320, PICTURE_HEIGHT = 200;  // of the game's
 constexpr int UNDER = 15;                 // the scroll goes that much further below its sheet than above
 constexpr int RIBBON = 33;                // of the scroll beside its sheet
@@ -18,6 +19,7 @@ constexpr int SIDES = 84, FRAME_H = 34;   // of the sheet, more than the words
 constexpr int LEAST_W = 160;
 constexpr int TAIL_W = 40, TAIL_LEAST = 30, TAIL_UNDER = 4;  // it begins that far under the sheet
 constexpr int TAIL_ROOM = 60, TAIL_EDGE = 30;  // from the sheet's ends, as it should be and as it may be
+constexpr int LEAN_W = 60, LEAN_EDGE = 80;  // the same of one that leans, which makes it thinner
 constexpr int TAIL_OFF = 36;              // further from the speaker's middle it would point beside him
 
 int pitch(int size) { return size * 50 / 44; }
@@ -60,9 +62,10 @@ bool overlap(const UiRect& a, const UiRect& b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
-bool fits(const std::vector<std::string>& words, int size, int width, const UiMeasure& measure) {
+bool fits(const std::vector<std::string>& words, int size, int width, const UiMeasure& measure,
+          int most = MOST_LINES) {
     const auto lines = fill(words, size, width, measure);
-    return lines.size() <= size_t(MOST_LINES) && longest(lines, size, measure) <= width;
+    return lines.size() <= size_t(most) && longest(lines, size, measure) <= width;
 }
 
 // The words in look.size on a sheet up to `room` wide, which is still to be placed: no more
@@ -102,11 +105,11 @@ void reachTip(SpeechLook& look, const SpeechTip& tip, int from, int to) {
 
 const CaptionSpot* captionSpot(const std::string& picture) {
     static constexpr CaptionSpot SPOTS[] = {
-        {"WIZARD.GFX", false, {true, 145, 52}},
-        {"GALLOWS.GFX", true, {}},
-        {"DYING.GFX", true, {}},
-        {"WON1.GFX", true, {}},
-        {"WON2.GFX", false, {}},
+        {"WIZARD.GFX", false, {true, 146, 57}, 148},
+        {"GALLOWS.GFX", true, {}, 0},
+        {"DYING.GFX", true, {}, 0},
+        {"WON1.GFX", true, {}, 0},
+        {"WON2.GFX", false, {}, 0},
     };
     for (const CaptionSpot& spot : SPOTS)
         if (picture == spot.picture) return &spot;
@@ -185,29 +188,45 @@ const SpeechLook& SpeechPlace::place(const std::string& words, int speaker, uint
 
 const SpeechLook& SpeechPlace::caption(const std::string& words, uint32_t serial, const std::string& picture,
                                        int left, const UiMeasure& measure) {
-    from_ = left + SPEECH_LEFT_FREE + RIBBON;
-    to_ = left + PICTURE_WIDTH * SX - SPEECH_LEFT_FREE - RIBBON;
-    if (picture != picture_ || serial != serial_ || words != words_ || look_.lines.empty()) {
+    const CaptionSpot* const spot = captionSpot(picture);
+    const bool beside = spot && spot->to > 0;
+    from_ = (beside ? 0 : left) + SPEECH_LEFT_FREE + RIBBON;
+    to_ = left + (beside ? spot->to * SX : PICTURE_WIDTH * SX - SPEECH_LEFT_FREE) - RIBBON;
+    if (picture != picture_ || from_ != room_.left || to_ != room_.canvasW ||
+        serial != serial_ || words != words_ || look_.lines.empty()) {
         picture_ = picture;
+        room_ = SpeechRoom();
+        room_.left = from_;
+        room_.canvasW = to_;
         serial_ = serial;
         words_ = words;
         look_ = SpeechLook();
         const std::vector<std::string> all = split(words);
-        while (look_.size > SMALLEST && !fits(all, look_.size, to_ - from_ - SIDES, measure)) --look_.size;
+        const int most = beside ? MOST_BESIDE : MOST_LINES;
+        while (look_.size > SMALLEST && !fits(all, look_.size, to_ - from_ - SIDES, measure, most))
+            --look_.size;
         layOut(look_, all, to_ - from_, measure);
     }
-    const CaptionSpot* const spot = captionSpot(picture);
-    look_.sheet.x = (from_ + to_ - look_.sheet.w) / 2;
+    look_.sheet.x = beside ? to_ - look_.sheet.w : (from_ + to_ - look_.sheet.w) / 2;
     look_.sheet.y = spot && spot->bottom ? PICTURE_HEIGHT * SY - TOP - UNDER - look_.sheet.h : TOP;
     SpeechTip tip = spot ? spot->tip : SpeechTip();
     tip.x = left + tip.x * SX;
     tip.y *= SY;
-    reachTip(look_, tip, from_, to_);
+    if (!beside) {
+        reachTip(look_, tip, from_, to_);
+        return look_;
+    }
+    const int x = look_.sheet.x + look_.sheet.w - LEAN_EDGE, top = look_.sheet.y + look_.sheet.h - TAIL_UNDER;
+    look_.tail = {x - LEAN_W / 2, top, LEAN_W, tip.y - top};
+    look_.lean = tip.x - x;
     return look_;
 }
 
 void addSpeech(UiList& list, const SpeechLook& look) {
-    if (look.tail.h > 0) list.push_back(uiPicture("tail", look.tail));
+    if (look.tail.h > 0) {
+        list.push_back(uiPicture("tail", look.tail));
+        list.back().lean = look.lean;
+    }
     list.push_back(uiPlate("scroll", look.whole()));
     int y = look.sheet.y + baseline(look.size);
     for (size_t k = 0; k < look.lines.size(); ++k) {

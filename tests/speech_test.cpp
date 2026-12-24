@@ -19,6 +19,7 @@
 #include "gamepointer.h"
 #include "recomp/machine.h"
 #include "recomp_funcs.h"
+#include "report.h"
 #include "speech.h"
 #include "storypicture.h"
 #include "uifont.h"
@@ -26,6 +27,10 @@
 #include "widescreen.h"
 
 using namespace rh;
+
+// In place of report.cpp's, to count the lines.
+static std::vector<std::string> logged;
+void rh::logLine(const char* message) { logged.push_back(message); }
 using recomp::Machine;
 using Bytes8 = std::vector<uint8_t>;
 
@@ -448,10 +453,11 @@ std::vector<Captions> captionsOf(char language) {
 std::map<std::string, std::set<std::string>> captioned;  // all that is said over each picture, in every language
 
 // Every frame from a picture's coming to its going, also those in the middle of a fade or of the
-// printing: without its caption the picture is what its file has, at any width.
+// printing: without its caption the strip is what the picture's file has, and the rest what the
+// screen has, where the druid's mouth moves. At any width.
 struct Uncaptioned {
     Widescreen narrow, wide;
-    int frames = 0, dark = 0, partly = 0, blinks = 0;
+    int frames = 0, dark = 0, partly = 0, blinks = 0, moved = 0;
     std::string words;  // shown before
     bool lit = false;   // the picture was seen, and since then the screen wasn't black
     explicit Uncaptioned(const Picture& art) : narrow(art), wide(art) {}
@@ -474,6 +480,7 @@ struct Uncaptioned {
         partly += !speech.empty() && !(g.last.shown && stripIs(m, g.screen, g.last));
         blinks += !words.empty() && !g.last.shown;
         words = g.last.shown ? g.last.words : "";
+        moved += !std::equal(file.begin() + STRIP_H * W, file.end(), g.screen.begin() + STRIP_H * W);
         for (const int width : {W, 384}) {
             Widescreen& w = width == W ? narrow : wide;
             w.prepare(m, g.screen.data(), width, 1.0f / 60, {}, speech, file.data());
@@ -485,7 +492,8 @@ struct Uncaptioned {
             for (int y = 0; y < H; ++y) {
                 usual &= std::equal(&g.screen[size_t(y * W)], &g.screen[size_t(y * W)] + W,
                                     &with[size_t(y * width + left)]);
-                whole &= std::equal(&file[size_t(y * W)], &file[size_t(y * W)] + W,
+                const Bytes8& from = y < STRIP_H ? file : g.screen;
+                whole &= std::equal(&from[size_t(y * W)], &from[size_t(y * W)] + W,
                                     &without[size_t(y * width + left)]);
             }
             check(usual, "a picture with its caption: the game's screen");
@@ -494,7 +502,65 @@ struct Uncaptioned {
     }
 };
 
-void pictures(Game& g, char language, Uncaptioned& seen, bool& on) {
+// Point ES:DI at the operands of the druid's action 88: number 0, at 164, 52, icons 87, 88 ...
+bool mouth(Machine& m) {
+    constexpr int WORDS[] = {88, 0, 164, 52, 87};
+    for (const int list : {0x2188, 0x218C}) {
+        const uint32_t rules = farPtr(m, list);
+        for (uint32_t k = 0; k < 0xFF00; k += 2) {
+            bool same = true;
+            for (uint32_t w = 0; w < 5 && same; ++w)
+                same = (m.memory()[rules + k + 2 * w] | m.memory()[rules + k + 2 * w + 1] << 8) == WORDS[w];
+            if (!same) continue;
+            m.cpu().es = uint16_t(rules >> 4);
+            m.cpu().di = uint16_t((rules & 15) + k + 2);
+            return true;
+        }
+    }
+    return false;
+}
+
+// He speaks: his mouth moves under the caption, as while action 85 waits.
+void mouthMoves(Game& g, Uncaptioned& seen, const std::string& what) {
+    Machine& m = *g.m;
+    std::set<Bytes8> looks;
+    const int before = seen.moved;
+    for (int k = 0; k < 8; ++k) {
+        m.setByte(0x2204, uint8_t(m.ds8(0x2204) + 1));
+        call(m, recomp::f_7db4);
+        g.look();
+        check(g.story && g.last.shown, what + ": the picture and its caption are known while his mouth moves");
+        seen.see(g);
+        looks.insert(Bytes8(g.screen.begin() + STRIP_H * W, g.screen.end()));
+    }
+    check(looks.size() >= 3 && seen.moved > before, what + ": his mouth moved");
+}
+
+// Files that can't be read, or aren't what the screen shows.
+void unread(Machine& m, const Bytes8& screen, const Picture& other) {
+    logged.clear();
+    int loads = 0;
+    const uint8_t* const mem = m.memory();
+    StoryPictures throws([&](const std::string&) -> Picture { ++loads; throw std::runtime_error("no such file"); });
+    StoryPictures empty([&](const std::string&) { return Picture(); });
+    for (int k = 0; k < 3; ++k)
+        check(!throws.look(mem, screen.data()) && throws.name().empty() && !empty.look(mem, screen.data()) &&
+                  empty.name().empty(), "no file, no picture");
+    check(loads == 1 && logged.size() == 2 && logged[0].find("WIZARD.GFX") != std::string::npos,
+          "one try, and one line in the log each");
+    logged.clear();
+    StoryPictures wrong([&](const std::string&) { return other; });
+    check(!wrong.look(mem, screen.data()) && wrong.name().empty() && logged.empty(), "another picture: not this one");
+    // One without captions is nobody's loss. The name is the game's, of the picture loaded last.
+    Bytes8 copy(mem, mem + 0x110000);
+    const std::string title = "TITLE.GFX";
+    std::copy_n(title.c_str(), title.size() + 1, copy.begin() + 0x800 + 0x546D);
+    check(!empty.look(copy.data(), screen.data()) && logged.empty(), "no line about a picture without captions");
+    std::fill_n(copy.begin() + 0x800 + 0x546D, 16, uint8_t('A'));
+    check(!wrong.look(copy.data(), screen.data()) && logged.empty(), "a name without an end");
+}
+
+void pictures(Game& g, const Picture& other, char language, Uncaptioned& seen, bool& on) {
     Machine& m = *g.m;
     auto message = [&](const std::string& name) {
         for (int k = 0; k < speechformat::messages(m.memory()); ++k)
@@ -510,6 +576,12 @@ void pictures(Game& g, char language, Uncaptioned& seen, bool& on) {
         g.look();
         check(g.story && g.stories->name() == c.picture, name + ": known on the screen");
         check(!g.last.shown && g.watch.pixels().empty(), name + ": nothing said yet");
+        const bool druid = std::string(c.picture) == "WIZARD.GFX";
+        if (druid) {
+            unread(m, g.screen, other);
+            if (!mouth(m)) return check(false, name + ": the operands for his mouth");
+            call(m, recomp::f_7e08);  // action 88
+        }
         for (const int k : c.messages) {
             // Each wording once: action 84 takes one at random.
             for (const std::string& glyphs : speechformat::wordings(m.memory(), k))
@@ -522,6 +594,7 @@ void pictures(Game& g, char language, Uncaptioned& seen, bool& on) {
                 const std::string what = name + " " + std::to_string(k);
                 check(g.last.shown && captioned[c.picture].count(g.last.words) == 1, what + ": " + g.last.words);
                 checkScreen(m, g.screen, g.last, what);
+                if (druid) mouthMoves(g, seen, what);
             }
         }
         call(m, recomp::f_7d3b);  // action 86: back to the view
@@ -640,7 +713,7 @@ void run(const char* data, char language, bool natural) {
                     n.messages, n.wordings, n.cut, n.longest);
         check(n.messages > 370 && n.wordings > 600, "all of them were seen");
         clock.step = 400;
-        pictures(g, language, uncaptioned, picture);
+        pictures(g, art, language, uncaptioned, picture);
         clock.step = 5;
         std::printf("%c: %d frames of pictures, %d in a fade, %d with half a caption\n", language, uncaptioned.frames,
                     uncaptioned.dark, uncaptioned.partly);
@@ -687,7 +760,7 @@ int tall(const UiFont& font, const std::string& words, int size) { return -font.
 
 // Everything about one scroll that must hold wherever it is.
 void checkScroll(Scroll& f, const SpeechLook& look, const std::string& words, const SpeechRoom& room,
-                 const std::string& what) {
+                 const std::string& what, size_t most = 3) {
     std::string all;
     int longest = 0;
     for (const std::string& line : look.lines) {
@@ -698,7 +771,7 @@ void checkScroll(Scroll& f, const SpeechLook& look, const std::string& words, co
     for (const char c : words)
         if (c != ' ' || single.empty() || single.back() != ' ') single += c;
     check(all == single, what + ": all the words");
-    check(look.lines.size() <= 3, what + ": three lines at most");
+    check(look.lines.size() <= most, what + ": not too many lines");
     const UiRect whole = look.whole();
     check(longest + 60 <= look.sheet.w, what + ": the words on the sheet");
     check(whole.x >= room.left && whole.x + whole.w <= room.canvasW, what + ": clear of the panel and the edge");
@@ -794,10 +867,11 @@ void scrolls(const char* path) {
                 if (width == 320) one(words, width, panel, false);
             }
     // Over a picture: on it, at any width, clear of the faces (of the picture's own pixels).
-    const std::map<std::string, UiRect> faces = {{"WIZARD.GFX", {150, 43, 42, 34}}, {"GALLOWS.GFX", {172, 10, 72, 134}},
+    const std::map<std::string, UiRect> faces = {{"WIZARD.GFX", {148, 20, 48, 57}}, {"GALLOWS.GFX", {172, 10, 72, 134}},
                                                  {"DYING.GFX", {33, 20, 135, 34}}, {"WON1.GFX", {88, 6, 50, 48}},
                                                  {"WON2.GFX", {38, 33, 115, 62}}};
     std::map<size_t, int> tall3;
+    std::map<std::pair<int, int>, int> besides;  // the druid's, by width and size of letters
     for (const auto& [picture, face] : faces) {
         const CaptionSpot* const spot = captionSpot(picture);
         check(spot != nullptr, picture + ": has a place for captions");
@@ -805,33 +879,47 @@ void scrolls(const char* path) {
             const int left = (width - W) / 2 * SX;
             SpeechPlace place;
             const SpeechLook look = place.caption(words, 1, picture, left, f.measure);
+            const bool beside = spot->to > 0;  // the druid's, left of his head
             SpeechRoom room;
-            room.left = left + SPEECH_LEFT_FREE;
-            room.canvasW = left + W * SX - SPEECH_LEFT_FREE;
+            room.left = (beside ? 0 : left) + SPEECH_LEFT_FREE;
+            room.canvasW = left + (beside ? spot->to * SX : W * SX - SPEECH_LEFT_FREE);
             const std::string what = std::to_string(width) + " " + picture + ": " + words;
             const UiRect whole = look.whole();
             SpeechLook top = look;  // at the bottom it is the same scroll
             top.sheet.y = 10;
             top.tail = UiRect();
-            checkScroll(f, top, words, room, what);
-            check(look.size == SPEECH_SIZE, what + ": never smaller letters");
+            checkScroll(f, top, words, room, what, beside ? 4 : 3);
+            if (!beside) check(look.size == SPEECH_SIZE, what + ": never smaller letters");
             check(whole.y >= 0 && whole.y + whole.h <= H * SY, what + ": on the picture");
             if (!its) return;
             ++tall3[look.lines.size()];
+            if (beside) {
+                ++besides[{width, look.size}];
+                check(look.size >= (width < 384 ? 48 : SPEECH_SIZE),
+                      what + ": letters as large as elsewhere, or nearly");
+                check(look.size == SPEECH_SIZE || look.lines.size() == 4, what + ": smaller ones only on four lines");
+            }
             const UiRect canvas{left + face.x * SX, face.y * SY, face.w * SX, face.h * SY};
-            check(apart(whole, canvas) && (look.tail.h == 0 || apart(look.tail, canvas)), what + ": clear of a face");
+            const UiRect swept{look.tail.x, look.tail.y, look.tail.w / 2 + look.lean, look.tail.h};  // to its point
+            check(apart(whole, canvas) && (look.tail.h == 0 || apart(swept, canvas)), what + ": clear of a face");
             check((look.tail.h > 0) == (picture == "WIZARD.GFX"), what + ": a tail to the druid only");
             if (look.tail.h > 0)
-                check(look.tail.x + 20 == left + spot->tip.x * SX && look.tail.y + look.tail.h == spot->tip.y * SY,
-                      what + ": the tail beside his mouth");
+                check(look.tail.x + look.tail.w / 2 + look.lean == left + spot->tip.x * SX && look.lean > 0 &&
+                          look.tail.y + look.tail.h == spot->tip.y * SY && look.tail.h >= 40 &&
+                          look.tail.x >= look.sheet.x && look.tail.x + look.tail.w <= look.sheet.x + look.sheet.w,
+                      what + ": the tail from the sheet to beside his mouth");
         };
         check(!captioned[picture].empty(), picture + ": something is said over it");
-        for (int width = 320; width <= 640; width += width == 320 ? 2 : 14)
+        for (const int width : {320, 322, 336, 350, 384, 398, 426, 460, 500, 560, 600, 640})
             for (const std::string& words : captioned[picture]) over(words, width, true);
         for (const std::string& words : everything) over(words, 384, false);  // whatever a rule may say there
     }
     check(!captionSpot("PAUSE.GFX") && !captionSpot(""), "no captions on other screens");
-    std::printf("captions of 1, 2 and 3 lines: %d, %d, %d\n", tall3[1], tall3[2], tall3[3]);
+    std::printf("captions of 1 to 4 lines: %d, %d, %d, %d; the druid's at 320, letters of size", tall3[1],
+                tall3[2], tall3[3], tall3[4]);
+    for (const auto& [at, n] : besides)
+        if (at.first == 320) std::printf(" %d: %d", at.second, n);
+    std::printf("\n");
     {  // from the picture to the view and back: each finds its own place
         SpeechPlace place;
         const std::string words = "Turnip!";

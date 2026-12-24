@@ -129,6 +129,18 @@ bool UiDraw::copyPlate(SDL_Texture* t, const UiPiece& piece, const SDL_Rect& at)
     return drawn;
 }
 
+// Row by row: SDL has had the means to draw any other shape only since 2.0.18.
+bool UiDraw::copyLeaning(SDL_Texture* t, const UiPiece& piece, const SDL_Rect& at, int lean) {
+    bool drawn = true;
+    for (int y = 0; y < at.h; ++y) {
+        const SDL_Rect src{0, (2 * y + 1) * piece.h / (2 * at.h), piece.w, 1};
+        const float x = float(at.x) + float(lean) * (float(y) + 0.5f) / float(at.h);
+        const SDL_FRect dst{x, float(at.y + y), float(at.w), 1};
+        drawn &= SDL_RenderCopyF(renderer_, t, &src, &dst) == 0;
+    }
+    return drawn;
+}
+
 bool UiDraw::drawItem(const UiItem& item, SDL_Color light) {
     auto lit = [](uint8_t c, uint8_t l) { return uint8_t((c * l + 127) / 255); };
     const SDL_Color colour{lit(item.colour.r, light.r), lit(item.colour.g, light.g), lit(item.colour.b, light.b),
@@ -168,6 +180,8 @@ bool UiDraw::drawItem(const UiItem& item, SDL_Color light) {
                  SDL_SetTextureAlphaMod(t, colour.a) == 0;
     if (item.kind == UiItem::Plate) {
         drawn = drawn && copyPlate(t, *piece, at);
+    } else if (item.lean && piece) {
+        drawn = drawn && copyLeaning(t, *piece, at, item.lean);
     } else if (item.turned) {
         // Turned about its top left corner, which comes to the top right one.
         const SDL_Rect upright{at.x + at.w, at.y, at.h, at.w};
