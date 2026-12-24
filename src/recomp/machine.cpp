@@ -24,6 +24,7 @@ const bool kTrace = std::getenv("RH_TRACE") != nullptr;
 // Fake BIOS addresses handed out for vectors we don't own.
 constexpr uint32_t BIOS_IRET = 0xF000FF53u;
 constexpr uint16_t ICON_LAST = 0x27E4;   // the icon pressed last
+constexpr uint16_t ICON_STATE = 0x1AE9;  // byte[]: 0 hidden, 1 recovering, 2 ready, 3 pressed
 constexpr uint16_t ICON_WAITS = 0x27CE;  // 1: it is for a target, and waits for one
 constexpr uint16_t EVENT = 0x6707;       // 1: an icon was pressed and the rules haven't heard yet
 constexpr uint16_t PICTURE = 0x2209;     // 1: a picture is up
@@ -32,6 +33,7 @@ constexpr uint16_t BUTTON = 0x3F5C;      // the mouse's, as the game last heard
 constexpr uint16_t KEYMAP = 0x27CF;      // the scancode of each icon's key
 
 bool isArrow(int icon) { return icon >= 14 && icon <= 17; }
+constexpr int ARROWS[4] = {17, 15, 16, 14};  // by the way he faces, DS:00D1
 
 struct RealClock : Clock {
     uint64_t now() override { return SDL_GetPerformanceCounter(); }
@@ -113,7 +115,7 @@ void Machine::run() {
         inMainLoop_ = true;
         for (;;) {         // 0080:683A main loop
             if (!scriptsDone_ && !scriptsWaiting()) scriptsDone_ = true;
-            endLostWalk();
+            settleWalk();
             stopWalk();
             callNear(f_6842);
             callNear(f_6883);
@@ -215,6 +217,7 @@ void Machine::updateWorld() {
     const bool armed = ds8(ICON_WAITS) == 1;
     const uint8_t last = ds8(ICON_LAST);
     if (icon >= 0 && !armed) setByte(ICON_LAST, uint8_t(icon));
+    const uint8_t event = ds8(EVENT);
     // A press on somebody. What waits for a key or a click has its own use for one (as above), and
     // on the map it would be a place. While a picture is up the world stands still.
     if (ds8(0x219A) != 1) target_ = -1;
@@ -228,12 +231,37 @@ void Machine::updateWorld() {
         hitTarget(target_);
         target_ = -1;
     }
-    if (!armed || ds8(ICON_WAITS) != 1) return;
-    if (nextRelease() != release) letGo(icon);
-    if (const uint8_t key = ds8(ICON_LAST); key != last) {
-        setByte(ICON_LAST, last);
-        letGo(key);
+    const int read = ds8(ICON_LAST);
+    // An arrow let go while one is held, or a click on no icon, which counts for the arrow pressed
+    // last: the rules would end his walk (settleWalk).
+    if (event != 2 && ds8(EVENT) == 2 && isArrow(read) && !held_.empty()) {
+        setByte(EVENT, 0);
+        letGo_ = true;
     }
+    if (!armed) return;
+    if (ds8(ICON_WAITS) != 1) {
+        // Any icon pressed puts the waiting one away, and that is all the game does with the press
+        // (0080:28DD). An arrow is there to walk by: once more, now that none waits.
+        if (isArrow(read)) pressIcon(read);
+        return;
+    }
+    if (nextRelease() != release) letGo(icon);
+    if (read != last) {
+        setByte(ICON_LAST, last);
+        letGo(read);
+    }
+}
+
+void Machine::pressIcon(int icon) {
+    const Cpu saved = cpu_;
+    inIsr_ = true;  // part of the update
+    cpu_.ifl = false;
+    cpu_.cs = cpu_.ds = CODE_SEG;
+    cpu_.ax = uint16_t(icon);
+    cpu_.bx = 1;
+    callNear(f_285c);
+    inIsr_ = false;
+    cpu_ = saved;
 }
 
 void Machine::hitTarget(int who) {
@@ -245,50 +273,71 @@ void Machine::hitTarget(int who) {
     setByte(EVENT, ds8(ICON_WAITS) == 1 ? 3 : 4);
 }
 
-unsigned Machine::arrowsOf(uint8_t scancode) const {
-    unsigned icons = 0;
+int Machine::arrowOf(uint8_t scancode) const {
     for (int icon = 14; icon <= 17; ++icon)
-        if (ds8(uint16_t(KEYMAP + icon)) == scancode) icons |= 1u << icon;
-    return icons;
+        if (ds8(uint16_t(KEYMAP + icon)) == scancode) return icon;
+    return -1;
 }
 
 bool Machine::clicksRead() const {
     return clickQueue_.empty() && ds8(0x219A) == 0 && ds8(0x219F) == 0 && ds8(EVENT) != 3;
 }
 
-bool Machine::arrowHeld() const {
-    return heldArrow_ >= 0 || heldLetters_ != 0 || (mouse_.left && isArrow(mouseIcon_));
+void Machine::hold(Holder who, int icon, bool down) {
+    held_.erase(std::remove_if(held_.begin(), held_.end(),
+                               [&](const Hold& h) { return h.who == who && (h.icon == icon || who != Holder::Letter); }),
+                held_.end());
+    if (down && isArrow(icon)) held_.push_back({who, icon});
 }
 
-void Machine::endLostWalk() {
-    // What waits for a key or a click (pictures, the status screen, the map, captions) throws away
-    // what it finds waiting, a release too (0080:7D03, 7D35, 25BD), or takes a letter's for the key.
-    // So: he walks by an arrow, nobody holds one, and no press or release is on its way any more.
-    if (!playerWalks() || arrowHeld()) return;
+void Machine::settleWalk() {
+    // He walks by an arrow: it must be one that is held, or he goes the way of the one pressed last
+    // of those that are, and if there is none, his walk ends. A release may have been read while
+    // another arrow was held (updateWorld), or got lost: what waits for a key or a click (pictures,
+    // the status screen, the map, captions) throws away what it finds waiting (0080:7D03, 7D35,
+    // 25BD), or takes a letter's release for the key. Not while a press or release is on its way.
+    if (!playerWalks()) return;
     if (!clickQueue_.empty() || !keyQueue_.empty() || ds8(0x219A) != 0 || ds8(0x219F) != 0) return;
-    if (ds16(0x253D) != ds16(0x253F)) return;             // the game's own queue of keys
-    if (ds8(EVENT) != 0 && ds8(ICON_WAITS) != 1) return;  // the rules' turn; not while an icon waits
-    constexpr int ARROWS[4] = {17, 15, 16, 14};  // by the way he faces
-    letGo(ARROWS[ds8(uint16_t(0x00D1 + ds16(0x0004))) & 3]);
+    if (ds16(0x253D) != ds16(0x253F)) return;  // the game's own queue of keys
+    const int icon = arrowFaced();
+    if (held_.empty()) return letGo(icon);
+    if (std::any_of(held_.begin(), held_.end(), [&](const Hold& h) { return h.icon == icon; })) return;
+    const int now = held_.back().icon;
+    // His steps go the way he faces (0080:6331), as when the controller turns him.
+    setByte(uint16_t(0x00D1 + ds16(0x0004)), uint8_t(std::find(ARROWS, ARROWS + 4, now) - ARROWS));
+    if (ds8(ICON_WAITS) != 1) setByte(ICON_LAST, uint8_t(now));
+    lightArrow(now);
+}
+
+int Machine::arrowFaced() const { return ARROWS[ds8(uint16_t(0x00D1 + ds16(0x0004))) & 3]; }
+
+void Machine::lightArrow(int icon) {
+    // Of the arrows this one is lit, or none (-1).
+    bool changed = false;
+    for (int i = 14; i <= 17; ++i) {
+        const uint16_t at = uint16_t(ICON_STATE + i);
+        const uint8_t state = ds8(at), wanted = i == icon ? 3 : 2;
+        if (state < 2 || state == wanted) continue;
+        setByte(at, wanted);
+        changed = true;
+    }
+    if (!changed) return;
+    const Cpu saved = cpu_;
+    cpu_.ifl = false;
+    callNear(f_2817);  // draws the panel
+    cpu_ = saved;
 }
 
 void Machine::stopWalk() {
-    // As the game and its rules do it when an arrow is let go.
+    // As the game and its rules do it when an arrow is let go. If another is held, settleWalk
+    // sends him its way.
     if (!letGo_) return;
-    bool lit = false;
-    for (int icon = 14; icon <= 17; ++icon) {
-        const uint16_t at = uint16_t(0x1AE9 + icon);
-        if (!(letGo_ >> icon & 1) || ds8(at) != 3) continue;
-        setByte(at, 2);
-        lit = true;
+    letGo_ = false;
+    if (!held_.empty()) {
+        if (playerWalks()) lightArrow(arrowFaced());
+        return;
     }
-    letGo_ = 0;
-    if (lit) {
-        const Cpu saved = cpu_;
-        cpu_.ifl = false;
-        callNear(f_2817);  // draws the panel
-        cpu_ = saved;
-    }
+    lightArrow(-1);
     if (!playerWalks()) return;
     // Action 36: state 38, from its beginning.
     const uint16_t who = ds16(0x0004), state = uint16_t(0x0FD1 + 32 * who);
@@ -410,8 +459,8 @@ void Machine::runMouseHandler() {
         mouseIcon_ = iconAt(std::min(mouse_.x, 0x130) + 5, std::min(mouse_.y, 0xB8) + 1);
         if (ds8(MAP) == 1) mouseIcon_ = -1;  // no icons there
         pressLost_ = now == 1;  // another hasn't been read yet
-        if (!pressLost_) target_ = -1;
     }
+    hold(Holder::Mouse, mouseIcon_, down && !pressLost_);
     if (pressLost_) {  // the game takes it, and its release, for a release of the other
         setByte(0x219A, now);
         setByte(0x219F, late);
@@ -433,7 +482,7 @@ void Machine::letGo(int icon) {
     // Without the game's click slot: stopWalk does it. The rules ask for no other icon's release, and
     // another icon goes dark with the release of the click that took its place.
     if (!isArrow(icon)) return;
-    letGo_ |= 1u << icon;
+    letGo_ = true;
     if (ds8(EVENT) == 1 && ds8(ICON_LAST) == icon) setByte(EVENT, 0);  // before he set off
 }
 
@@ -446,11 +495,12 @@ void Machine::renderAudio(double seconds) {
 
 void Machine::queue(const Click& k) {
     if (k.press) {
+        queuedIcon_ = -1;
         if (clickQueue_.size() >= 16) return;
         queuedIcon_ = k.who < 0 ? iconAt(k.x, k.y) : -1;
-        if (isArrow(queuedIcon_)) heldArrow_ = queuedIcon_;
-    } else if (isArrow(k.icon >= 0 ? k.icon : queuedIcon_)) {
-        heldArrow_ = -1;
+        if (isArrow(queuedIcon_)) hold(Holder::Queue, queuedIcon_, true);
+    } else if (const int icon = k.icon >= 0 ? k.icon : queuedIcon_; isArrow(icon)) {
+        hold(Holder::Queue, icon, false);
     }
     clickQueue_.push_back(k);  // a release is never dropped
 }
@@ -492,8 +542,7 @@ void Machine::feedClickQueue() {
 }
 
 void Machine::keyEvent(uint8_t scancode, bool down) {
-    if (down) heldLetters_ |= arrowsOf(scancode);
-    else keyLetGo(scancode);
+    if (const int icon = arrowOf(scancode); icon >= 0) hold(Holder::Letter, icon, down);
     if (keyQueue_.size() < 32) keyQueue_.push_back(uint8_t(down ? scancode : (scancode | 0x80)));
 }
 

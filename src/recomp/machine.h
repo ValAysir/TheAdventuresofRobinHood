@@ -115,7 +115,7 @@ public:
     // Input from the frontend (PC set-1 scancodes; release = code | 0x80)
     void keyEvent(uint8_t scancode, bool down);
     // Nobody holds this key any more, whether or not keyEvent tells the game so.
-    void keyLetGo(uint8_t scancode) { heldLetters_ &= ~arrowsOf(scancode); }
+    void keyLetGo(uint8_t scancode) { hold(Holder::Letter, arrowOf(scancode), false); }
     MouseState& mouse() { return mouse_; }
     bool takesMouse() const { return mouseMask_ != 0; }  // it has asked for the mouse's events
     // Call after changing mouse(): delivers the driver callback (INT 33h/0Ch).
@@ -176,9 +176,11 @@ private:
         return ds8(0x219A) == 2 ? Release::Now : ds8(0x219A) == 0 && ds8(0x219F) == 1 ? Release::Late : Release::None;
     }
     int iconAt(int x, int y) const;
-    unsigned arrowsOf(uint8_t scancode) const;
-    bool arrowHeld() const;
-    void endLostWalk();
+    int arrowOf(uint8_t scancode) const;
+    void pressIcon(int icon);
+    void settleWalk();
+    int arrowFaced() const;
+    void lightArrow(int icon);
     void saveRelease();
     void letGo(int icon);
     void updateWorld();
@@ -249,11 +251,14 @@ private:
     // Whose the releases in DS:219A and DS:219F are; -1: the icon's pressed last, as the game has it.
     int releaseIcon_ = -1, lateIcon_ = -1;
     int target_ = -1;          // the press in DS:219A is on this character, -1: on a place
-    unsigned letGo_ = 0;       // arrows, a bit for each icon, of which the game can't be told by a click
-    // Who holds an arrow icon now, besides the mouse: the last one pressed by queueClick, if it is
-    // one of them, and the letters, a bit for each icon.
-    int heldArrow_ = -1, queuedIcon_ = -1;
-    unsigned heldLetters_ = 0;
+    bool letGo_ = false;       // an arrow was, and the game can't be told by a click
+    // Who holds which arrow icon now, the last one pressed at the end: queueClick (the stick, the
+    // arrow keys) and the mouse one each, the letters any.
+    enum class Holder { Queue, Mouse, Letter };
+    struct Hold { Holder who; int icon; };
+    std::vector<Hold> held_;
+    int queuedIcon_ = -1;  // that queueClick pressed last, -1 none
+    void hold(Holder who, int icon, bool down);
     bool inIsr_ = false;
     bool quit_ = false;
     std::function<void(Machine&)> safePoint_;

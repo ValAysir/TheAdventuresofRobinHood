@@ -52,8 +52,9 @@ Everything is sent as the clicks above, so the game behaves exactly as with a mo
   box (17 x 17) is there (`29B2`). The port gives it a click on nothing, and as it is read tells the rules what a hit
   would (`21A0`, event 3 or 4), if he is in the view then. If he isn't, nobody is clicked and the icon goes on waiting.
 * **An icon that waits** (after a miss, or armed with the mouse): its own button uses it on whoever is marked now. With nobody
-  marked it is put away, and any other icon's button, B's heart too, or a push of the stick puts it away as well, as clicking
-  another icon does in the game; the other icon takes a second press.
+  marked it is put away, and any other icon's button, B's heart too, puts it away as well, as clicking another icon does in the
+  game; the other icon takes a second press. An arrow doesn't: the push, key or click that puts the icon away also sends him
+  off (`Machine::pressIcon`; the game used it up).
 * With no icons shown at all (speech, "click to continue"), A clicks the middle of the screen.
 * **D-pad:** the nearest character within 45° of that direction from Robin (sprite centres on
   screen); the same direction again moves to the next one that way, nearest first, wrapping.
@@ -198,9 +199,11 @@ button went down on). Not while an icon waits for its target (`27CE`): the rules
 game reads releases for nothing. Nor can the game be told of a release still in its one slot (`219A`, `219F`) when the next
 click comes. In both cases the port does what the release would have done (`Machine::stopWalk`: icon up, state 38). And
 what waits for a key or a click (the status screen, the map, pictures, captions: `7CF5`, `7BA2`, `7BFC`) throws away a
-release it finds, or takes a letter's for the key. So the port keeps count of who holds an arrow (pad or arrow keys, a letter,
-the mouse): if he still walks by one when nobody does, and no click or key is on its way, that walk is ended too
-(`Machine::endLostWalk`). A letter
+release it finds, or takes a letter's for the key. So the port keeps count of who holds which arrow (pad or arrow keys, letters,
+the mouse), and `Machine::settleWalk` sees to it that he walks by one that is held: with two held and one let go he goes the
+way of the other (of the last one pressed, if there are more), and when nobody holds any, and no click or key is on its way,
+his walk ends. A click on the ground, the panel or another icon doesn't stop him while a direction is held; its release used
+to count for the arrow. A letter
 let go while an icon waits left its own arrow in `27E4`: the target was lost and he walked off; that is put right too. So the heart
 can also be clicked while a key or the pad walks him. Who holds an arrow icon with the mouse
 has the pad's button, or H: the port gives the heart that key in the game's keymap (`27CF`), where it had none.
