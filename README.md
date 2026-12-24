@@ -158,6 +158,7 @@ pointer, A picks the place and B leaves.
 |--------|------------------|
 | Walk (8 directions, as seen on screen) | Arrow keys |
 | Walk (original 4 diagonals) | A S Z X (hold), or click the arrow icons |
+| Run (the heart; also while walking) | H, or click the heart |
 | Use an action | click the icon (then the character, for actions used on someone) |
 | Bow / look / portrait / crystal ball | Enter / Space / P / B |
 | Fullscreen | F11 / Alt+Enter |
