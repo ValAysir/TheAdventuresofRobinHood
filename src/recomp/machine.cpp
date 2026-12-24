@@ -30,6 +30,8 @@ constexpr uint16_t MAP = 0x6708;         // 1: the crystal ball's map is up
 constexpr uint16_t BUTTON = 0x3F5C;      // the mouse's, as the game last heard
 constexpr uint16_t KEYMAP = 0x27CF;      // the scancode of each icon's key
 
+bool isArrow(int icon) { return icon >= 14 && icon <= 17; }
+
 struct RealClock : Clock {
     uint64_t now() override { return SDL_GetPerformanceCounter(); }
     uint64_t frequency() override { return SDL_GetPerformanceFrequency(); }
@@ -110,6 +112,7 @@ void Machine::run() {
         inMainLoop_ = true;
         for (;;) {         // 0080:683A main loop
             if (!scriptsDone_ && !scriptsWaiting()) scriptsDone_ = true;
+            endLostWalk();
             stopWalk();
             callNear(f_6842);
             callNear(f_6883);
@@ -231,6 +234,29 @@ void Machine::hitTarget(int who) {
     if (ds8(uint16_t(0x5973 + who)) == 0xFF || ds16(uint16_t(0x0261 + 2 * who)) == 0xFFFF) return;
     setByte(0x21A0, uint8_t(who));
     setByte(EVENT, ds8(ICON_WAITS) == 1 ? 3 : 4);
+}
+
+unsigned Machine::arrowsOf(uint8_t scancode) const {
+    unsigned icons = 0;
+    for (int icon = 14; icon <= 17; ++icon)
+        if (ds8(uint16_t(KEYMAP + icon)) == scancode) icons |= 1u << icon;
+    return icons;
+}
+
+bool Machine::arrowHeld() const {
+    return heldArrow_ >= 0 || heldLetters_ != 0 || (mouse_.left && isArrow(mouseIcon_));
+}
+
+void Machine::endLostWalk() {
+    // What waits for a key or a click (pictures, the status screen, the map, captions) throws away
+    // what it finds waiting, a release too (0080:7D03, 7D35, 25BD), or takes a letter's for the key.
+    // So: he walks by an arrow, nobody holds one, and no press or release is on its way any more.
+    if (!playerWalks() || arrowHeld()) return;
+    if (!clickQueue_.empty() || !keyQueue_.empty() || ds8(0x219A) != 0 || ds8(0x219F) != 0) return;
+    if (ds16(0x253D) != ds16(0x253F)) return;             // the game's own queue of keys
+    if (ds8(EVENT) != 0 && ds8(ICON_WAITS) != 1) return;  // the rules' turn; not while an icon waits
+    constexpr int ARROWS[4] = {17, 15, 16, 14};  // by the way he faces
+    letGo(ARROWS[ds8(uint16_t(0x00D1 + ds16(0x0004))) & 3]);
 }
 
 void Machine::stopWalk() {
@@ -367,7 +393,9 @@ void Machine::runMouseHandler() {
     const bool down = ds8(BUTTON) == 1;
     if (down == wasDown) return;
     if (down) {
-        mouseIcon_ = iconUnderMouse();
+        // For the pointer's tip, as 0080:3F8A has it.
+        mouseIcon_ = iconAt(std::min(mouse_.x, 0x130) + 5, std::min(mouse_.y, 0xB8) + 1);
+        if (ds8(MAP) == 1) mouseIcon_ = -1;  // no icons there
         pressLost_ = now == 1;  // another hasn't been read yet
     }
     if (pressLost_) {  // the game takes it, and its release, for a release of the other
@@ -388,8 +416,9 @@ void Machine::saveRelease() {
 }
 
 void Machine::letGo(int icon) {
-    // Without the game's click slot: stopWalk does it. The rules ask for no other icon's release.
-    if (icon < 14 || icon > 17) return;
+    // Without the game's click slot: stopWalk does it. The rules ask for no other icon's release, and
+    // another icon goes dark with the release of the click that took its place.
+    if (!isArrow(icon)) return;
     letGo_ |= 1u << icon;
     if (ds8(EVENT) == 1 && ds8(ICON_LAST) == icon) setByte(EVENT, 0);  // before he set off
 }
@@ -401,9 +430,19 @@ void Machine::renderAudio(double seconds) {
     audioOut_.submit(audioBuf_);
 }
 
-int Machine::iconUnderMouse() const {
-    // As 0080:2984 finds it, for the pointer's tip (0080:3F8A).
-    const int x = std::min(mouse_.x, 0x130) + 5, y = std::min(mouse_.y, 0xB8) + 1;
+void Machine::queue(const Click& k) {
+    if (k.press) {
+        if (clickQueue_.size() >= 16) return;
+        queuedIcon_ = k.who < 0 ? iconAt(k.x, k.y) : -1;
+        if (isArrow(queuedIcon_)) heldArrow_ = queuedIcon_;
+    } else if (isArrow(k.icon >= 0 ? k.icon : queuedIcon_)) {
+        heldArrow_ = -1;
+    }
+    clickQueue_.push_back(k);  // a release is never dropped
+}
+
+int Machine::iconAt(int x, int y) const {
+    // As 0080:2984 finds it.
     for (int i = std::min<int>(ds16(0x2768), 20) - 1; i >= 0; --i) {
         const int left = ds16(uint16_t(0x276A + 2 * i)), top = ds16(uint16_t(0x2792 + 2 * i));
         if (x >= left && x <= left + 16 && y >= top && y <= top + 16) return i;
@@ -439,6 +478,8 @@ void Machine::feedClickQueue() {
 }
 
 void Machine::keyEvent(uint8_t scancode, bool down) {
+    if (down) heldLetters_ |= arrowsOf(scancode);
+    else keyLetGo(scancode);
     if (keyQueue_.size() < 32) keyQueue_.push_back(uint8_t(down ? scancode : (scancode | 0x80)));
 }
 

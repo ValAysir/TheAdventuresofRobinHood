@@ -844,6 +844,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         pendingUps.push_back({frameNo + recomp::framesLasting(4, m.paceHz()), 0x01 << 8});
     };
 
+    bool leftUpOwed = false;
     recomp::Machine* mp = nullptr;
     auto frontend = [&](recomp::Machine& m) {
         m.setDisplayPaced(video.refreshRate());  // the window may have moved to another display
@@ -852,8 +853,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             // An arrow key let go is let go, whatever has the keys now: nobody tells of it again.
-            if (e.type == SDL_KEYUP)
+            if (e.type == SDL_KEYUP) {
                 if (bool* const arrow = arrowKey(e.key.keysym.scancode)) *arrow = false;
+                m.keyLetGo(pcScancode(e.key.keysym.scancode));  // A S Z X
+            }
             // On the way out: the game may still be led to its safe point, by the port alone.
             if ((quitting || restartPending) && e.type >= SDL_KEYDOWN && e.type <= SDL_MOUSEWHEEL) continue;
             switch (e.type) {
@@ -889,7 +892,10 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                     if (loading) break;
                     const bool down = e.type == SDL_MOUSEBUTTONDOWN;
                     if (uiClick(e.button.x, e.button.y, e.button.button, down, e.button.clicks,
-                                e.button.timestamp)) break;
+                                e.button.timestamp)) {
+                        leftUpOwed |= !down && e.button.button == SDL_BUTTON_LEFT && mouse.left;
+                        break;
+                    }
                     if (e.button.button == SDL_BUTTON_LEFT) { mouse.left = down; (down ? ld : lu) = true; }
                     if (e.button.button == SDL_BUTTON_RIGHT) { mouse.right = down; (down ? rd : ru) = true; }
                     break;
@@ -909,6 +915,12 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                     break;
                 default: break;
             }
+        }
+
+        // Pressed in the game and let go over a window of ours: told once that is gone.
+        if (leftUpOwed && !menu.isOpen() && !newGamePrompt) {
+            leftUpOwed = false;
+            if (mouse.left) { mouse.left = false; lu = true; }
         }
 
         // Scripted test input
@@ -1334,6 +1346,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
             scheme.setStepSpeedScreen(opt.screenSpeed);
             pad.parked = pad.inMap = false;
             pendingUps.clear();  // keys and buttons the old machine was told of
+            leftUpOwed = false;
             seenSeasonChanges = 0;
             statusUp = newGamePrompt = false;
             menu.close();

@@ -114,6 +114,8 @@ public:
 
     // Input from the frontend (PC set-1 scancodes; release = code | 0x80)
     void keyEvent(uint8_t scancode, bool down);
+    // Nobody holds this key any more, whether or not keyEvent tells the game so.
+    void keyLetGo(uint8_t scancode) { heldLetters_ &= ~arrowsOf(scancode); }
     MouseState& mouse() { return mouse_; }
     bool takesMouse() const { return mouseMask_ != 0; }  // it has asked for the mouse's events
     // Call after changing mouse(): delivers the driver callback (INT 33h/0Ch).
@@ -132,7 +134,7 @@ public:
     void queueTarget(int who) { queue({0, 0, true, -1, who}); }
     // The release of this icon, whichever was pressed since. The game itself takes any for the
     // last icon pressed (0080:2923), so a heart pressed on the way kept him walking for ever.
-    void queueRelease(int icon) { clickQueue_.push_back({0, 0, false, icon, -1}); }  // never dropped
+    void queueRelease(int icon) { queue({0, 0, false, icon, -1}); }
     bool clickQueueEmpty() const { return clickQueue_.empty(); }
 
     Cpu& cpu() { return cpu_; }
@@ -172,7 +174,10 @@ private:
     Release nextRelease() const {
         return ds8(0x219A) == 2 ? Release::Now : ds8(0x219A) == 0 && ds8(0x219F) == 1 ? Release::Late : Release::None;
     }
-    int iconUnderMouse() const;
+    int iconAt(int x, int y) const;
+    unsigned arrowsOf(uint8_t scancode) const;
+    bool arrowHeld() const;
+    void endLostWalk();
     void saveRelease();
     void letGo(int icon);
     void updateWorld();
@@ -236,7 +241,7 @@ private:
     MouseState mouse_;
     uint16_t mouseHandlerSeg_ = 0, mouseHandlerOff_ = 0, mouseMask_ = 0, mousePending_ = 0;
     struct Click { int x, y; bool press; int icon, who; };
-    void queue(const Click& k) { if (clickQueue_.size() < 16) clickQueue_.push_back(k); }
+    void queue(const Click& k);
     std::deque<Click> clickQueue_;
     int mouseIcon_ = -1;       // the icon the mouse's button went down on, -1 none
     bool pressLost_ = false;   // the game missed that press, so its release is nobody's
@@ -244,6 +249,10 @@ private:
     int releaseIcon_ = -1, lateIcon_ = -1;
     int target_ = -1;          // the press in DS:219A is on this character, -1: on a place
     unsigned letGo_ = 0;       // arrows, a bit for each icon, of which the game can't be told by a click
+    // Who holds an arrow icon now, besides the mouse: the last one pressed by queueClick, if it is
+    // one of them, and the letters, a bit for each icon.
+    int heldArrow_ = -1, queuedIcon_ = -1;
+    unsigned heldLetters_ = 0;
     bool inIsr_ = false;
     bool quit_ = false;
     std::function<void(Machine&)> safePoint_;

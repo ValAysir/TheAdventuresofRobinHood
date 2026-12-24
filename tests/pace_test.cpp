@@ -4,6 +4,7 @@
 // target, clicked while he, Robin or the view moves.
 // Usage: pace_test DATA_DIR [FIRST_SEED SEEDS [x]]: with seeds only the random part, a line for each; x: without
 // the heart. pace_test DATA_DIR targets: only the pad's targets, more of them, and how many were hit.
+// pace_test DATA_DIR waits: only what waits for a key, let go at every frame.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include "controller.h"
 #include "glide.h"
 #include "recomp/machine.h"
+#include "recomp_funcs.h"
 
 using namespace rh;
 using recomp::Machine;
@@ -61,6 +63,8 @@ struct Case {
     int fromX = 0, fromY = 0;  // cells from the middle of the open ground
     bool even = false;         // from update 8 to 26 what is drawn moves on in every frame
     bool told = false;         // each update printed, whatever the judge says
+    std::function<void(Machine&)> rule{};  // at the main loop's safe point, where rules are run
+    bool portScreen = false;   // while a picture is up the port's own interface has the pad (the status screen)
 };
 
 void word(Machine& m, int at, int value) {
@@ -128,7 +132,8 @@ private:
         first_ = false;
         const float dt = float(clock_.t - last_) / 1e6f;
         last_ = clock_.t;
-        scheme_.update(m, pad, dt);
+        if (at_ < cases_.size() && cases_[at_].portScreen && m.ds8(0x2209) == 1) scheme_.absorb(pad);
+        else scheme_.update(m, pad, dt);
         drawn(m, dt);
     }
 
@@ -154,6 +159,7 @@ private:
             start_.assign(m.memory(), m.memory() + 0x110000);
             begin(m);
         }
+        if (cases_[at_].rule) cases_[at_].rule(m);
         const int phase = m.ds8(0x2204);
         if (phase == phase_) return;
         phase_ = phase;
@@ -557,6 +563,18 @@ std::vector<Case> succession() {
                                    {90 + shift + gap + 3, Hand::MouseIcon, HEART, false}},
                                   [=](const std::vector<Update>& u) { check(stopped(u), name + ": he stops"); }));
         }
+    // The eye has no rule and doesn't recover: it is dark again however soon the next click comes.
+    for (const int gap : {1, 3, 8})
+        for (int shift = 0; shift < 13; shift += 3) {
+            const std::string name = "from the eye to the ground in " + std::to_string(gap);
+            all.push_back(handsOn(name,
+                                  {{30 + shift, Hand::MouseIcon, 2, true}, {44 + shift, Hand::MouseIcon, 2, false},
+                                   {44 + shift + gap, Hand::MouseTarget, 0, true},
+                                   {47 + shift + gap, Hand::MouseTarget, 0, false}},
+                                  [=](const std::vector<Update>& u) {
+                                      check(u.back().last == 2 && u.back().lit == 2, name + ": the eye is dark");
+                                  }));
+        }
     // The lips armed, and something clicked that does nothing before the target is: a heart recovering, a hidden icon.
     for (const int idle : {HEART, 7}) {
         const std::string name = "armed, then icon " + std::to_string(idle);
@@ -634,6 +652,90 @@ Case random(int seed, bool tell, bool hearts = true) {
     });
 }
 
+// ---- what waits for a key or a click ----
+
+// An action of the rules' with its operand, as they call it.
+void action(Machine& m, void (*routine)(recomp::Cpu&), int operand) {
+    for (uint32_t at = m.ds16(0x218E) * 16 + m.ds16(0x218C), k = 0; k < 0xFFF0; k += 2) {
+        if ((m.memory()[at + k] | m.memory()[at + k + 1] << 8) != operand) continue;
+        m.cpu().es = uint16_t(at >> 4);
+        m.cpu().di = uint16_t((at & 15) + k);
+        m.cpu().push(0xFFFF);
+        routine(m.cpu());
+        m.cpu().unwind = 0;
+        return;
+    }
+    check(false, "an operand " + std::to_string(operand));
+}
+
+struct Wait { const char* name; int key; bool ports; int picture, words; };  // key 0: a rule does it
+constexpr Wait WAITS[] = {{"status screen", 0x19, true, 0, 0}, {"map", 0x30, false, 0, 0},
+                          {"picture", 0, false, 79, 342}, {"speech", 0, false, 0, 17}};
+int walksOn[4][4], keepsOn[4][4];
+
+// One of them comes up while he walks, and the arrow is let go around then, or not at all.
+std::vector<Case> waits(int step) {
+    std::vector<Case> all;
+    const struct { const char* name; Hand hand; int what; } holds[] = {
+        {"stick", Hand::Stick, 7}, {"arrow key", Hand::ArrowKeys, 0}, {"mouse", Hand::MouseIcon, 17},
+        {"letter", Hand::Letter, 17}};
+    constexpr int OPEN = 90, STILL = OPEN + 250;  // long after it has gone
+    for (size_t w = 0; w < 4; ++w)
+        for (size_t h = 0; h < 4; ++h)
+            for (int later = 0; later <= 40 + step; later += step) {
+                const Wait& wait = WAITS[w];
+                const bool held = later > 40;
+                const Hand hand = holds[h].hand;
+                const int what = holds[h].what, off = held ? STILL : OPEN + later;
+                struct Now { int frame = 0; bool due = false; };
+                auto now = std::make_shared<Now>();
+                const std::string name = std::string(wait.name) + ", " + holds[h].name +
+                                         (held ? " still held" : " let go after " + std::to_string(later));
+                auto play = [=](Machine& m, PadState& pad, int, bool) {
+                    const int f = now->frame++;
+                    if (f == 0) m.setByte(ICONS + 13, 2);
+                    const bool down = f >= 15 && f < off;
+                    if (hand == Hand::Stick && down) pad.lx = WAYS[what].keyX * 0.7f, pad.ly = WAYS[what].keyY * 0.7f;
+                    if (hand == Hand::ArrowKeys && down) pad.keyX = WAYS[what].keyX, pad.keyY = WAYS[what].keyY;
+                    if (f == 15 || f == off) {
+                        if (hand == Hand::MouseIcon) mouseOn(m, what, down);
+                        if (hand == Hand::Letter) m.keyEvent(uint8_t(ARROWS[what - 14].key), down);
+                    }
+                    if (f == OPEN) now->due = true;
+                    if (wait.key && (f == OPEN || f == OPEN + 4)) m.keyEvent(uint8_t(wait.key), f == OPEN);
+                    if (f == OPEN + 90 || f == OPEN + 100) m.keyEvent(1, f == OPEN + 90);  // and away again
+                };
+                auto rule = [=](Machine& m) {
+                    if (wait.key || !now->due) return;
+                    now->due = false;
+                    if (wait.picture) action(m, recomp::f_7caa, wait.picture);
+                    action(m, recomp::f_7cd7, wait.words);
+                    action(m, recomp::f_7cf5, 0);  // waits
+                    if (wait.picture) action(m, recomp::f_7d3b, 0);
+                };
+                auto judge = [=](const std::vector<Update>& u) {
+                    int steps = 0;  // he takes 6 or 7 before it comes up
+                    for (size_t k = 2; k < u.size(); ++k) steps += u[k].x != u[k - 1].x;
+                    if (held) keepsOn[w][h] = steps;
+                    else walksOn[w][h] += !stopped(u);
+                    if (held) check(steps >= 13, name + ": he goes on");
+                    check(stopped(u), name + ": he stops");
+                };
+                Case c{name, 30, play, judge};
+                c.rule = rule;
+                c.portScreen = wait.ports;
+                all.push_back(std::move(c));
+            }
+    return all;
+}
+
+void tellWaits(int step) {
+    for (size_t w = 0; w < 4; ++w)
+        std::printf("%-14s walks on with nothing held: stick %d, arrow key %d, mouse %d, letter %d of %d; steps "
+                    "when held: %d %d %d %d\n", WAITS[w].name, walksOn[w][0], walksOn[w][1], walksOn[w][2],
+                    walksOn[w][3], 40 / step + 1, keepsOn[w][0], keepsOn[w][1], keepsOn[w][2], keepsOn[w][3]);
+}
+
 // ---- the pad's target ----
 
 void putAt(Machine& m, int who, int x, int y) {
@@ -642,7 +744,7 @@ void putAt(Machine& m, int who, int x, int y) {
 }
 
 // out: he was out of the view for an update between the press and the game's reading the click.
-struct Tally { 
+struct Tally {
     int tries = 0, hits = 0, others = 0, out = 0, outHits = 0, scrolled = 0, scrolledHits = 0, updates = 0;
 };
 struct Aimed {
@@ -743,8 +845,11 @@ int main(int argc, char** argv) {
     if (argc < 2) { std::puts("usage: pace_test DATA_DIR [FIRST_SEED SEEDS]"); return 2; }
     std::vector<Case> all;
     const bool aiming = argc == 3 && std::string(argv[2]) == "targets";
+    const bool waiting = argc == 3 && std::string(argv[2]) == "waits";
     if (aiming) {
         all = targets(true);
+    } else if (waiting) {
+        all = waits(1);
     } else if (argc > 3) {
         for (int k = 0; k < std::atoi(argv[3]); ++k) all.push_back(random(std::atoi(argv[2]) + k, true, argc < 5));
         all.back().told = all.size() == 1 && std::atoi(argv[3]) == 1;
@@ -752,10 +857,12 @@ int main(int argc, char** argv) {
         all = cases();
         for (Case& c : succession()) all.push_back(std::move(c));
         for (Case& c : targets(false)) all.push_back(std::move(c));
+        for (Case& c : waits(5)) all.push_back(std::move(c));
         for (int seed = 1; seed <= 150; ++seed) all.push_back(random(seed, false));
     }
     Game(argv[1], std::move(all)).play();
-    if (argc < 4) tellTargets();
+    if (argc < 4 && !waiting) tellTargets();
+    if (argc < 4 && !aiming) tellWaits(waiting ? 1 : 5);
     std::printf(fails ? "FAIL: %d checks\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

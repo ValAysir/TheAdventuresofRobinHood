@@ -193,7 +193,11 @@ last pressed (`27E4`). With the heart pressed on the way he went on for ever whe
 port says whose release it is just before the update that reads it (`Machine::updateWorld`; for the mouse, the icon the
 button went down on). Not while an icon waits for its target (`27CE`): the rules then ask `27E4` which one that is, and the
 game reads releases for nothing. Nor can the game be told of a release still in its one slot (`219A`, `219F`) when the next
-click comes. In both cases the port does what the release would have done (`Machine::stopWalk`: icon up, state 38). A letter
+click comes. In both cases the port does what the release would have done (`Machine::stopWalk`: icon up, state 38). And
+what waits for a key or a click (the status screen, the map, pictures, captions: `7CF5`, `7BA2`, `7BFC`) throws away a
+release it finds, or takes a letter's for the key. So the port keeps count of who holds an arrow (pad or arrow keys, a letter,
+the mouse): if he still walks by one when nobody does, and no click or key is on its way, that walk is ended too
+(`Machine::endLostWalk`). A letter
 let go while an icon waits left its own arrow in `27E4`: the target was lost and he walked off; that is put right too. So the heart
 can also be clicked while a key or the pad walks him. Who holds an arrow icon with the mouse
 has the pad's button, or H: the port gives the heart that key in the game's keymap (`27CF`), where it had none.
