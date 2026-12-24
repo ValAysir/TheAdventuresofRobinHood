@@ -780,8 +780,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         return false;
     };
     // Mouse buttons for the same. True when used.
-    // clicks: how many came quickly one after the other on this spot, as SDL counts them.
-    auto uiClick = [&](int wx, int wy, int button, bool down, int clicks) {
+    // clicks: how many came quickly one after the other on this spot, as SDL counts them. at: when.
+    auto uiClick = [&](int wx, int wy, int button, bool down, int clicks, Uint32 at) {
         if (statusUp && pendingSaves.leaving()) return down;
         int fx, fy;
         video.windowToFrame(wx, wy, fx, fy);
@@ -790,7 +790,7 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
         if (menu.isOpen()) {
             if (down && button == SDL_BUTTON_LEFT)
                 handleMenu(menu.press(windowsHd() ? saveWindowAt(video.width() * SX, cx, cy, menu.confirming())
-                                                  : menu.spotAt(fx, fy, video.width()), slots, clicks));
+                                                  : menu.spotAt(fx, fy, video.width()), slots, clicks, at));
             if (down && button == SDL_BUTTON_RIGHT) handleMenu(menu.input(MenuInput::Back, slots));
             return true;
         }
@@ -888,7 +888,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 case SDL_MOUSEBUTTONUP: {
                     if (loading) break;
                     const bool down = e.type == SDL_MOUSEBUTTONDOWN;
-                    if (uiClick(e.button.x, e.button.y, e.button.button, down, e.button.clicks)) break;
+                    if (uiClick(e.button.x, e.button.y, e.button.button, down, e.button.clicks,
+                                e.button.timestamp)) break;
                     if (e.button.button == SDL_BUTTON_LEFT) { mouse.left = down; (down ? ld : lu) = true; }
                     if (e.button.button == SDL_BUTTON_RIGHT) { mouse.right = down; (down ? rd : ru) = true; }
                     break;
@@ -988,8 +989,8 @@ int runOriginal(const DataDir& dir, char language, const std::string& saveDir, V
                 mouseMoved(x, y);
                 const int button = s.cmd == "rpress" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
                 const int clicks = s.cmd == "press2" ? 2 : 1;
-                const bool used = uiClick(x, y, button, true, clicks);
-                uiClick(x, y, button, false, clicks);
+                const bool used = uiClick(x, y, button, true, clicks, SDL_GetTicks());
+                uiClick(x, y, button, false, clicks, SDL_GetTicks());
                 std::fprintf(stderr, "[press f%d] %s\n", frameNo, used ? "ours" : "the game's");
             } else if (s.cmd == "keydown" || s.cmd == "keyup") {  // hold a key (e.g. Alt codes)
                 m.keyEvent(uint8_t(std::strtol(s.a.c_str(), nullptr, 16)), s.cmd == "keydown");

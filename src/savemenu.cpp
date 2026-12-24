@@ -66,7 +66,7 @@ int textWidth(const char* s) { return int(std::strlen(s)) * 8; }
 void SaveMenu::open(bool saveTab) {
     open_ = true;
     saveTab_ = saveTab;
-    confirm_ = false;
+    confirm_ = answered_ = false;
     if (!selectable(saveTab_, sel_)) sel_ = SLOT1;
 }
 
@@ -93,6 +93,7 @@ MenuResult SaveMenu::choose(const SlotList& slots) {
 }
 
 MenuResult SaveMenu::input(MenuInput in, const SlotList& slots) {
+    answered_ = false;
     if (!open_) return {};
     if (confirm_) {
         if (in == MenuInput::Confirm) return choose(slots);
@@ -137,14 +138,14 @@ MenuSpot SaveMenu::spotAt(int x, int y, int width) const {
     return {};
 }
 
-MenuResult SaveMenu::press(const MenuSpot& spot, const SlotList& slots, int clicks) {
+MenuResult SaveMenu::press(const MenuSpot& spot, const SlotList& slots, int clicks, uint32_t now) {
     if (!open_) return {};
-    if (clicks <= 1) answered_ = false;
-    if (answered_) return {};
+    if (clicks > 1 && answered_ && now - answeredAt_ < DOUBLE_CLICK) return {};
     const bool asked = confirm_;
     if (asked && spot.kind != MenuSpot::Confirm && spot.kind != MenuSpot::Back) return {};
     const MenuResult result = pressed(spot, slots);
-    answered_ = confirm_ != asked;
+    answered_ = confirm_ != asked;  // input() forgets it
+    answeredAt_ = now;
     return result;
 }
 

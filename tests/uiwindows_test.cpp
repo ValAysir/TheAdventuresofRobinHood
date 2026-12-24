@@ -159,11 +159,12 @@ void saves(int canvasW) {
             // Tabs and buttons.
             const auto open = named(list, "key-on"), key = named(list, "key");
             check(open.size() == 1 && (open[0].at.x < canvasW / 2) == saveTab, what + "the open tab");
-            check(all(open[0].at, 0, [&](int x, int y) {
-                      return same(saveWindowAt(canvasW, x, y, asking), asking ? MenuSpot::Nothing : saveTab ? MenuSpot::SaveTab : MenuSpot::LoadTab);
-                  }) && all(key[0].at, 0, [&](int x, int y) {
-                      return same(saveWindowAt(canvasW, x, y, asking), asking ? MenuSpot::Nothing : saveTab ? MenuSpot::LoadTab : MenuSpot::SaveTab);
-                  }), what + "a click on a tab");
+            auto tab = [&](const UiItem& item, bool save) {
+                const MenuSpot::Kind kind = asking ? MenuSpot::Nothing : save ? MenuSpot::SaveTab : MenuSpot::LoadTab;
+                return all(item.at, 0,
+                           [&](int x, int y) { return same(saveWindowAt(canvasW, x, y, asking), kind); });
+            };
+            check(tab(open[0], saveTab) && tab(key[0], !saveTab), what + "a click on a tab");
             const auto a = named(list, "button-a"), b = named(list, "button-b");
             const auto words = named(list, saveTab ? "Save here" : "Load this"), close = named(list, "Close");
             auto on = [&](const UiRect& r, MenuSpot::Kind kind) {

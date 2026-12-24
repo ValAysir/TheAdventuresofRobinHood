@@ -216,7 +216,7 @@ static void test_a_double_click_counts_once() {
     m.press({MenuSpot::Row, SLOT1 + 1}, slots());
     for (const int clicks : {2, 3})
         for (const auto kind : {MenuSpot::Confirm, MenuSpot::Back, MenuSpot::Row})
-            CHECK(m.press({kind, SLOT1 + 1}, slots(), clicks).kind == MenuResult::None && m.confirming());
+            CHECK(m.press({kind, SLOT1 + 1}, slots(), clicks, 100).kind == MenuResult::None && m.confirming());
     CHECK(m.press({MenuSpot::Back}, slots()).kind == MenuResult::None && !m.confirming());
     CHECK(m.press({MenuSpot::Row, SLOT1 + 3}, slots(), 2).kind == MenuResult::None);  // an empty one
     CHECK(m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 2).kind == MenuResult::None && !m.confirming());
@@ -228,6 +228,20 @@ static void test_a_double_click_counts_once() {
     m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 3);
     CHECK(m.confirming() && m.press({MenuSpot::Confirm}, slots(), 4).kind == MenuResult::None);
     CHECK(m.press({MenuSpot::Confirm}, slots()).kind == MenuResult::Save);
+    // Somebody who keeps clicking gets through half a second after the click that brought the question up.
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 1, 1000);
+    CHECK(m.confirming() && m.press({MenuSpot::Confirm}, slots(), 2, 1200).kind == MenuResult::None);
+    CHECK(m.press({MenuSpot::Confirm}, slots(), 3, 1450).kind == MenuResult::None && m.confirming());
+    CHECK(m.press({MenuSpot::Confirm}, slots(), 4, 1600).kind == MenuResult::Save);
+    // An answer by key or pad, or a window opened anew, ends it at once.
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 1, 2000);
+    m.input(MenuInput::Back, slots());
+    CHECK(!m.confirming() && m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 2, 2200).kind == MenuResult::None);
+    CHECK(m.confirming());
+    m.open(true);
+    m.press({MenuSpot::Row, SLOT1 + 1}, slots(), 3, 2300);
+    CHECK(m.confirming());
+    m.open(true);
     // Opened by the pad, answered by the mouse.
     m.input(MenuInput::Confirm, slots());
     CHECK(m.confirming() && m.press({MenuSpot::Confirm}, slots()).kind == MenuResult::Save);
