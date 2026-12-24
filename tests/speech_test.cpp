@@ -3,6 +3,7 @@
 // maps and pictures in between; and every message on the scroll, at every width.
 // Needs the game's data files, and for the scroll a TrueType font (the second
 // argument); without one those checks are skipped, and it says so.
+#define SDL_MAIN_HANDLED  // an ordinary main(), on Windows too
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
