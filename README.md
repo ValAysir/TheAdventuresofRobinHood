@@ -9,6 +9,12 @@ The original game can be found here: https://www.myabandonware.com/game/the-adve
 The art pack can be downloaded from here https://pixeldrain.com/u/xWziJCUh
 
 
+## Video
+
+[![Watch the port in action on YouTube](https://img.youtube.com/vi/vYYcg9f4GLE/hqdefault.jpg)](https://youtu.be/vYYcg9f4GLE)
+
+[▶ Watch on YouTube](https://youtu.be/vYYcg9f4GLE)
+
 ## Before and after
 
 "Before" is the original look (`--classic-graphics --no-widescreen --no-art-pack --no-calendar`).
