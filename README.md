@@ -8,7 +8,6 @@ DOS or emulator, and adds controller support, widescreen, save slots and optiona
 The original game can be found here: https://www.myabandonware.com/game/the-adventures-of-robin-hood-1j5
 The art pack can be downloaded from here https://pixeldrain.com/u/xWziJCUh
 
-<iframe width="560" height="315" src="https://www.youtube.com/embed/wdC2XV8P5-Y?si=yqw-JsWhlqq9KUlC" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
 
 ## Before and after
 
