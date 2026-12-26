@@ -5,6 +5,8 @@ Brainware) for Windows, Linux and Steam Deck. It runs the original game logic na
 DOS or emulator, and adds controller support, widescreen, save slots and optional HD art.
 
 **You need the original DOS game files.** Neither they nor an art pack are in this repository.
+The original game can be found here: https://www.myabandonware.com/game/the-adventures-of-robin-hood-1j5
+The art pack can be downloaded from here https://pixeldrain.com/u/xWziJCUh
 
 ## Before and after
 
