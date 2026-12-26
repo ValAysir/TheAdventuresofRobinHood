@@ -100,3 +100,11 @@ now serve to *replace* routines with native code rather than to reimplement the 
 4. Movement/collision, the icon bar and mouse UI (to be mapped to the controller), text/ideograms.
 5. ~~Music/SFX~~ (recompiled AdLib driver + ymfm, see RECOMP.md). PC-speaker driver not hooked up.
 6. ~~Controller controls~~ (`docs/CONTROLS.md`). Next: rumble (find the health variable). Save slots are done (`docs/CONTROLS.md`, Saving).
+
+## Loot
+
+A merry man (characters 4 to 6) who has joined Robin and robbed somebody comes back with it
+(script 133, activity 57, when his attribute 25 is 2). In the original he then tells Robin to
+collect it (message 122, script 134); Robin walks up, thanks him and takes it, and any other order
+meanwhile drops that for good. The port moves the money as soon as the man has spoken
+(`Machine::takeSpoils`), and Robin is left to what he was doing.

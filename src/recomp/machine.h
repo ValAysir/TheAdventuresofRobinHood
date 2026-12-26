@@ -187,6 +187,7 @@ private:
     void hitTarget(int who);
     void stopWalk();
     void keepPace();
+    void takeSpoils();
     void int21(Cpu& c);
     void int33(Cpu& c);
     void loadOverlay(Cpu& c);

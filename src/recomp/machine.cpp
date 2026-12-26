@@ -120,6 +120,7 @@ void Machine::run() {
             callNear(f_6842);
             callNear(f_6883);
             keepPace();
+            takeSpoils();
             if (safePoint_) safePoint_(*this);
             c.poll();
             if (quit_) throw QuitGame{};
@@ -151,6 +152,33 @@ void Machine::keepPace() {
     callNear(f_645c);  // as action 24
     cpu_ = saved;
     setByte(stepAt, step);  // both have a step of each leg: the other one's turn is still next
+}
+
+// Not as in the original: a merry man's loot is Robin's as soon as the man says he has brought
+// it (docs/ENGINE.md, "Loot"). There Robin then walked over to collect it, and sending him
+// elsewhere meanwhile left the man with the money for good.
+void Machine::takeSpoils() {
+    constexpr int ROBIN = 3, FIRST_MAN = 4, LAST_MAN = 6;
+    constexpr uint8_t BRINGING = 57, SAID_SO = 3, CHOOSING = 255, COLLECT = 122, SHOW_PURSE = 95;
+    constexpr uint16_t ATTRS = 0x0FD1, MONEY = 13, DUE = 0x0329, QUEUE = 0x2061;
+    constexpr int QUEUED = 10;  // messages waiting their time: time, to whom, from whom, which
+    for (int man = FIRST_MAN; man <= LAST_MAN; ++man) {
+        const uint16_t him = uint16_t(ATTRS + 32 * man);
+        if (ds8(him) != BRINGING || ds8(uint16_t(him + 1)) != SAID_SO) continue;
+        const uint16_t purse = uint16_t(ATTRS + 32 * ROBIN + MONEY);
+        setByte(purse, uint8_t(std::min(255, ds8(purse) + ds8(uint16_t(him + MONEY)))));
+        setByte(uint16_t(him + MONEY), 0);
+        // He is done, as when Robin has taken it.
+        setByte(him, CHOOSING);
+        for (int k = 1; k <= 3; ++k) setByte(uint16_t(him + k), 0);
+        setByte(uint16_t(DUE + man), 1);
+        // His word to Robin to come and collect becomes the one that redraws the coins.
+        for (int k = 0; k < QUEUED; ++k) {
+            const uint16_t at = uint16_t(QUEUE + 6 * k);
+            if (ds16(uint16_t(at + 2)) == ROBIN && ds8(uint16_t(at + 4)) == man && ds8(uint16_t(at + 5)) == COLLECT)
+                setByte(uint16_t(at + 5), SHOW_PURSE);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ timing
