@@ -11,9 +11,9 @@ The art pack can be downloaded from here https://pixeldrain.com/u/xWziJCUh
 
 ## Video
 
-[![Watch the port in action on YouTube](https://img.youtube.com/vi/vYYcg9f4GLE/hqdefault.jpg)](https://youtu.be/vYYcg9f4GLE)
+[![Watch the port in action on YouTube](https://img.youtube.com/vi/qA2MvH8hKK4/maxresdefault.jpg)](https://www.youtube.com/watch?v=qA2MvH8hKK4)
 
-[▶ Watch on YouTube](https://youtu.be/vYYcg9f4GLE)
+[▶ Watch on YouTube](https://www.youtube.com/watch?v=qA2MvH8hKK4)
 
 ## Before and after
 
